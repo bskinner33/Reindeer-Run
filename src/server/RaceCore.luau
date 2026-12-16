@@ -404,6 +404,7 @@ function RaceCore:_catch(p, now, cause)
 	p.inArena = false
 	p.lives = p.lives - 1
 	p.catches = p.catches + 1
+	p.lastCatchCause = cause
 	self:_stat(p.id, "TimesCaught", 1)
 	if p.lives <= 0 then
 		p.lives = 0
@@ -806,7 +807,10 @@ function RaceCore:_stepDeer(level, now, dt)
 				deer.dirZ = (aimZ - deer.z) / aimDist
 				deer.hx, deer.hz = deer.dirX, deer.dirZ
 				deer.laneX, deer.laneZ = deer.x, deer.z
-				deer.laneLength = cfg.charge.speed * cfg.charge.duration
+				-- The dash stops a little past the spot it aimed at, so a dodged
+				-- reindeer ends up beside or behind the player, never blocking the exit.
+				deer.laneLength = math.min(charge.speed * charge.duration, aimDist + config.CHARGE_OVERSHOOT)
+				deer.chargeLeft = deer.laneLength
 			end
 		end
 	elseif deer.mode == "windup" then
@@ -817,9 +821,11 @@ function RaceCore:_stepDeer(level, now, dt)
 			deer.modeUntil = now + cfg.charge.duration
 		end
 	elseif deer.mode == "charge" then
-		local blocked = self:_moveDeer(level, deer, deer.dirX, deer.dirZ, cfg.charge.speed * dt, nil, nil)
+		local stepLength = math.min(cfg.charge.speed * dt, deer.chargeLeft or 0)
+		local blocked = self:_moveDeer(level, deer, deer.dirX, deer.dirZ, stepLength, nil, nil)
+		deer.chargeLeft = (deer.chargeLeft or 0) - stepLength
 		deer.hx, deer.hz = deer.dirX, deer.dirZ
-		if blocked or now >= deer.modeUntil then
+		if blocked or deer.chargeLeft <= 0.01 or now >= deer.modeUntil then
 			deer.mode = "recover"
 			deer.modeUntil = now + cfg.charge.recover
 			deer.cooldownUntil = now + cfg.charge.cooldown
@@ -842,6 +848,8 @@ function RaceCore:_stepDeer(level, now, dt)
 		if caught then
 			for _, p in ipairs(caught) do
 				if p.gift and not p.secured then
+					-- kept for tuning and tests: how the catch happened
+					p.lastCatchInfo = { mode = deer.mode, after = now - p.carryAt, z = p.z - arena.cz }
 					self:_catch(p, now, "Reindeer")
 				end
 			end
