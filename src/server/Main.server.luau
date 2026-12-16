@@ -1,0 +1,596 @@
+--[[
+	Reindeer Run - main server script.
+
+	This script owns no rules. It builds the world, watches players and
+	characters, forwards ProximityPrompt triggers to the rule engine
+	(RaceCore), applies what the engine decides (teleports, messages, stats)
+	and mirrors the engine's state into the world and into attributes that
+	the client HUD reads.
+
+	Client -> server input is limited to Roblox ProximityPrompts; there are
+	no client-callable remotes that change game state.
+]]
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local PhysicsService = game:GetService("PhysicsService")
+local HttpService = game:GetService("HttpService")
+
+local shared = ReplicatedStorage:WaitForChild("ReindeerRun")
+local Config = require(shared:WaitForChild("Config"))
+local Layout = require(shared:WaitForChild("Layout"))
+local RaceCore = require(script.Parent:WaitForChild("RaceCore"))
+local PlayerData = require(script.Parent:WaitForChild("PlayerData"))
+local Hooks = require(script.Parent:WaitForChild("Hooks"))
+local worldFolder = script.Parent:WaitForChild("World")
+local WorldBuilder = require(worldFolder:WaitForChild("WorldBuilder"))
+local ToyModels = require(worldFolder:WaitForChild("ToyModels"))
+local Props = require(worldFolder:WaitForChild("Props"))
+local Build = require(worldFolder:WaitForChild("Build"))
+
+-- Automated play-session tests (Studio only) may shorten timers.
+local testArgs = nil
+if RunService:IsStudio() then
+	local ok, args = pcall(function()
+		return game:GetService("StudioTestService"):GetTestArgs()
+	end)
+	if ok and type(args) == "table" and args.reindeerRunTest then
+		testArgs = args
+		if type(args.config) == "table" then
+			for key, value in pairs(args.config) do
+				(Config :: any)[key] = value
+			end
+		end
+	end
+end
+
+local layout = Layout.build(Config)
+local world = WorldBuilder.build(Config, layout)
+local rng = Random.new()
+local core = RaceCore.new(Config, layout, function()
+	return rng:NextNumber()
+end)
+PlayerData.init(Config)
+
+local remotes = Instance.new("Folder")
+remotes.Name = "ReindeerRunRemotes"
+local notifyEvent = Instance.new("RemoteEvent")
+notifyEvent.Name = "Notify"
+notifyEvent.Parent = remotes
+remotes:SetAttribute("Version", Config.VERSION)
+remotes:SetAttribute("LevelCount", #Config.LEVELS)
+remotes:SetAttribute("Phase", "Waiting")
+remotes:SetAttribute("Saving", PlayerData.isSaving())
+remotes.Parent = ReplicatedStorage
+
+Players.RespawnTime = 2
+
+-- Characters do not bump into each other: no body-blocking, no shoving.
+local PLAYER_GROUP = "ReindeerRunPlayers"
+pcall(function()
+	PhysicsService:RegisterCollisionGroup(PLAYER_GROUP)
+	PhysicsService:CollisionGroupSetCollidable(PLAYER_GROUP, PLAYER_GROUP, false)
+end)
+
+local function now()
+	return workspace:GetServerTimeNow()
+end
+
+local sessions = {} -- [Player] = session
+local byId = {} -- [UserId] = session
+
+local DEER_LABELS = {
+	sleep = "%s  Zzz...",
+	waking = "%s woke up!",
+	chase = "%s is chasing!",
+	windup = "%s: STOMP! Get out of the lane!",
+	charge = "%s: CHARGE!",
+	recover = "%s: phew...",
+	["return"] = "%s is going back to bed",
+}
+
+-- Applying the rule engine's decisions --------------------------------------------
+
+local function teleport(session, e)
+	local root = session.root
+	if not (session.alive and root and root.Parent) then
+		return
+	end
+	local humanoid = session.humanoid
+	if humanoid and humanoid.SeatPart then
+		humanoid.Sit = false
+	end
+	local position = Vector3.new(e.x, e.y, e.z)
+	local target = CFrame.new(position)
+	if e.lookAt then
+		local look = Vector3.new(e.lookAt.x, e.y, e.lookAt.z)
+		if (look - position).Magnitude > 0.5 then
+			target = CFrame.lookAt(position, look)
+		end
+	end
+	root.CFrame = target
+	root.AssemblyLinearVelocity = Vector3.zero
+	root.AssemblyAngularVelocity = Vector3.zero
+end
+
+local function applyEvents()
+	for _, e in ipairs(core:drainEvents()) do
+		local session = e.id and byId[e.id]
+		if e.type == "teleport" then
+			if session then
+				teleport(session, e)
+			end
+		elseif e.type == "notify" then
+			if session and session.player.Parent then
+				notifyEvent:FireClient(session.player, e.kind, e.data)
+			end
+			if e.kind == "ToyFound" and session then
+				local p = core.players[e.id]
+				local base = p and p.slot and world.bases[p.slot]
+				if base then
+					base.burst:Emit(60)
+				end
+			end
+		elseif e.type == "stat" then
+			if session then
+				PlayerData.apply(session.player, e.key, e.amount, e.mode)
+			end
+		end
+	end
+end
+
+local function positionOf(session)
+	local root = session.root
+	if session.alive and root and root.Parent then
+		local p = root.Position
+		return { x = p.X, y = p.Y, z = p.Z }
+	end
+	return nil
+end
+
+-- Interactions (called by ProximityPrompts; the engine validates everything) -------
+
+local actions = {}
+
+local function deny(player, action, reason)
+	notifyEvent:FireClient(player, "Denied", { action = action, reason = reason })
+end
+
+function actions.enter(player, slot)
+	local session = sessions[player]
+	if not session then
+		return false, "NoSession"
+	end
+	local ok, why = core:requestEnter(session.id, slot, positionOf(session), now())
+	applyEvents()
+	if not ok then
+		deny(player, "Enter", why)
+	end
+	return ok, why
+end
+
+function actions.grab(player, level, index)
+	local session = sessions[player]
+	if not session then
+		return false, "NoSession"
+	end
+	local ok, why = core:requestGrab(session.id, level, index, positionOf(session), now())
+	applyEvents()
+	if not ok then
+		deny(player, "Grab", why)
+	end
+	return ok, why
+end
+
+function actions.open(player, slot)
+	local session = sessions[player]
+	if not session then
+		return false, "NoSession"
+	end
+	local ok, why = core:requestOpen(session.id, slot, positionOf(session), now())
+	applyEvents()
+	if not ok then
+		deny(player, "Open", why)
+	end
+	return ok, why
+end
+
+for slot, base in ipairs(world.bases) do
+	base.gatePrompt.Triggered:Connect(function(player)
+		actions.enter(player, slot)
+	end)
+	base.chestPrompt.Triggered:Connect(function(player)
+		actions.open(player, slot)
+	end)
+end
+for level, arena in ipairs(world.arenas) do
+	for index, gift in ipairs(arena.gifts) do
+		gift.prompt.Triggered:Connect(function(player)
+			actions.grab(player, level, index)
+		end)
+	end
+end
+for _, friend in ipairs(world.friends) do
+	local busy = false
+	friend.prompt.Triggered:Connect(function(player)
+		friend.hearts:Emit(14)
+		notifyEvent:FireClient(player, "Petted", { name = friend.name })
+		if not busy then
+			busy = true
+			friend.label.Text = friend.name .. " loves you!"
+			task.delay(2.5, function()
+				friend.label.Text = friend.name
+				busy = false
+			end)
+		end
+	end)
+end
+
+-- Players and characters -------------------------------------------------------------
+
+local function setAttr(session, name, value)
+	if session.attrs[name] ~= value then
+		session.attrs[name] = value
+		session.player:SetAttribute(name, value)
+	end
+end
+
+local function onCharacter(session, character)
+	local humanoid = character:WaitForChild("Humanoid", 15)
+	local root = character:WaitForChild("HumanoidRootPart", 15)
+	if not humanoid or not root or session.player.Character ~= character or sessions[session.player] ~= session then
+		return
+	end
+	if session.character and session.character ~= character and session.alive then
+		session.alive = false
+		core:characterDied(session.id, now())
+	end
+	session.character = character
+	session.humanoid = humanoid
+	session.root = root
+	session.carryVisual = nil
+	session.jumpPower = humanoid.JumpPower
+	session.jumpHeight = humanoid.JumpHeight
+	session.frozen = false
+
+	local function group(part)
+		if part:IsA("BasePart") then
+			part.CollisionGroup = PLAYER_GROUP
+		end
+	end
+	for _, part in ipairs(character:GetDescendants()) do
+		group(part)
+	end
+	character.DescendantAdded:Connect(group)
+
+	local function gone()
+		if session.character == character and session.alive then
+			session.alive = false
+			core:characterDied(session.id, now())
+			applyEvents()
+		end
+	end
+	humanoid.Died:Connect(gone)
+	character.AncestryChanged:Connect(function(_, parent)
+		if parent == nil then
+			gone()
+		end
+	end)
+
+	-- let Roblox finish its own spawn placement before the rules place the player
+	if not character:IsDescendantOf(workspace) then
+		character.AncestryChanged:Wait()
+	end
+	RunService.Heartbeat:Wait()
+	RunService.Heartbeat:Wait()
+	if session.character ~= character or sessions[session.player] ~= session or humanoid.Health <= 0 then
+		return
+	end
+	session.alive = true
+	core:characterSpawned(session.id, now())
+	applyEvents()
+end
+
+local function onPlayerAdded(player)
+	if sessions[player] then
+		return
+	end
+	local session = { player = player, id = player.UserId, alive = false, attrs = {} }
+	sessions[player] = session
+	byId[session.id] = session
+	PlayerData.start(player)
+	core:addPlayer(session.id, player.DisplayName, now())
+	player.CharacterAdded:Connect(function(character)
+		onCharacter(session, character)
+	end)
+	if player.Character then
+		task.spawn(onCharacter, session, player.Character)
+	end
+end
+
+local function onPlayerRemoving(player)
+	local session = sessions[player]
+	if not session then
+		return
+	end
+	session.alive = false
+	core:removePlayer(session.id, now())
+	applyEvents()
+	sessions[player] = nil
+	if byId[session.id] == session then
+		byId[session.id] = nil
+	end
+	task.spawn(PlayerData.release, player)
+end
+
+-- Mirroring engine state into the world ------------------------------------------------
+
+local function syncSpeeds()
+	for _, session in pairs(sessions) do
+		local humanoid = session.humanoid
+		if session.alive and humanoid and humanoid.Parent then
+			local speed, frozen = core:desiredSpeed(session.id)
+			if humanoid.WalkSpeed ~= speed then
+				humanoid.WalkSpeed = speed
+			end
+			if frozen ~= session.frozen then
+				session.frozen = frozen
+				humanoid.JumpPower = frozen and 0 or (session.jumpPower or 50)
+				humanoid.JumpHeight = frozen and 0 or (session.jumpHeight or 7.2)
+			end
+		end
+	end
+end
+
+local function syncDeer()
+	for level, arenaView in ipairs(world.arenas) do
+		local deer = core.deer[level]
+		local arena = layout.arenas[level]
+		local view = arenaView.deer
+		if view.x ~= deer.x or view.z ~= deer.z or view.hx ~= deer.hx or view.hz ~= deer.hz then
+			view.x, view.z, view.hx, view.hz = deer.x, deer.z, deer.hx, deer.hz
+			local position = Vector3.new(arena.cx + deer.x, 0.1, arena.cz + deer.z)
+			view.root.CFrame = CFrame.lookAt(position, position + Vector3.new(deer.hx, 0, deer.hz))
+		end
+		if view.mode ~= deer.mode then
+			view.mode = deer.mode
+			view.model:SetAttribute("Mode", deer.mode)
+			view.label.Text = string.format(DEER_LABELS[deer.mode] or "%s", Config.LEVELS[level].name)
+		end
+		local lane = arenaView.lane
+		local showLane = deer.mode == "windup" or deer.mode == "charge"
+		if showLane then
+			local length = deer.laneLength or 10
+			local start = Vector3.new(arena.cx + (deer.laneX or deer.x), 0.25, arena.cz + (deer.laneZ or deer.z))
+			local direction = Vector3.new(deer.dirX, 0, deer.dirZ)
+			if arenaView.laneStamp ~= deer.modeUntil or not arenaView.laneVisible then
+				arenaView.laneStamp = deer.modeUntil
+				lane.Size = Vector3.new(Config.CATCH_RADIUS * 2, 0.12, length)
+				lane.CFrame = CFrame.lookAt(start, start + direction) * CFrame.new(0, 0, -length / 2)
+				lane.Transparency = deer.mode == "windup" and 0.4 or 0.7
+				arenaView.laneVisible = true
+			end
+		elseif arenaView.laneVisible then
+			arenaView.laneVisible = false
+			lane.Transparency = 1
+		end
+	end
+end
+
+local function setPartsVisible(parts, visible)
+	for _, part in ipairs(parts) do
+		part.Transparency = visible and 0 or 1
+	end
+end
+
+local function syncGifts()
+	for level, arenaView in ipairs(world.arenas) do
+		for index, giftView in ipairs(arenaView.gifts) do
+			local visible = core.gifts[level][index].owner == nil
+			if giftView.visible ~= visible then
+				giftView.visible = visible
+				setPartsVisible(giftView.parts, visible)
+				giftView.prompt.Enabled = visible
+				giftView.glow.Enabled = visible
+			end
+		end
+	end
+end
+
+local function syncCarryVisual(session, p)
+	local state = core:carryState(session.id)
+	local wants = state == "Carrying" and session.alive and session.root and session.root.Parent
+	if wants and not (session.carryVisual and session.carryVisual.Parent) then
+		local spot = p and p.gift and layout.arenas[p.gift.level].gifts[p.gift.index]
+		local daring = spot and spot.daring
+		local present = Props.present(nil, session.root.CFrame * CFrame.new(0, 3.3, 0), 1.9, daring and Build.rgb(214, 50, 60) or Build.rgb(46, 160, 98), daring and Build.rgb(255, 210, 80) or Build.rgb(250, 250, 255))
+		present.model.Name = "CarriedPresent"
+		for _, part in ipairs(present.parts) do
+			part.Anchored = false
+			part.Massless = true
+			part.CanCollide = false
+			part.CanQuery = false
+			Build.weld(session.root, part)
+		end
+		present.model.Parent = session.character
+		session.carryVisual = present.model
+	elseif not wants and session.carryVisual then
+		session.carryVisual:Destroy()
+		session.carryVisual = nil
+	end
+end
+
+local function syncBases()
+	local owners = {}
+	for id, p in pairs(core.players) do
+		if p.racing and p.slot then
+			owners[p.slot] = p
+		end
+	end
+	for slot, base in ipairs(world.bases) do
+		local p = owners[slot]
+		local title = p and (p.name .. "'s Workshop") or ("Workshop " .. slot)
+		if base.titleText ~= title then
+			base.titleText = title
+			base.sign.Text = title
+		end
+		local gateText = "TRAVEL GATE"
+		if p and core.phase == "Racing" then
+			gateText = string.format("TRAVEL GATE\nLevel %d: %s", p.level, Config.LEVELS[p.level].name)
+		end
+		if base.gateText ~= gateText then
+			base.gateText = gateText
+			base.gateLabel.Text = gateText
+		end
+		local secured = p ~= nil and p.gift ~= nil and p.secured == true
+		if base.securedVisible ~= secured then
+			base.securedVisible = secured
+			setPartsVisible(base.secured.parts, secured)
+			base.chestLabel.Text = secured and "OPEN ME!" or "TOY CHEST"
+		end
+		-- toy shelf
+		local toys = p and p.toys or {}
+		local reset = #toys < #base.shown
+		if not reset then
+			for i, key in ipairs(base.shown) do
+				if toys[i] ~= key then
+					reset = true
+					break
+				end
+			end
+		end
+		if reset then
+			base.toys:ClearAllChildren()
+			base.shown = {}
+		end
+		for i = #base.shown + 1, #toys do
+			local slotFrame = base.slots[((i - 1) % #base.slots) + 1]
+			ToyModels.build(base.toys, toys[i], slotFrame, 1.15)
+			base.shown[i] = toys[i]
+		end
+	end
+end
+
+local lastPhase = nil
+local function syncGlobals()
+	if remotes:GetAttribute("Phase") ~= core.phase then
+		remotes:SetAttribute("Phase", core.phase)
+	end
+	if remotes:GetAttribute("Deadline") ~= core.deadline then
+		remotes:SetAttribute("Deadline", core.deadline)
+	end
+	if remotes:GetAttribute("Practice") ~= core.practice then
+		remotes:SetAttribute("Practice", core.practice)
+	end
+	if remotes:GetAttribute("RoundId") ~= core.roundId then
+		remotes:SetAttribute("RoundId", core.roundId)
+	end
+	if lastPhase ~= core.phase then
+		lastPhase = core.phase
+		remotes:SetAttribute("WinnerName", core.winnerName or "")
+		local okJson, json = pcall(function()
+			return HttpService:JSONEncode(core.standings or {})
+		end)
+		remotes:SetAttribute("Standings", okJson and json or "[]")
+	end
+end
+
+local function syncPlayers()
+	for _, session in pairs(sessions) do
+		local p = core.players[session.id]
+		if p then
+			setAttr(session, "RRRacing", p.racing == true)
+			setAttr(session, "RRSlot", p.slot or 0)
+			setAttr(session, "RRLevel", p.level)
+			setAttr(session, "RRCompleted", p.completed)
+			setAttr(session, "RRLives", p.lives)
+			setAttr(session, "RRSpeed", p.speed)
+			setAttr(session, "RRGrace", p.grace)
+			setAttr(session, "RRToys", table.concat(p.toys, ","))
+			setAttr(session, "RRCarry", core:carryState(session.id))
+			setAttr(session, "RRInArena", p.inArena == true)
+			setAttr(session, "RRTimeoutUntil", p.timeoutUntil)
+			setAttr(session, "RRObjective", core:objective(session.id))
+			syncCarryVisual(session, p)
+		end
+	end
+end
+
+local slowClock = 0
+RunService.Heartbeat:Connect(function(dt)
+	local positions = {}
+	for _, session in pairs(sessions) do
+		positions[session.id] = positionOf(session)
+	end
+	core:step(now(), dt, positions)
+	applyEvents()
+	syncSpeeds()
+	syncDeer()
+	slowClock = slowClock + dt
+	if slowClock >= 0.1 then
+		slowClock = 0
+		syncGlobals()
+		syncGifts()
+		syncPlayers()
+		syncBases()
+	end
+end)
+
+Players.PlayerAdded:Connect(onPlayerAdded)
+Players.PlayerRemoving:Connect(onPlayerRemoving)
+for _, player in ipairs(Players:GetPlayers()) do
+	task.spawn(onPlayerAdded, player)
+end
+
+-- Save lifetime stats now and then, and when the server closes.
+task.spawn(function()
+	while true do
+		task.wait(120)
+		PlayerData.saveAll()
+	end
+end)
+game:BindToClose(function()
+	PlayerData.saveAll()
+end)
+
+-- Test access ---------------------------------------------------------------------------
+
+Hooks.core = core
+Hooks.world = world
+Hooks.layout = layout
+Hooks.config = Config
+Hooks.sessions = sessions
+Hooks.actions = actions
+Hooks.notifyEvent = notifyEvent
+
+print(string.format("[ReindeerRun] v%s ready: %d reindeer levels, %d bases, lifetime stats %s.", Config.VERSION, #Config.LEVELS, #world.bases, PlayerData.isSaving() and "saving" or "this session only"))
+
+if testArgs then
+	local okTest, err = pcall(function()
+		require(script.Parent:WaitForChild("Tests"):WaitForChild("PlaySession")).run(testArgs)
+	end)
+	if not okTest then
+		warn("[ReindeerRun] play-session test crashed: " .. tostring(err))
+		pcall(function()
+			game:GetService("StudioTestService"):EndTest({ passed = 0, failed = 1, lines = { "FAIL  play-session test crashed: " .. tostring(err) } })
+		end)
+	end
+elseif RunService:IsStudio() and Config.STUDIO_SELF_TEST then
+	task.spawn(function()
+		task.wait(1)
+		local okRun, summary = pcall(function()
+			return require(script.Parent:WaitForChild("Tests"):WaitForChild("TestRunner")).runUnit()
+		end)
+		if not okRun then
+			warn("[ReindeerRun] rule self-test could not run: " .. tostring(summary))
+		elseif summary.failed > 0 then
+			warn(string.format("[ReindeerRun] rule self-test: %d passed, %d FAILED", summary.passed, summary.failed))
+			for _, failure in ipairs(summary.failures) do
+				warn("  " .. failure)
+			end
+		else
+			print(string.format("[ReindeerRun] rule self-test: all %d rule checks passed.", summary.passed))
+		end
+	end)
+end

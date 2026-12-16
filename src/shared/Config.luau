@@ -159,6 +159,45 @@ Config.LEVELS = {
 	},
 }
 
+-- All nine reindeer ---------------------------------------------------------------
+-- The approved race has SEVEN levels. Dasher and Prancer complete the famous
+-- team of nine: by default they are friendly reindeer hitched to Santa's
+-- sleigh in the village. Set NINE_REINDEER_RACE = true to make them two extra
+-- race levels instead (a designer decision - it makes every race longer).
+Config.NINE_REINDEER_RACE = false
+Config.VILLAGE_REINDEER = { "Dasher", "Prancer" }
+
+if Config.NINE_REINDEER_RACE then
+	Config.VILLAGE_REINDEER = {}
+	table.insert(Config.LEVELS, 3, {
+		name = "Dasher",
+		place = "Racetrack Run",
+		blurb = "Loves a race. Watch for the first dash!",
+		speed = 10.8,
+		lead = 0.2,
+		charge = { range = 13, windup = 1.1, speed = 32, duration = 1.0, recover = 1.7, cooldown = 5.5 },
+		obstacles = 6,
+		kinds = { "candy", "stump" },
+		theme = "track",
+	})
+	table.insert(Config.LEVELS, 6, {
+		name = "Prancer",
+		place = "Prancing Peaks",
+		blurb = "Prances side to side. Hard to predict!",
+		speed = 11.8,
+		lead = 0.5,
+		charge = { range = 18, windup = 0.9, speed = 35, duration = 1.1, recover = 1.3, cooldown = 4.2 },
+		sway = { angle = 0.35, freq = 0.7 },
+		obstacles = 8,
+		kinds = { "crystal", "pine", "snowman" },
+		theme = "peaks",
+	})
+	-- spread the sleeping spots evenly again so the runs keep getting longer
+	for i, level in ipairs(Config.LEVELS) do
+		level.deerZ = -2 - math.floor((i - 1) * 26 / (#Config.LEVELS - 1) + 0.5)
+	end
+end
+
 -- Magic toys -----------------------------------------------------------------
 -- Rarity decides the power (approved provisional numbers); the toy itself is
 -- a collectible look. Every toy of the same rarity is equally strong, so the

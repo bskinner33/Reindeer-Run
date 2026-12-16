@@ -96,14 +96,14 @@ function Layout.build(config)
 	layout.village = {
 		radius = config.VILLAGE_RADIUS,
 		tree = { x = 0, z = 0 },
-		podium = { x = 0, y = 4.2 + layout.spawnHeight, z = 15 },
+		podium = { x = 0, y = 4.2 + layout.spawnHeight, z = 18 },
 	}
 
 	-- Lobby standing spots: a ring around the tree so players never stack.
 	function layout.lobbySpot(index)
 		local n = 8
-		local a = ((index - 1) % n) / n * math.pi * 2
-		return { x = math.sin(a) * 22, y = layout.spawnHeight, z = math.cos(a) * 22 + 2 }
+		local a = (((index - 1) % n) + 0.5) / n * math.pi * 2
+		return { x = math.sin(a) * 29, y = layout.spawnHeight + 0.2, z = math.cos(a) * 29 }
 	end
 
 	-- Bases --------------------------------------------------------------
