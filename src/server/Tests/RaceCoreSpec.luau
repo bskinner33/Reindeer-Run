@@ -608,12 +608,18 @@ end)
 test("later reindeer charge; charges end at the safe zone edge", function()
 	local sim = twoPlayerRace({})
 	local a = sim:player(A)
-	a.level = 3 -- Donner (white-box: skip ahead)
-	local deer = sim.core.deer[3]
+	local donner = 3
+	for index, level in ipairs(sim.config.LEVELS) do
+		if level.name == "Donner" then
+			donner = index
+		end
+	end
+	a.level = donner -- white-box: skip ahead to the first charging reindeer
+	local deer = sim.core.deer[donner]
 	sim:goToGift(A, 1)
 	expect(sim:grab(A, 1))
 	local sawWindup, sawCharge = false, false
-	local arena = sim.layout.arenas[3]
+	local arena = sim.layout.arenas[donner]
 	for _ = 1, 300 do
 		local pos = sim.pos[A]
 		if not pos or not a.inArena then

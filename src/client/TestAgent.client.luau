@@ -122,6 +122,7 @@ local function snapshot()
 		objective = gui and labelText(gui, { "Root", "Objective", "Text" }),
 		lives = gui and labelText(gui, { "Root", "Stats", "Lives" }),
 		modalTitle = card and modal.Visible and labelText(card, { "Title" }) or nil,
+		lifetime = card and modal.Visible and labelText(card, { "Lifetime" }) or nil,
 		revealVisible = root and root:FindFirstChild("ToyReveal") and root.ToyReveal.Visible or false,
 		timeoutVisible = root and root:FindFirstChild("Timeout") and root.Timeout.Visible or false,
 		standingsRows = root and root:FindFirstChild("Standings") and #root.Standings.List:GetChildren() - 1 or 0,
@@ -168,10 +169,39 @@ remote.OnClientEvent:Connect(function(command, data)
 		task.wait(0.5)
 		local ok, result = pcall(snapshot)
 		remote:FireServer("snapshot", { id = data.id, ok = ok, data = ok and result or tostring(result) })
-	elseif command == "click" then
+	elseif command == "sounds" then
+		-- do the built-in sound files really load on this client?
+		local Sfx = require(script.Parent:WaitForChild("Sfx"))
+		local sounds, total, missing = {}, 0, {}
+		for name, id in pairs(Sfx.SOUNDS) do
+			local sound = Instance.new("Sound")
+			sound.SoundId = id
+			sound.Volume = 0
+			sound.Parent = game:GetService("SoundService")
+			sounds[name] = sound
+			total = total + 1
+		end
+		local deadline = os.clock() + 5
+		repeat
+			task.wait(0.2)
+			missing = {}
+			for name, sound in pairs(sounds) do
+				if not (sound.IsLoaded and sound.TimeLength > 0) then
+					table.insert(missing, name)
+				end
+			end
+		until #missing == 0 or os.clock() > deadline
+		for _, sound in pairs(sounds) do
+			sound:Destroy()
+		end
+		remote:FireServer("sounds", { id = data.id, total = total, missing = missing })
+	elseif command == "panel" then
 		local gui = player.PlayerGui:FindFirstChild("ReindeerRunHud")
-		local button = gui and gui:FindFirstChild(data.name, true)
-		remote:FireServer("clicked", { id = data.id, found = button ~= nil })
+		local event = gui and gui:FindFirstChild("OpenPanel")
+		if event then
+			event:Fire(data.name)
+		end
+		remote:FireServer("panel", { id = data.id, found = event ~= nil })
 	end
 end)
 remote:FireServer("ready", {})

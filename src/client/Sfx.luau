@@ -20,6 +20,8 @@ local SOUNDS = {
 	fall = "rbxasset://sounds/action_falling.ogg",
 }
 
+Sfx.SOUNDS = SOUNDS
+
 -- major scale as playback-speed ratios: do re mi fa so la ti do
 local NOTE = { 1, 1.122, 1.26, 1.335, 1.498, 1.682, 1.888, 2, 2.245, 2.52 }
 

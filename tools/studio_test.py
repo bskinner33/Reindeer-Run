@@ -5,6 +5,7 @@
     python tools/studio_test.py play    # real play session: 1 server + 2 clients
     python tools/studio_test.py levels  # balance probe: one bot plays every level
     python tools/studio_test.py all
+    python tools/studio_test.py levels --shots   # also save pictures of the test windows to build/shots/
 
 How it works: the place is rebuilt with tools/build_place.py, then Studio is
 started with its documented command line
@@ -39,7 +40,7 @@ def find_studio() -> Path:
     return candidates[0]
 
 
-def run(name: str, script: Path, timeout: int) -> bool:
+def run(name: str, script: Path, timeout: int, shots: bool = False) -> bool:
     place = BUILD / "ReindeerRun.rbxlx"
     out = BUILD / f"studio-{name}.log"
     if out.exists():
@@ -54,6 +55,10 @@ def run(name: str, script: Path, timeout: int) -> bool:
     ]
     print(f"[{name}] starting Studio (timeout {timeout}s) ...", flush=True)
     started = time.time()
+    shooter = None
+    if shots:
+        from window_shots import Shooter
+        shooter = Shooter(BUILD / "shots", name).start()
     process = subprocess.Popen(command)
     try:
         process.wait(timeout=timeout)
@@ -61,6 +66,8 @@ def run(name: str, script: Path, timeout: int) -> bool:
         process.kill()  # only the Studio process this script started
         print(f"[{name}] TIMED OUT after {timeout}s; Studio process stopped.")
     print(f"[{name}] Studio exited after {time.time() - started:.0f}s")
+    if shooter:
+        print(f"[{name}] saved {shooter.stop()} pictures in {BUILD / 'shots'}")
     if not out.exists():
         print(f"[{name}] no output file was produced: {out}")
         return False
@@ -86,6 +93,7 @@ def main() -> int:
     parser.add_argument("suite", choices=["unit", "play", "levels", "all"])
     parser.add_argument("--timeout", type=int, default=0, help="seconds (default: 180 unit, 600 play)")
     parser.add_argument("--no-build", action="store_true")
+    parser.add_argument("--shots", action="store_true", help="save pictures of the test windows to build/shots/")
     args = parser.parse_args()
 
     if not args.no_build:
@@ -93,11 +101,11 @@ def main() -> int:
 
     ok = True
     if args.suite in ("unit", "all"):
-        ok = run("unit", ROOT / "tools" / "studio" / "unit.luau", args.timeout or 180) and ok
+        ok = run("unit", ROOT / "tools" / "studio" / "unit.luau", args.timeout or 180, args.shots) and ok
     if args.suite in ("play", "all"):
-        ok = run("play", ROOT / "tools" / "studio" / "play.luau", args.timeout or 600) and ok
+        ok = run("play", ROOT / "tools" / "studio" / "play.luau", args.timeout or 600, args.shots) and ok
     if args.suite == "levels":
-        ok = run("levels", ROOT / "tools" / "studio" / "levels.luau", args.timeout or 600) and ok
+        ok = run("levels", ROOT / "tools" / "studio" / "levels.luau", args.timeout or 600, args.shots) and ok
     print("RESULT: " + ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 

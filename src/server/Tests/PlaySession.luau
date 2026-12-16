@@ -789,7 +789,20 @@ local function main(args)
 	check("rematch: shelves are empty, every present is back, every reindeer is asleep", shelvesEmpty and giftsBack and deerHome)
 	check("rematch: the game is playable again (level 1 completed in round two)", (playLevel(W, 3)))
 
-	-- 13. Clients' view of the whole session ------------------------------------------------------------------
+	-- 13. Toy book, help, and the clients' view of the whole session ---------------------------------------------
+	ask(W, "panel", { name = "book" })
+	ask(L, "panel", { name = "help" })
+	task.wait(4.5) -- (long enough for the picture taker)
+	local bookSnap = snapshot(W) or {}
+	local lifetime = tostring(bookSnap.lifetime)
+	check("toy book: opens and lists this visit's toys and lifetime numbers", bookSnap.modalTitle == "My Toy Book" and string.find(lifetime, "Found [1-7] of 7 toys") ~= nil and string.find(lifetime, "Wins: 1", 1, true) ~= nil and string.find(lifetime, "Races: 1", 1, true) ~= nil, lifetime)
+	local helpSnap = snapshot(L) or {}
+	check("help: the How to play panel opens", helpSnap.modalTitle == "How to play", helpSnap.modalTitle)
+	ask(W, "panel", { name = "close" })
+	ask(L, "panel", { name = "close" })
+	local soundReply = ask(W, "sounds", {}, 10) or {}
+	check("sounds: every built-in sound file the game uses loads on the client", soundReply.total ~= nil and soundReply.total >= 6 and #(soundReply.missing or { "?" }) == 0, soundReply.missing and table.concat(soundReply.missing, ",") or "no reply")
+	check("toy book: a returning player's collection gives no race power", w.speed <= config.BASE_SPEED + 1.3 and l.speed == config.BASE_SPEED, w.speed)
 	for _, player in ipairs({ W, L }) do
 		local snap, why = snapshot(player)
 		check("client " .. player.Name .. ": no script errors during the whole session", snap ~= nil and #snap.errors == 0, snap and table.concat(snap.errors, " | ") or why)
