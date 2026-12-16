@@ -25,13 +25,13 @@ local GOLD = rgb(255, 210, 80)
 local WHITE = rgb(250, 250, 255)
 
 local THEMES = {
-	meadow = { ground = rgb(240, 246, 255), fence = WOOD, accent = rgb(250, 220, 90), material = Enum.Material.Snow },
-	candy = { ground = rgb(255, 232, 242), fence = rgb(250, 250, 255), accent = rgb(255, 120, 170), material = Enum.Material.Snow },
+	meadow = { ground = rgb(226, 234, 246), fence = WOOD, accent = rgb(250, 220, 90), material = Enum.Material.Snow },
+	candy = { ground = rgb(244, 214, 228), fence = rgb(250, 250, 255), accent = rgb(255, 120, 170), material = Enum.Material.Snow },
 	ridge = { ground = rgb(214, 222, 236), fence = DARK_WOOD, accent = rgb(150, 160, 190), material = Enum.Material.Snow },
 	woods = { ground = rgb(226, 240, 230), fence = DARK_WOOD, accent = rgb(150, 110, 220), material = Enum.Material.Snow },
 	hollow = { ground = rgb(206, 212, 232), fence = rgb(70, 60, 70), accent = rgb(255, 70, 70), material = Enum.Material.Snow },
 	lake = { ground = rgb(186, 224, 250), fence = rgb(120, 170, 210), accent = rgb(90, 200, 255), material = Enum.Material.Ice },
-	stage = { ground = rgb(244, 232, 255), fence = rgb(200, 150, 230), accent = rgb(255, 150, 220), material = Enum.Material.SmoothPlastic },
+	stage = { ground = rgb(214, 198, 236), fence = rgb(200, 150, 230), accent = rgb(255, 150, 220), material = Enum.Material.SmoothPlastic },
 	track = { ground = rgb(236, 246, 240), fence = rgb(60, 160, 110), accent = rgb(60, 200, 120), material = Enum.Material.Snow },
 	peaks = { ground = rgb(250, 240, 228), fence = rgb(200, 140, 80), accent = rgb(255, 170, 60), material = Enum.Material.Snow },
 }
@@ -41,10 +41,11 @@ local NORMAL_FRICTION = PhysicalProperties.new(0.7, 0.3, 0.5)
 local function setupLighting()
 	Lighting.ClockTime = 16.7
 	Lighting.GeographicLatitude = 62
-	Lighting.Brightness = 2.2
+	Lighting.Brightness = 1.5
 	Lighting.Ambient = rgb(110, 120, 150)
 	Lighting.OutdoorAmbient = rgb(140, 150, 180)
 	Lighting.ColorShift_Top = rgb(255, 220, 190)
+	Lighting.ExposureCompensation = -0.25 -- bright snow everywhere: keep it from glaring
 	Lighting.EnvironmentDiffuseScale = 0.6
 	Lighting.EnvironmentSpecularScale = 0.4
 	Lighting.GlobalShadows = true
@@ -64,9 +65,9 @@ local function setupLighting()
 	atmosphere.Parent = Lighting
 	local bloom = Instance.new("BloomEffect")
 	bloom.Name = "ReindeerRunBloom"
-	bloom.Intensity = 0.55
-	bloom.Size = 26
-	bloom.Threshold = 1.1
+	bloom.Intensity = 0.3
+	bloom.Size = 22
+	bloom.Threshold = 1.9
 	bloom.Parent = Lighting
 	local color = Instance.new("ColorCorrectionEffect")
 	color.Name = "ReindeerRunColor"
@@ -114,9 +115,9 @@ local function buildVillage(folder, config, layout)
 	local star = Build.ball(village, "TreeStar", CFrame.new(0, 43.5, 0), 3.4, GOLD, Enum.Material.Neon, { CanCollide = false })
 	Build.block(village, "TreeStar", CFrame.new(0, 43.5, 0) * CFrame.Angles(0, 0, math.rad(45)), Vector3.new(5, 5, 0.6), GOLD, Enum.Material.Neon, { CanCollide = false })
 	Build.block(village, "TreeStar", CFrame.new(0, 43.5, 0), Vector3.new(5, 5, 0.6), GOLD, Enum.Material.Neon, { CanCollide = false })
-	Build.light(star, GOLD, 60, 2)
+	Build.light(star, GOLD, 50, 0.9)
 	local treeLight = Build.ghost(village, { Name = "TreeGlow", Size = Vector3.new(1, 1, 1), CFrame = CFrame.new(0, 14, 0), Transparency = 1 })
-	Build.light(treeLight, rgb(255, 220, 170), 50, 1.4)
+	Build.light(treeLight, rgb(255, 226, 190), 44, 0.55)
 	local giftColors = { RED, GREEN, rgb(66, 135, 245), rgb(170, 100, 220), GOLD }
 	for i = 1, 9 do
 		local a = i / 9 * math.pi * 2 + 0.3
