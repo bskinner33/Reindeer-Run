@@ -3,6 +3,7 @@
 
     python tools/studio_test.py unit    # pure rule tests in Studio's Luau VM
     python tools/studio_test.py play    # real play session: 1 server + 2 clients
+    python tools/studio_test.py levels  # balance probe: one bot plays every level
     python tools/studio_test.py all
 
 How it works: the place is rebuilt with tools/build_place.py, then Studio is
@@ -82,7 +83,7 @@ def run(name: str, script: Path, timeout: int) -> bool:
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("suite", choices=["unit", "play", "all"])
+    parser.add_argument("suite", choices=["unit", "play", "levels", "all"])
     parser.add_argument("--timeout", type=int, default=0, help="seconds (default: 180 unit, 600 play)")
     parser.add_argument("--no-build", action="store_true")
     args = parser.parse_args()
@@ -95,6 +96,8 @@ def main() -> int:
         ok = run("unit", ROOT / "tools" / "studio" / "unit.luau", args.timeout or 180) and ok
     if args.suite in ("play", "all"):
         ok = run("play", ROOT / "tools" / "studio" / "play.luau", args.timeout or 600) and ok
+    if args.suite == "levels":
+        ok = run("levels", ROOT / "tools" / "studio" / "levels.luau", args.timeout or 600) and ok
     print("RESULT: " + ("PASS" if ok else "FAIL"))
     return 0 if ok else 1
 

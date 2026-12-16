@@ -25,9 +25,9 @@ local PlayerData = require(script.Parent:WaitForChild("PlayerData"))
 local Hooks = require(script.Parent:WaitForChild("Hooks"))
 local worldFolder = script.Parent:WaitForChild("World")
 local WorldBuilder = require(worldFolder:WaitForChild("WorldBuilder"))
-local ToyModels = require(worldFolder:WaitForChild("ToyModels"))
+local ToyModels = require(shared:WaitForChild("ToyModels"))
 local Props = require(worldFolder:WaitForChild("Props"))
-local Build = require(worldFolder:WaitForChild("Build"))
+local Build = require(shared:WaitForChild("Build"))
 
 -- Automated play-session tests (Studio only) may shorten timers.
 local testArgs = nil
@@ -62,6 +62,7 @@ remotes:SetAttribute("Version", Config.VERSION)
 remotes:SetAttribute("LevelCount", #Config.LEVELS)
 remotes:SetAttribute("Phase", "Waiting")
 remotes:SetAttribute("Saving", PlayerData.isSaving())
+remotes:SetAttribute("TestMode", testArgs ~= nil)
 remotes.Parent = ReplicatedStorage
 
 Players.RespawnTime = 2
@@ -155,6 +156,7 @@ local actions = {}
 
 local function deny(player, action, reason)
 	notifyEvent:FireClient(player, "Denied", { action = action, reason = reason })
+	Hooks.lastDenied[player] = { action = action, reason = reason, at = os.clock() }
 end
 
 function actions.enter(player, slot)

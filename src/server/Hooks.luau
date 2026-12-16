@@ -3,4 +3,4 @@
 	automated play-session test (Tests/PlaySession) can reach the running game.
 	Not used by gameplay.
 ]]
-return {}
+return { lastDenied = {} }
