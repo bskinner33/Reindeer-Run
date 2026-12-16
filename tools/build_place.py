@@ -8,7 +8,7 @@ subset of the Rojo project format this repository needs:
 
   * "$className" on a node
   * "$path" pointing at a directory of scripts
-  * "$properties" containing booleans or strings
+  * "$properties" containing booleans, strings or enums written as {"Enum": n}
 
 File name rules (same as Rojo):
   Name.server.luau -> Script        Name.client.luau -> LocalScript
@@ -108,6 +108,9 @@ class Builder:
                 out.append(f'<bool name="{escape(key)}">{"true" if value else "false"}</bool>')
             elif isinstance(value, str):
                 out.append(f'<string name="{escape(key)}">{escape(value)}</string>')
+            elif isinstance(value, dict) and list(value) == ["Enum"] and isinstance(value["Enum"], int):
+                # Rojo's explicit form for enum properties: { "Enum": <number> }
+                out.append(f'<token name="{escape(key)}">{value["Enum"]}</token>')
             else:
                 raise SystemExit(
                     f"Property {key}={value!r}: only booleans and strings are supported by "

@@ -1,6 +1,7 @@
 --[[
 	Reindeer Run - the magic toys, built from plain parts.
 	ToyModels.build(parent, key, at, scale) -> Model resting on `at` (a ground CFrame).
+	Shared so the client can show toys in the reveal card and collection book.
 ]]
 
 local Build = require(script.Parent:WaitForChild("Build"))

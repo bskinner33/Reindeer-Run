@@ -6,7 +6,7 @@
 	radius the rule engine uses for the reindeer (shared/Layout.OBSTACLE_RADIUS).
 ]]
 
-local Build = require(script.Parent:WaitForChild("Build"))
+local Build = require(game:GetService("ReplicatedStorage"):WaitForChild("ReindeerRun"):WaitForChild("Build"))
 
 local Props = {}
 

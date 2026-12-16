@@ -9,7 +9,7 @@
 
 local Lighting = game:GetService("Lighting")
 
-local Build = require(script.Parent:WaitForChild("Build"))
+local Build = require(game:GetService("ReplicatedStorage"):WaitForChild("ReindeerRun"):WaitForChild("Build"))
 local Props = require(script.Parent:WaitForChild("Props"))
 local ReindeerModel = require(script.Parent:WaitForChild("ReindeerModel"))
 
@@ -380,6 +380,8 @@ local function buildArena(folder, config, layout, index)
 		Props.candy(model, origin * CFrame.new(s * (halfW - 2), 0, safeZ) * CFrame.Angles(0, s > 0 and math.pi or 0, 0), 1.2)
 	end
 	local safeSign = Build.ghost(model, { Name = "SafeSign", Size = Vector3.new(1, 1, 1), CFrame = origin * CFrame.new(0, 1, safeZ), Transparency = 1 })
+	safeSign:SetAttribute("Level", index)
+	game:GetService("CollectionService"):AddTag(safeSign, "ReindeerRunSafeSign")
 	Build.billboard(safeSign, "SAFE LINE", { height = 8, size = UDim2.fromScale(18, 3), color = rgb(120, 255, 160), maxDistance = 220 })
 
 	-- title banner at the far end, facing the entrance
@@ -435,6 +437,7 @@ local function buildArena(folder, config, layout, index)
 		local prompt = Build.prompt(present.box, "Grab", spot.daring and "Daring present" or "Present", config.PROMPT_DISTANCE)
 		prompt:SetAttribute("Kind", "Gift")
 		prompt:SetAttribute("Level", index)
+		prompt:SetAttribute("Index", j)
 		gifts[j] = { model = present.model, box = present.box, parts = present.parts, prompt = prompt, glow = glow, visible = true }
 	end
 

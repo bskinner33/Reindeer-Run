@@ -16,7 +16,7 @@
 
 local CollectionService = game:GetService("CollectionService")
 
-local Build = require(script.Parent:WaitForChild("Build"))
+local Build = require(game:GetService("ReplicatedStorage"):WaitForChild("ReindeerRun"):WaitForChild("Build"))
 
 local ReindeerModel = {}
 

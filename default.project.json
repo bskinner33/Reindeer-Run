@@ -28,6 +28,14 @@
           "$path": "src/client"
         }
       }
+    },
+    "TextChatService": {
+      "$className": "TextChatService",
+      "$properties": {
+        "ChatVersion": {
+          "Enum": 1
+        }
+      }
     }
   }
 }

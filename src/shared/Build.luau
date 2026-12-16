@@ -170,6 +170,7 @@ function Build.prompt(part, actionText, objectText, distance)
 	prompt.KeyboardKeyCode = Enum.KeyCode.E
 	prompt.GamepadKeyCode = Enum.KeyCode.ButtonX
 	prompt.Parent = part
+	game:GetService("CollectionService"):AddTag(prompt, "ReindeerRunPrompt")
 	return prompt
 end
 
