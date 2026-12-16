@@ -117,9 +117,11 @@ root.Parent = gui
 local function updateScale()
 	local camera = workspace.CurrentCamera
 	local size = camera and camera.ViewportSize or Vector2.new(1280, 720)
-	local scale = math.clamp(size.Y / 760, 0.52, 1.35)
-	-- very narrow screens (phones held upright) need a little more shrinking
-	scale = math.min(scale, math.max(0.45, size.X / 900))
+	-- Designed on a 760-tall canvas. Phones (about 330-390 tall in landscape) get
+	-- 0.6 so text stays readable; the tallest panel (470) still fits.
+	local scale = math.clamp(size.Y / 760, 0.6, 1.35)
+	-- narrower screens: keep the top banner and the standings board apart
+	scale = math.min(scale, math.max(0.45, size.X / 1060))
 	uiScale.Scale = scale
 	-- a scaled frame needs to be larger so that it still covers the screen
 	root.Size = UDim2.fromScale(1 / scale, 1 / scale)
@@ -172,7 +174,7 @@ local function button(label, color, position)
 		BackgroundColor3 = color,
 		AutoButtonColor = true,
 		Position = position,
-		Size = UDim2.fromOffset(102, 44),
+		Size = UDim2.fromOffset(102, 50),
 	}, { corner(12) })
 	stroke(SNOW, 2, 0.4).Parent = b
 	return b
@@ -299,6 +301,20 @@ local function showReveal(data)
 		end
 	end)
 end
+local function hideReveal()
+	if revealHolder.Visible then
+		revealToken = revealToken + 1
+		revealHolder.Visible = false
+		revealHolder:ClearAllChildren()
+		spinning = {}
+	end
+end
+-- Never let the card cover the view once the player is back among the reindeer.
+player:GetAttributeChangedSignal("RRInArena"):Connect(function()
+	if player:GetAttribute("RRInArena") == true then
+		hideReveal()
+	end
+end)
 
 -- Pop-up panels (help, toy book, welcome, results) ---------------------------------------------
 local modal = new("Frame", { Name = "Modal", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(660, 470), Visible = false, ZIndex = 40 })
@@ -411,6 +427,19 @@ bookButton.Activated:Connect(function()
 		openBook()
 	end
 end)
+-- Lets other client scripts (and the automated tests) open or close a panel.
+local openPanel = Instance.new("BindableEvent")
+openPanel.Name = "OpenPanel"
+openPanel.Event:Connect(function(kind)
+	if kind == "help" then
+		openHelp()
+	elseif kind == "book" then
+		openBook()
+	else
+		closeModal()
+	end
+end)
+openPanel.Parent = gui
 
 -- Results --------------------------------------------------------------------------------------
 local confettiFolder = new("Frame", { Name = "Confetti", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 35, ClipsDescendants = true })
@@ -563,6 +592,7 @@ local function refresh()
 
 	if phase ~= lastPhase then
 		if phase == "Results" then
+			hideReveal() -- the results board takes over the middle of the screen
 			openResults()
 		elseif lastPhase == "Results" and modalKind == "results" then
 			closeModal()
