@@ -243,15 +243,19 @@ function HudSession.main(args)
 
 	-- 1. the real screen of this client ------------------------------------------------------
 	-- Roblox reports its top bar, and the Device Simulator its screen, a moment
-	-- after the client starts: wait until two looks a second apart agree.
+	-- after the client starts: wait until two looks a second apart agree. (In
+	-- some Studio sessions a test client never gets a top bar at all; after a
+	-- few seconds that is accepted, reported, and checked as it then appears.)
 	local first = layoutNow()
-	for _ = 1, 20 do
+	local stable = false
+	for look = 1, 20 do
 		task.wait(1)
 		local again = layoutNow()
-		local settled = first and again and first.viewport.x > 100 and first.inset.top > 0
-			and first.viewport.x == again.viewport.x and first.viewport.y == again.viewport.y and first.scale == again.scale
+		stable = first ~= nil and again ~= nil and first.viewport.x > 100
+			and first.viewport.x == again.viewport.x and first.viewport.y == again.viewport.y
+			and first.scale == again.scale and first.inset.top == again.inset.top
 		first = again
-		if settled then
+		if stable and (first.inset.top > 0 or look >= 8) then
 			break
 		end
 	end
@@ -271,7 +275,10 @@ function HudSession.main(args)
 	if first.chat and (first.chat.w or 0) > 0 then
 		check("measured chat window matches the calculation used for the pretend screens", first.chat.w and math.abs(first.chat.w - 0.4 * 0.7 * first.root.w) < 0.03 * first.root.w and math.abs(first.chat.h - 0.25 * first.root.h) < 0.05 * first.root.h, string.format("%.0fx%.0f on a %.0fx%.0f screen", first.chat.w or -1, first.chat.h or -1, first.root.w, first.root.h))
 	end
-	check("the screen had finished setting itself up before it was measured", first.viewport.x > 100 and first.inset.top > 0, string.format("%dx%d, top bar %d", first.viewport.x, first.viewport.y, first.inset.top))
+	check("the screen had finished setting itself up before it was measured", stable and first.viewport.x > 100, string.format("%dx%d, top bar %d", first.viewport.x, first.viewport.y, first.inset.top))
+	if first.inset.top == 0 then
+		info("Roblox gave this test client no top bar in this session; the display was checked as it appears without one")
+	end
 	if args.realOnly then
 		check("this client really is a touch device in the Device Simulator", first.touch == true, tostring(first.touch))
 	end

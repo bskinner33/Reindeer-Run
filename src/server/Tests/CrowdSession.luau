@@ -636,52 +636,58 @@ function CrowdSession.soak(args)
 		end
 		local beatsBefore, timeBefore, slowBefore = health.beats, health.time, health.slow
 		-- every player does something different, all at once
-		forAll(players, function(player, i)
-			local p = record(player)
-			if i <= 2 then
-				-- plays properly
-				while core.phase == "Racing" and core.roundId == roundId do
-					playLevel(player, 2 + i)
-					task.wait(0.2)
-				end
-			elseif i == 3 then
-				-- takes a daring present and just stands there: caught again and again, then a time-out
-				while core.phase == "Racing" and core.roundId == roundId do
-					if p.timeoutUntil > 0 then
-						task.wait(0.5)
-					elseif (p.inArena or enterPaddock(player)) and fetchGift(player, 1) then
-						waitFor(function()
-							return p.gift == nil or core.phase ~= "Racing"
-						end, 15)
-					else
-						task.wait(0.5)
+		local puppetsDone = false
+		task.spawn(function()
+			forAll(players, function(player, i)
+				local p = record(player)
+				if i <= 2 then
+					-- plays properly
+					while core.phase == "Racing" and core.roundId == roundId do
+						playLevel(player, 2 + i)
+						task.wait(0.2)
 					end
-				end
-			else
-				-- takes a present, then resets their character (the "Reset" button)
-				while core.phase == "Racing" and core.roundId == roundId do
-					if p.timeoutUntil > 0 then
-						task.wait(0.5)
-					elseif (p.inArena or enterPaddock(player)) and fetchGift(player, 2) then
-						local _, humanoid = rootOf(player)
-						if humanoid then
-							humanoid.Health = 0
-							resets = resets + 1
+				elseif i == 3 then
+					-- takes a daring present and just stands there: caught again and again, then a time-out
+					while core.phase == "Racing" and core.roundId == roundId do
+						if p.timeoutUntil > 0 then
+							task.wait(0.5)
+						elseif (p.inArena or enterPaddock(player)) and fetchGift(player, 1) then
+							waitFor(function()
+								return p.gift == nil or core.phase ~= "Racing"
+							end, 15)
+						else
+							task.wait(0.5)
 						end
-						waitFor(function()
-							return rootOf(player) ~= nil and p.alive and not p.pending
-						end, 10)
-					else
-						task.wait(0.5)
+					end
+				else
+					-- takes a present, then resets their character (the "Reset" button)
+					while core.phase == "Racing" and core.roundId == roundId do
+						if p.timeoutUntil > 0 then
+							task.wait(0.5)
+						elseif (p.inArena or enterPaddock(player)) and fetchGift(player, 2) then
+							local _, humanoid = rootOf(player)
+							if humanoid then
+								humanoid.Health = 0
+								resets = resets + 1
+							end
+							waitFor(function()
+								return rootOf(player) ~= nil and p.alive and not p.pending
+							end, 10)
+						else
+							task.wait(0.5)
+						end
 					end
 				end
-			end
-			return true
-		end, roundSeconds + 30)
+				return true
+			end, roundSeconds + 60)
+			puppetsDone = true
+		end)
+		-- the moment the race ends is the moment to look: the results only stay for a few seconds
 		waitFor(function()
-			return core.phase == "Results"
-		end, 10)
-		check(string.format("round %d: the time limit ended the race - nobody wins a race that ran out of time", round), core.phase == "Results" and core.endReason == "TimeUp" and core.winnerId == nil, tostring(core.endReason))
+			return core.phase ~= "Racing" or core.roundId ~= roundId
+		end, roundSeconds + 20)
+		local endedBy, winnerAtEnd, phaseAtEnd = core.endReason, core.winnerId, core.phase
+		check(string.format("round %d: the time limit ended the race - nobody wins a race that ran out of time", round), phaseAtEnd == "Results" and endedBy == "TimeUp" and winnerAtEnd == nil, string.format("phase %s, ended by %s", tostring(phaseAtEnd), tostring(endedBy)))
 		for _, entry in ipairs(core.standings or {}) do
 			toysWon = toysWon + (entry.toys or 0)
 			catchesSeen = catchesSeen + (entry.catches or 0)
@@ -691,12 +697,17 @@ function CrowdSession.soak(args)
 				timeoutsSeen = timeoutsSeen + 1
 			end
 		end
-		played = played + 1
-		table.insert(rates, { rate = (health.beats - beatsBefore) / math.max(0.001, health.time - timeBefore), slow = health.slow - slowBefore })
 		if round == 1 then
 			local snap = snapshot(players[2])
 			check("round 1: the screen says \"Time's up!\" and was warned beforehand", snap ~= nil and snap.modalTitle ~= nil and string.find(snap.modalTitle, "Time's up", 1, true) ~= nil and (snap.notes.TimeWarning or 0) == 1, snap and tostring(snap.modalTitle))
 		end
+		-- the puppets must all have let go before the next race begins
+		waitFor(function()
+			return puppetsDone
+		end, 9)
+		check(string.format("round %d: every test player stopped when the race ended", round), puppetsDone and (core.phase == "Results" or core.phase == "Countdown"), tostring(core.phase))
+		played = played + 1
+		table.insert(rates, { rate = (health.beats - beatsBefore) / math.max(0.001, health.time - timeBefore), slow = health.slow - slowBefore })
 	end
 
 	-- the race after the last one: the final clean start to measure, and nobody plays it

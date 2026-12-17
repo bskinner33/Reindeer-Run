@@ -205,21 +205,27 @@ local function enterPaddock(player)
 	local base = layout.bases[p.slot]
 	local walked = walkTo(player, { x = base.gate.x, z = base.gate.z }, { radius = 5, timeout = 15 })
 	local pressed = 0
+	-- (every helper gives up at once when the race is over, so that a puppet
+	-- never carries on into the results or the next race)
 	for _ = 1, 3 do
+		if core.phase ~= "Racing" then
+			break
+		end
 		local _, wasShown = press(player, { kind = "Gate", slot = p.slot })
 		if wasShown then
 			pressed = pressed + 1
 		end
 		if waitFor(function()
-			return p.inArena
+			return p.inArena or core.phase ~= "Racing"
 		end, 2.5) then
 			break
 		end
 	end
-	local ok = waitFor(function()
-		return p.inArena and not p.pending
+	waitFor(function()
+		return (p.inArena and not p.pending) or core.phase ~= "Racing"
 	end, 6)
-	if ok ~= true then
+	local ok = p.inArena == true and not p.pending
+	if ok ~= true and core.phase == "Racing" then
 		local position = here(player)
 		local denied = Hooks.lastDenied[player]
 		info(string.format(
@@ -252,10 +258,14 @@ local function fetchGift(player, index)
 		return false, "walk: " .. result
 	end
 	for _ = 1, 3 do
+		if core.phase ~= "Racing" then
+			break
+		end
 		press(player, { kind = "Gift", level = p.level, index = index })
-		if waitFor(function()
-			return p.gift ~= nil
-		end, 2) then
+		waitFor(function()
+			return p.gift ~= nil or core.phase ~= "Racing"
+		end, 2)
+		if p.gift ~= nil then
 			return true, "grab"
 		end
 		if core.gifts[p.level][index].owner ~= nil then
@@ -290,14 +300,18 @@ local function openPresent(player)
 	walkTo(player, { x = base.chest.x, z = base.chest.z }, { radius = 6, timeout = 15 })
 	local before = p.completed
 	for _ = 1, 3 do
+		if core.phase ~= "Racing" then
+			break
+		end
 		press(player, { kind = "Chest", slot = p.slot })
-		if waitFor(function()
-			return p.completed > before
-		end, 2.5) then
+		waitFor(function()
+			return p.completed > before or core.phase ~= "Racing"
+		end, 2.5)
+		if p.completed > before then
 			return true
 		end
 	end
-	return false
+	return p.completed > before
 end
 
 -- Play one whole level with the careful strategy, retrying after catches.
