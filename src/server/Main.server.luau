@@ -22,26 +22,23 @@ local Config = require(shared:WaitForChild("Config"))
 local Layout = require(shared:WaitForChild("Layout"))
 local RaceCore = require(script.Parent:WaitForChild("RaceCore"))
 local PlayerData = require(script.Parent:WaitForChild("PlayerData"))
-local Hooks = require(script.Parent:WaitForChild("Hooks"))
 local worldFolder = script.Parent:WaitForChild("World")
 local WorldBuilder = require(worldFolder:WaitForChild("WorldBuilder"))
 local ToyModels = require(shared:WaitForChild("ToyModels"))
 local Props = require(worldFolder:WaitForChild("Props"))
 local Build = require(shared:WaitForChild("Build"))
 
--- Automated play-session tests (Studio only) may shorten timers.
-local testArgs = nil
-if RunService:IsStudio() then
-	local ok, args = pcall(function()
-		return game:GetService("StudioTestService"):GetTestArgs()
-	end)
-	if ok and type(args) == "table" and args.reindeerRunTest then
-		testArgs = args
-		if type(args.config) == "table" then
-			for key, value in pairs(args.config) do
-				(Config :: any)[key] = value
-			end
-		end
+-- Automated tests. Everything they need lives in the "Tests" folders, which
+-- tools/build_place.py leaves out of the file built for playing and
+-- publishing. In the test build they still stay off unless Tests/TestGate
+-- says the session was started by tools/studio_test.py in Studio.
+local tests = script.Parent:FindFirstChild("Tests")
+local Hooks = tests and require(tests:WaitForChild("Hooks")) or nil
+local testArgs = tests and require(tests:WaitForChild("TestGate")).args() or nil
+if testArgs and type(testArgs.config) == "table" then
+	-- test sessions may shorten timers
+	for key, value in pairs(testArgs.config) do
+		(Config :: any)[key] = value
 	end
 end
 
@@ -156,7 +153,9 @@ local actions = {}
 
 local function deny(player, action, reason)
 	notifyEvent:FireClient(player, "Denied", { action = action, reason = reason })
-	Hooks.lastDenied[player] = { action = action, reason = reason, at = os.clock() }
+	if Hooks then
+		Hooks.lastDenied[player] = { action = action, reason = reason, at = os.clock() }
+	end
 end
 
 function actions.enter(player, slot)
@@ -565,31 +564,34 @@ end
 
 -- Test access ---------------------------------------------------------------------------
 
-Hooks.core = core
-Hooks.world = world
-Hooks.layout = layout
-Hooks.config = Config
-Hooks.sessions = sessions
-Hooks.actions = actions
-Hooks.notifyEvent = notifyEvent
+if Hooks then
+	Hooks.core = core
+	Hooks.world = world
+	Hooks.layout = layout
+	Hooks.config = Config
+	Hooks.sessions = sessions
+	Hooks.actions = actions
+	Hooks.notifyEvent = notifyEvent
+end
 
 print(string.format("[ReindeerRun] v%s ready: %d reindeer levels, %d bases, lifetime stats %s.", Config.VERSION, #Config.LEVELS, #world.bases, playerData:isSaving() and "saved between visits" or ("this visit only - saving " .. playerData.reason)))
 
 if testArgs then
 	local okTest, err = pcall(function()
-		require(script.Parent:WaitForChild("Tests"):WaitForChild("PlaySession")).run(testArgs)
+		require(tests:WaitForChild("PlaySession")).run(testArgs)
 	end)
 	if not okTest then
 		warn("[ReindeerRun] play-session test crashed: " .. tostring(err))
-		pcall(function()
-			game:GetService("StudioTestService"):EndTest({ passed = 0, failed = 1, lines = { "FAIL  play-session test crashed: " .. tostring(err) } })
-		end)
+		Hooks.crashed = "play-session test crashed: " .. tostring(err)
+		if Hooks.fail then
+			Hooks.fail(Hooks.crashed) -- Tests/TestWatchdog ends the session with a failure
+		end
 	end
-elseif RunService:IsStudio() and Config.STUDIO_SELF_TEST then
+elseif tests and RunService:IsStudio() and Config.STUDIO_SELF_TEST then
 	task.spawn(function()
 		task.wait(1)
 		local okRun, summary = pcall(function()
-			return require(script.Parent:WaitForChild("Tests"):WaitForChild("TestRunner")).runUnit()
+			return require(tests:WaitForChild("TestRunner")).runUnit()
 		end)
 		if not okRun then
 			warn("[ReindeerRun] rule self-test could not run: " .. tostring(summary))

@@ -1,7 +1,13 @@
 #!/usr/bin/env python3
 """Build a Roblox place file (.rbxlx) from this repository with no extra tools.
 
-    python tools/build_place.py            -> build/ReindeerRun.rbxlx
+    python tools/build_place.py               -> build/ReindeerRun.rbxlx
+        The file to play and to publish. It contains NO automated-test code:
+        every folder named "Tests" under src/ is left out.
+
+    python tools/build_place.py --with-tests  -> build/ReindeerRun-test.rbxlx
+        The same game plus the test code. Used by tools/studio_test.py only.
+        Do not publish this file.
 
 It reads default.project.json (the same file Rojo uses) and supports the small
 subset of the Rojo project format this repository needs:
@@ -16,9 +22,10 @@ File name rules (same as Rojo):
   init.luau / init.server.luau / init.client.luau turn the directory itself
   into that script.
 
-If Rojo is installed, `rojo build -o build/ReindeerRun.rbxlx` produces an
-equivalent place and `rojo serve` gives live sync; this script exists so that
-the game can be opened in Studio on a machine with nothing but Python.
+If Rojo is installed, `rojo build` should produce a place equivalent to the
+--with-tests build (Rojo does not leave the Tests folders out); this script
+exists so that the game can be opened in Studio on a machine with nothing but
+Python, and so that the published file is free of test code.
 """
 
 from __future__ import annotations
@@ -40,10 +47,15 @@ SCRIPT_SUFFIXES = (
 )
 
 
+TEST_FOLDER = "Tests"  # folders with this name hold automated-test code only
+
+
 class Builder:
-    def __init__(self) -> None:
+    def __init__(self, with_tests: bool = False) -> None:
         self.next_ref = 0
         self.script_count = 0
+        self.with_tests = with_tests
+        self.left_out: list[str] = []
 
     def ref(self) -> str:
         self.next_ref += 1
@@ -88,6 +100,9 @@ class Builder:
         children: list[str] = []
         for child in sorted(path.iterdir(), key=lambda p: p.name.lower()):
             if child.is_dir():
+                if child.name == TEST_FOLDER and not self.with_tests:
+                    self.left_out.append(str(child.relative_to(ROOT)).replace("\\", "/"))
+                    continue
                 children.append(self.from_path(child.name, child))
                 continue
             info = self.classify(child)
@@ -133,8 +148,11 @@ class Builder:
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--project", default=str(ROOT / "default.project.json"))
-    parser.add_argument("--output", "-o", default=str(ROOT / "build" / "ReindeerRun.rbxlx"))
+    parser.add_argument("--with-tests", action="store_true", help="include the automated-test code (never publish this build)")
+    parser.add_argument("--output", "-o", default=None)
     args = parser.parse_args()
+    if args.output is None:
+        args.output = str(ROOT / "build" / ("ReindeerRun-test.rbxlx" if args.with_tests else "ReindeerRun.rbxlx"))
 
     project_path = Path(args.project).resolve()
     project = json.loads(project_path.read_text(encoding="utf-8"))
@@ -142,14 +160,21 @@ def main() -> int:
     if tree.get("$className") != "DataModel":
         raise SystemExit("The project tree must start with $className DataModel")
 
-    builder = Builder()
+    builder = Builder(with_tests=args.with_tests)
     services = [builder.node(k, v, project_path.parent) for k, v in tree.items() if not k.startswith("$")]
     xml = '<roblox version="4">\n' + "\n".join(services) + "\n</roblox>\n"
 
     output = Path(args.output).resolve()
     output.parent.mkdir(parents=True, exist_ok=True)
     output.write_text(xml, encoding="utf-8", newline="\n")
-    print(f"Built {output} ({builder.script_count} scripts, {len(xml) // 1024} KiB)")
+    kind = "TEST build (do not publish)" if args.with_tests else "play/publish build, no test code"
+    print(f"Built {output} ({builder.script_count} scripts, {len(xml) // 1024} KiB) - {kind}")
+    if builder.left_out:
+        print("  left out: " + ", ".join(builder.left_out))
+    if not args.with_tests:
+        for word in ("TestRemote", "StudioTestService", "reindeerRunTest", "OnServerEvent", "OnServerInvoke"):
+            if word in xml:
+                raise SystemExit(f"The play/publish build must not contain {word!r}, but it does. Move that code into a Tests folder.")
     return 0
 
 

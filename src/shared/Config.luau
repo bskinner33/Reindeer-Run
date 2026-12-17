@@ -67,8 +67,9 @@ Config.TELEPORT_SETTLE_SECONDS = 0.35
 Config.TELEPORT_RETRY_SECONDS = 1
 Config.TELEPORT_MAX_TRIES = 5
 
--- Run the pure rule tests every time a Studio play session starts (never runs
--- on live servers). Results are printed to the Output window.
+-- Run the pure rule tests every time a Studio play session starts. Only in the
+-- test build (tools/build_place.py --with-tests); never on live servers.
+-- Results are printed to the Output window.
 Config.STUDIO_SELF_TEST = true
 
 -- Lifetime statistics / toy collection book. Cosmetic only: nothing stored

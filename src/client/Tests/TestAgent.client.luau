@@ -1,7 +1,8 @@
 --[[
 	Reindeer Run - automated-test helper (client side).
 
-	Does nothing in normal play: it exits immediately unless the server was
+	Not in the file built for playing and publishing at all. In the test build
+	it does nothing in normal play: it exits immediately unless the server was
 	started by tools/studio_test.py. In a test session it lets the server-side
 	test driver press ProximityPrompts as this player and ask what this client
 	can see (HUD, attributes, errors, frame rate).
@@ -171,7 +172,7 @@ remote.OnClientEvent:Connect(function(command, data)
 		remote:FireServer("snapshot", { id = data.id, ok = ok, data = ok and result or tostring(result) })
 	elseif command == "sounds" then
 		-- do the built-in sound files really load on this client?
-		local Sfx = require(script.Parent:WaitForChild("Sfx"))
+		local Sfx = require(script.Parent.Parent:WaitForChild("Sfx"))
 		local sounds, total, missing = {}, 0, {}
 		for name, id in pairs(Sfx.SOUNDS) do
 			local sound = Instance.new("Sound")

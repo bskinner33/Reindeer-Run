@@ -1,22 +1,17 @@
 --[[
 	Reindeer Run - automated-test safety net (Studio test sessions only).
 
-	Does nothing in normal play. When the game is started by
+	Does nothing in normal play, and is not in the file built for publishing
+	at all. When the game is started by
 	tools/studio_test.py it records server warnings/errors and makes sure the
 	test session always ends with a result, even if the main script crashed.
 ]]
 
-local RunService = game:GetService("RunService")
-if not RunService:IsStudio() then
+local args = require(script.Parent:WaitForChild("TestGate")).args()
+if not args then
 	return
 end
 local StudioTestService = game:GetService("StudioTestService")
-local ok, args = pcall(function()
-	return StudioTestService:GetTestArgs()
-end)
-if not ok or type(args) ~= "table" or not args.reindeerRunTest then
-	return
-end
 
 local LogService = game:GetService("LogService")
 local Hooks = require(script.Parent:WaitForChild("Hooks"))
@@ -49,8 +44,14 @@ local function fail(reason)
 	StudioTestService:EndTest({ passed = Hooks.passed or 0, failed = (Hooks.failed or 0) + 1, lines = lines })
 end
 
+Hooks.fail = fail
+if Hooks.crashed then
+	fail(Hooks.crashed)
+end
 task.delay(args.bootSeconds or 30, function()
-	if not Hooks.core then
+	if Hooks.crashed then
+		fail(Hooks.crashed)
+	elseif not Hooks.core then
 		fail("the server script did not finish starting up")
 	end
 end)

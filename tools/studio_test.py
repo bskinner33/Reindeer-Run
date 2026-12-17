@@ -40,8 +40,11 @@ def find_studio() -> Path:
     return candidates[0]
 
 
-def run(name: str, script: Path, timeout: int, shots: bool = False) -> bool:
-    place = BUILD / "ReindeerRun.rbxlx"
+TEST_PLACE = BUILD / "ReindeerRun-test.rbxlx"   # the game plus the test code
+PLAY_PLACE = BUILD / "ReindeerRun.rbxlx"        # the file that is played and published
+
+
+def run(name: str, script: Path, timeout: int, shots: bool = False, place: Path = TEST_PLACE) -> bool:
     out = BUILD / f"studio-{name}.log"
     if out.exists():
         out.unlink()
@@ -88,25 +91,36 @@ def run(name: str, script: Path, timeout: int, shots: bool = False) -> bool:
     return result.get("failed") == 0 and (result.get("passed") or 0) > 0
 
 
+# name -> (script in tools/studio/, default timeout in seconds, place file)
+SUITES = {
+    "unit": ("unit.luau", 180, TEST_PLACE),
+    "play": ("play.luau", 600, TEST_PLACE),
+    "levels": ("levels.luau", 600, TEST_PLACE),
+    "release": ("release.luau", 360, PLAY_PLACE),
+}
+ALL = ["unit", "release", "play"]
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("suite", choices=["unit", "play", "levels", "all"])
-    parser.add_argument("--timeout", type=int, default=0, help="seconds (default: 180 unit, 600 play)")
+    parser.add_argument("suite", choices=list(SUITES) + ["all"])
+    parser.add_argument("--timeout", type=int, default=0, help="seconds (default depends on the suite)")
     parser.add_argument("--no-build", action="store_true")
     parser.add_argument("--shots", action="store_true", help="save pictures of the test windows to build/shots/")
     args = parser.parse_args()
 
     if not args.no_build:
         subprocess.check_call([sys.executable, str(ROOT / "tools" / "build_place.py")])
+        subprocess.check_call([sys.executable, str(ROOT / "tools" / "build_place.py"), "--with-tests"])
 
     ok = True
-    if args.suite in ("unit", "all"):
-        ok = run("unit", ROOT / "tools" / "studio" / "unit.luau", args.timeout or 180, args.shots) and ok
-    if args.suite in ("play", "all"):
-        ok = run("play", ROOT / "tools" / "studio" / "play.luau", args.timeout or 600, args.shots) and ok
-    if args.suite == "levels":
-        ok = run("levels", ROOT / "tools" / "studio" / "levels.luau", args.timeout or 600, args.shots) and ok
-    print("RESULT: " + ("PASS" if ok else "FAIL"))
+    results = []
+    for name in (ALL if args.suite == "all" else [args.suite]):
+        script, timeout, place = SUITES[name]
+        good = run(name, ROOT / "tools" / "studio" / script, args.timeout or timeout, args.shots, place)
+        results.append(f"{name}: {'PASS' if good else 'FAIL'}")
+        ok = good and ok
+    print("RESULT: " + ("PASS" if ok else "FAIL") + "   (" + ", ".join(results) + ")")
     return 0 if ok else 1
 
 

@@ -23,7 +23,7 @@ local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
 local StudioTestService = game:GetService("StudioTestService")
 
-local Hooks = require(script.Parent.Parent:WaitForChild("Hooks"))
+local Hooks = require(script.Parent:WaitForChild("Hooks"))
 
 local PlaySession = {}
 
