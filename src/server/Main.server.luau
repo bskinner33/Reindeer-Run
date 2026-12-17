@@ -488,9 +488,13 @@ local function syncGlobals()
 	if remotes:GetAttribute("RoundId") ~= core.roundId then
 		remotes:SetAttribute("RoundId", core.roundId)
 	end
+	if remotes:GetAttribute("RaceEndsAt") ~= core.raceEndsAt then
+		remotes:SetAttribute("RaceEndsAt", core.raceEndsAt)
+	end
 	if lastPhase ~= core.phase then
 		lastPhase = core.phase
 		remotes:SetAttribute("WinnerName", core.winnerName or "")
+		remotes:SetAttribute("EndReason", core.endReason or "")
 		local okJson, json = pcall(function()
 			return HttpService:JSONEncode(core.standings or {})
 		end)

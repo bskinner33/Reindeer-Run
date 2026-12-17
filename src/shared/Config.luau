@@ -25,6 +25,19 @@ Config.COUNTDOWN_SECONDS = 15 -- lobby countdown before a race
 Config.CHALLENGER_COUNTDOWN_SECONDS = 10 -- when a 2nd player interrupts solo practice
 Config.RESULTS_SECONDS = 15
 
+-- Races that never finish (developer decisions, provisional numbers) -------------
+-- A race ends by itself after this long. Nobody wins a race that runs out of
+-- time: the results show how far everyone got, then a new race starts.
+-- 0 switches the limit off.
+Config.RACE_TIME_LIMIT_SECONDS = 20 * 60
+Config.RACE_TIME_WARNING_SECONDS = 60 -- "one minute left" message
+-- If no racer walks or uses a prompt for this long, the race is treated as
+-- abandoned and restarts (so anyone waiting for a turn gets one). Everybody is
+-- warned first; one step by any racer keeps the race going. 0 switches it off.
+Config.RACE_IDLE_RESTART_SECONDS = 5 * 60
+Config.RACE_IDLE_WARNING_SECONDS = 30
+Config.IDLE_MOVE_STUDS = 4 -- how far a racer must walk to count as playing
+
 -- Player stats (identical for everybody at the start of every round) --------
 Config.BASE_SPEED = 12
 Config.MAX_SPEED = 17

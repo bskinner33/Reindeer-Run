@@ -49,6 +49,11 @@ function RaceCore.new(config, layout, random)
 	self.winnerId = nil
 	self.winnerName = nil
 	self.raceStartedAt = 0
+	self.raceEndsAt = 0 -- when the time limit ends this race (0 = no limit / not racing)
+	self.lastActivityAt = 0 -- last time any racer moved or used a prompt
+	self.endReason = nil -- "Won" or "TimeUp" while the results are shown
+	self.timeWarned = false
+	self.idleWarned = false
 	self.standings = {}
 	self.players = {} -- [id] = player record
 	self.joinCounter = 0
@@ -160,6 +165,13 @@ function RaceCore:_resetRoundStats(p)
 	p.lastProgressAt = 0
 	p.pending = nil
 	p.budget = self.config.MOVE_BUDGET_STUDS
+	p.idleX, p.idleZ = nil, nil
+end
+
+-- A racer did something (moved, used a prompt): the race is not abandoned.
+function RaceCore:_touch(now)
+	self.lastActivityAt = now
+	self.idleWarned = false
 end
 
 -- Ask the server script to move a character. Until the character is observed
@@ -284,6 +296,8 @@ function RaceCore:_startCountdown(now, seconds)
 	self.practice = false
 	self.winnerId = nil
 	self.winnerName = nil
+	self.endReason = nil
+	self.raceEndsAt = 0
 	self.standings = {}
 	self:_resetWorld()
 	for _, p in ipairs(self:_sortedPlayers()) do
@@ -311,8 +325,14 @@ function RaceCore:_beginRound(now)
 	self.deadline = 0
 	self.winnerId = nil
 	self.winnerName = nil
+	self.endReason = nil
 	self.standings = {}
 	self.raceStartedAt = now
+	self.lastActivityAt = now
+	self.timeWarned = false
+	self.idleWarned = false
+	local limit = self.config.RACE_TIME_LIMIT_SECONDS or 0
+	self.raceEndsAt = limit > 0 and now + limit or 0
 	self:_resetWorld()
 	local racers = 0
 	for index, p in ipairs(everyone) do
@@ -359,14 +379,19 @@ function RaceCore:_computeStandings()
 	return standings
 end
 
-function RaceCore:_finish(winner, now)
+-- Ends the race and shows the results. `winner` is the racer who finished the
+-- last level, or nil when the time limit ended the race (nobody wins then:
+-- the approved rule is that only finishing the last level wins).
+function RaceCore:_endRace(now, winner, reason)
 	if self.phase ~= "Racing" then
-		return -- the race can only ever be won once
+		return -- a race can only ever end once
 	end
 	self.phase = "Results"
 	self.deadline = now + self.config.RESULTS_SECONDS
-	self.winnerId = winner.id
-	self.winnerName = winner.name
+	self.winnerId = winner and winner.id or nil
+	self.winnerName = winner and winner.name or nil
+	self.endReason = reason
+	self.raceEndsAt = 0
 	self.standings = self:_computeStandings()
 	local seconds = now - self.raceStartedAt
 	for _, p in ipairs(self:_racers()) do
@@ -380,21 +405,28 @@ function RaceCore:_finish(winner, now)
 			self:_stat(p.id, "RacesPlayed", 1)
 		end
 	end
-	if not self.practice then
-		self:_stat(winner.id, "Wins", 1)
+	if winner then
+		if not self.practice then
+			self:_stat(winner.id, "Wins", 1)
+		end
+		self:_stat(winner.id, "BestTime", seconds, "min")
 	end
-	self:_stat(winner.id, "BestTime", seconds, "min")
 	self:_resetWorld()
 	for _, p in ipairs(self:_sortedPlayers()) do
 		self:_place(p, now)
 		self:_notify(p.id, "RaceOver", {
-			winner = winner.name,
-			winnerId = winner.id,
+			reason = reason,
+			winner = winner and winner.name or nil,
+			winnerId = winner and winner.id or nil,
 			practice = self.practice,
 			seconds = seconds,
 			standings = self.standings,
 		})
 	end
+end
+
+function RaceCore:_finish(winner, now)
+	self:_endRace(now, winner, "Won")
 end
 
 -- Catching -------------------------------------------------------------------
@@ -476,6 +508,7 @@ function RaceCore:requestEnter(id, slot, pos, now)
 	p.budget = self.config.MOVE_BUDGET_STUDS
 	self:_teleport(p, arena.entry(p.slot), now, { x = arena.cx, z = arena.cz })
 	self:_notify(p.id, "Entered", { level = p.level })
+	self:_touch(now)
 	return true
 end
 
@@ -506,6 +539,7 @@ function RaceCore:requestGrab(id, level, index, pos, now)
 	p.secured = false
 	p.carryAt = now
 	self:_notify(p.id, "Grabbed", { level = level })
+	self:_touch(now)
 	return true
 end
 
@@ -549,6 +583,7 @@ function RaceCore:requestOpen(id, slot, pos, now)
 	end
 
 	self:_releaseGift(p)
+	self:_touch(now)
 	local toy, rarity = self:_rollToy()
 	local speedBefore, graceBefore = p.speed, p.grace
 	p.speed = math.min(self.config.MAX_SPEED, p.speed + rarity.speed)
@@ -600,6 +635,15 @@ function RaceCore:_stepRacer(p, now, dt, pos)
 		end
 		p.budget = config.MOVE_BUDGET_STUDS
 		p.lastX, p.lastZ = pos.x, pos.z
+		p.idleX, p.idleZ = pos.x, pos.z -- being moved by the game is not "playing"
+	end
+
+	-- Walking a few steps counts as playing (standing still or hopping on the spot does not).
+	if not p.idleX then
+		p.idleX, p.idleZ = pos.x, pos.z
+	elseif distance(pos.x, pos.z, p.idleX, p.idleZ) >= (config.IDLE_MOVE_STUDS or 4) then
+		p.idleX, p.idleZ = pos.x, pos.z
+		self:_touch(now)
 	end
 
 	local lastX, lastZ = p.lastX or pos.x, p.lastZ or pos.z
@@ -922,6 +966,25 @@ function RaceCore:step(now, dt, positions)
 		return
 	end
 
+	-- Time limit: the race cannot go on for ever. Nobody wins a race that runs out of time.
+	local limit = self.config.RACE_TIME_LIMIT_SECONDS or 0
+	if limit > 0 then
+		self.raceEndsAt = self.raceStartedAt + limit
+		local left = self.raceEndsAt - now
+		if left <= 0 then
+			self:_endRace(now, nil, "TimeUp")
+			return
+		end
+		if not self.timeWarned and left <= (self.config.RACE_TIME_WARNING_SECONDS or 60) then
+			self.timeWarned = true
+			for _, p in ipairs(self:_sortedPlayers()) do
+				self:_notify(p.id, "TimeWarning", { seconds = math.ceil(left) })
+			end
+		end
+	else
+		self.raceEndsAt = 0
+	end
+
 	for _, p in ipairs(racers) do
 		self:_stepRacer(p, now, dt, positions[p.id])
 		if self.phase ~= "Racing" then
@@ -929,6 +992,25 @@ function RaceCore:step(now, dt, positions)
 		end
 	end
 	self:_trackIdle(positions, now)
+
+	-- Nobody playing: after a warning, start again so that anyone waiting gets a turn.
+	local idleLimit = self.config.RACE_IDLE_RESTART_SECONDS or 0
+	if idleLimit > 0 then
+		local quiet = now - self.lastActivityAt
+		if quiet >= idleLimit then
+			for _, p in ipairs(self:_sortedPlayers()) do
+				self:_notify(p.id, "IdleRestart", {})
+			end
+			self:_startCountdown(now, self.config.COUNTDOWN_SECONDS)
+			return
+		end
+		if not self.idleWarned and quiet >= idleLimit - (self.config.RACE_IDLE_WARNING_SECONDS or 30) then
+			self.idleWarned = true
+			for _, p in ipairs(self:_sortedPlayers()) do
+				self:_notify(p.id, "IdleWarning", { seconds = math.ceil(idleLimit - quiet) })
+			end
+		end
+	end
 
 	-- Reindeer move in small sub-steps so a fast charge can never tunnel past a player.
 	local steps = math.max(1, math.ceil(dt / (1 / 30)))

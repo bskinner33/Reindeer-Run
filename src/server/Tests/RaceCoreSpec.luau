@@ -766,6 +766,215 @@ test("two bots race a full game against the real reindeer", function()
 	eq((sim.stats[A .. ":Wins"] or 0) + (sim.stats[B .. ":Wins"] or 0), 1, "exactly one win recorded")
 end)
 
+-- Races that never finish ----------------------------------------------------------
+
+test("time limit: the race ends when time runs out, nobody wins, and the rematch is clean", function()
+	local sim = twoPlayerRace({
+		tame = true,
+		override = function(config)
+			config.RACE_TIME_LIMIT_SECONDS = 120
+			config.RACE_TIME_WARNING_SECONDS = 60
+			config.RACE_IDLE_RESTART_SECONDS = 0
+		end,
+	})
+	local core = sim.core
+	local started = core.raceStartedAt
+	near(core.raceEndsAt, started + 120, "the end time is known from the start", 1e-6)
+	expect(sim:completeLevel(A, 3), "A completes level 1")
+	sim:goToGift(B, 4)
+	sim:advance(started + 55 - sim.now)
+	eq(sim:countNotes(nil, "TimeWarning"), 0, "no warning with more than a minute left")
+	sim:advance(10)
+	eq(sim:countNotes(A, "TimeWarning"), 1, "A is warned once")
+	eq(sim:countNotes(B, "TimeWarning"), 1, "B is warned once")
+	sim:advance(started + 118 - sim.now)
+	eq(sim:countNotes(A, "TimeWarning"), 1, "the warning is not repeated")
+	expect(sim:grab(B, 4), "B grabs a present two seconds before the end")
+	eq(core.phase, "Racing", "still racing just before the limit")
+	sim:advance(3)
+	eq(core.phase, "Results", "time is up")
+	eq(core.endReason, "TimeUp", "reason")
+	eq(core.winnerId, nil, "nobody wins a race that ran out of time")
+	eq(core.winnerName, nil, "no winner name")
+	eq(core.standings[1].id, A, "the player who got furthest is listed first")
+	eq(core.standings[1].completed, 1, "A's progress is shown")
+	eq(core.standings[2].id, B, "B second")
+	local b = sim:player(B)
+	eq(b.gift, nil, "the carried present went back")
+	eq(b.inArena, false, "nobody is left in a paddock")
+	sim:checkInvariants()
+	eq(sim.stats[A .. ":Wins"], nil, "no win recorded")
+	eq(sim.stats[B .. ":Wins"], nil, "no win recorded")
+	eq(sim.stats[A .. ":BestTime"], nil, "no best time recorded")
+	eq(sim.stats[A .. ":RacesPlayed"], 1, "the race still counts as played")
+	eq(sim.stats[B .. ":TimesCaught"], nil, "time running out is not a catch")
+	eq(sim:countNotes(A, "RaceOver"), 1, "A told once")
+	eq(sim:countNotes(B, "RaceOver"), 1, "B told once")
+	for _, e in ipairs(sim.notes) do
+		if e.kind == "RaceOver" then
+			eq(e.data.reason, "TimeUp", "players are told why it ended")
+			eq(e.data.winner, nil, "no winner in the message")
+		end
+	end
+	sim:advance(sim.config.RESULTS_SECONDS + sim.config.COUNTDOWN_SECONDS + 1)
+	eq(core.phase, "Racing", "a new race starts by itself")
+	eq(core.roundId, 2, "second round")
+	for _, id in ipairs({ A, B }) do
+		local p = sim:player(id)
+		expect(p.racing and p.level == 1 and p.completed == 0 and #p.toys == 0 and p.lives == sim.config.LIVES, "round stats reset for " .. id)
+		eq(p.speed, sim.config.BASE_SPEED, "speed reset")
+	end
+	near(core.raceEndsAt, core.raceStartedAt + 120, "the new race has its own full time", 1e-6)
+	sim:advance(70)
+	eq(sim:countNotes(A, "TimeWarning"), 2, "the new race gives its own warning")
+end)
+
+test("time limit: zero switches it off", function()
+	local sim = twoPlayerRace({
+		tame = true,
+		override = function(config)
+			config.RACE_TIME_LIMIT_SECONDS = 0
+			config.RACE_IDLE_RESTART_SECONDS = 0
+		end,
+	})
+	for _ = 1, 4 * 3 * 3600 do
+		sim:step(0.25)
+	end
+	eq(sim.core.phase, "Racing", "still the same race after three hours")
+	eq(sim.core.roundId, 1, "same round")
+	eq(sim.core.raceEndsAt, 0, "no end time")
+	eq(sim:countNotes(nil, "TimeWarning"), 0, "no warning")
+end)
+
+test("time limit: a win before the limit is a normal win, exactly once", function()
+	local sim = twoPlayerRace({
+		tame = true,
+		override = function(config)
+			config.RACE_TIME_LIMIT_SECONDS = 600
+			config.RACE_IDLE_RESTART_SECONDS = 0
+		end,
+	})
+	for _ = 1, #sim.config.LEVELS do
+		expect(sim:completeLevel(A, 3), "A completes a level")
+	end
+	eq(sim.core.phase, "Results", "A finished")
+	eq(sim.core.endReason, "Won", "reason")
+	eq(sim.core.winnerId, A, "A wins")
+	sim:advance(sim.config.RESULTS_SECONDS - 2)
+	eq(sim.core.phase, "Results", "results stay up")
+	eq(sim.stats[A .. ":Wins"], 1, "one win")
+	eq(sim:countNotes(B, "RaceOver"), 1, "told once")
+end)
+
+local function idleRace(players)
+	local sim = TestKit.newSim({
+		tame = true,
+		override = function(config)
+			config.RACE_TIME_LIMIT_SECONDS = 0
+			config.RACE_IDLE_RESTART_SECONDS = 60
+			config.RACE_IDLE_WARNING_SECONDS = 20
+		end,
+	})
+	for id = 1, players do
+		sim:join(id, "Player" .. id)
+	end
+	sim:startRace()
+	return sim
+end
+
+test("abandoned race: a warning, then a fresh start; one racer walking keeps it going", function()
+	local sim = idleRace(2)
+	local core = sim.core
+	sim:advance(35)
+	eq(sim:countNotes(nil, "IdleWarning"), 0, "no warning yet")
+	sim:advance(8)
+	eq(sim:countNotes(A, "IdleWarning"), 1, "A warned")
+	eq(sim:countNotes(B, "IdleWarning"), 1, "B warned")
+	-- A wakes up and walks a few steps; B stays away from the keyboard
+	local pos = sim.pos[A]
+	sim:walk(A, { x = pos.x + 6, z = pos.z }, 12, 5)
+	sim:advance(35)
+	eq(core.phase, "Racing", "one racer playing keeps the race alive")
+	eq(core.roundId, 1, "same race")
+	eq(sim:countNotes(nil, "IdleRestart"), 0, "no restart")
+	sim:advance(10)
+	eq(sim:countNotes(A, "IdleWarning"), 2, "warned again after going quiet again")
+	sim:advance(20)
+	eq(core.phase, "Countdown", "nobody playing: back to the countdown")
+	eq(sim:countNotes(A, "IdleRestart"), 1, "A told")
+	eq(sim:countNotes(B, "IdleRestart"), 1, "B told")
+	eq(sim:countNotes(nil, "RaceOver"), 0, "no results screen and no winner for an abandoned race")
+	eq(sim.stats[A .. ":RacesPlayed"], nil, "an abandoned race is not counted")
+	sim:advance(sim.config.COUNTDOWN_SECONDS + 1)
+	eq(core.phase, "Racing", "a new race starts")
+	eq(core.roundId, 2, "second round")
+	sim:checkInvariants()
+end)
+
+test("abandoned race: using a prompt counts as playing; shuffling on the spot does not", function()
+	local sim = idleRace(2)
+	sim:advance(30)
+	sim:put(A, sim.layout.bases[sim:player(A).slot].gate)
+	expect(sim:enter(A), "A uses the gate")
+	sim:advance(45)
+	eq(sim.core.phase, "Racing", "the gate press restarted the clock")
+	-- now both only fidget (less than the distance that counts as walking)
+	local home = { x = sim.pos[B].x, z = sim.pos[B].z }
+	for i = 1, 30 * 30 do
+		sim:put(B, { x = home.x + (i % 2) * 1.5, z = home.z })
+		sim:step()
+	end
+	eq(sim.core.phase, "Countdown", "fidgeting does not keep an abandoned race alive")
+end)
+
+test("abandoned race: players who were waiting get the next turn", function()
+	local sim = idleRace(5)
+	local core = sim.core
+	eq(sim:player(5).racing, false, "the fifth player waits")
+	sim:advance(61)
+	eq(core.phase, "Countdown", "restart")
+	sim:advance(sim.config.COUNTDOWN_SECONDS + 1)
+	eq(core.phase, "Racing", "new race")
+	eq(sim:player(5).racing, true, "the player who waited now races")
+	local sitting = 0
+	for id = 1, 4 do
+		if not sim:player(id).racing then
+			sitting = sitting + 1
+		end
+	end
+	eq(sitting, 1, "one of the players who were away sits this one out")
+end)
+
+test("abandoned race: every racer leaves; a waiting player gets a fresh race, an empty server goes quiet", function()
+	local sim = twoPlayerRace()
+	local core = sim.core
+	sim:join(C, "Cat") -- arrives mid-race and waits
+	sim:goToGift(A, 3)
+	expect(sim:grab(A, 3), "A is carrying when they leave")
+	sim:leave(A)
+	sim:leave(B)
+	sim:step()
+	eq(core.phase, "Countdown", "the waiting player gets a countdown")
+	eq(core.gifts[1][3].owner, nil, "the present went back")
+	sim:advance(sim.config.CHALLENGER_COUNTDOWN_SECONDS + 1)
+	eq(core.phase, "Racing", "racing")
+	local c = sim:player(C)
+	expect(c.racing and c.slot == 1 and core.practice, "the remaining player has a practice run")
+	sim:goToGift(C, 1)
+	expect(sim:grab(C, 1), "carrying")
+	sim:leave(C)
+	sim:step()
+	eq(core.phase, "Waiting", "nobody here")
+	eq(core.gifts[1][1].owner, nil, "nothing left owned")
+	eq(core.deer[1].mode, "sleep", "reindeer asleep")
+	sim:join(A, "Ann")
+	sim:step()
+	eq(core.phase, "Countdown", "a new arrival starts a countdown")
+	sim:advance(sim.config.COUNTDOWN_SECONDS + 1)
+	eq(core.phase, "Racing", "and a clean race")
+	sim:checkInvariants()
+end)
+
 local RaceCoreSpec = {}
 
 function RaceCoreSpec.run()

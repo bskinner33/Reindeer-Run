@@ -129,7 +129,8 @@ end
 
 -- Top banner + level track -----------------------------------------------------------
 local bannerTitle = text({ Name = "Title", Font = TITLE_FONT, TextSize = 30, Size = UDim2.new(1, -20, 0, 36), Position = UDim2.fromOffset(10, 6), TextScaled = false })
-local bannerSub = text({ Name = "Sub", TextSize = 17, TextColor3 = Color3.fromRGB(205, 220, 245), Size = UDim2.new(1, -20, 0, 22), Position = UDim2.fromOffset(10, 42) })
+local SUB_COLOR = Color3.fromRGB(205, 220, 245)
+local bannerSub = text({ Name = "Sub", TextSize = 17, TextColor3 = SUB_COLOR, Size = UDim2.new(1, -20, 0, 22), Position = UDim2.fromOffset(10, 42) })
 local banner = panel({ Name = "Banner", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 6), Size = UDim2.fromOffset(520, 72) }, { bannerTitle, bannerSub })
 banner.Parent = root
 
@@ -470,7 +471,8 @@ end
 local function openResults()
 	local practice = remotes:GetAttribute("Practice")
 	local winner = remotes:GetAttribute("WinnerName") or ""
-	local title = practice and "Practice complete!" or (winner .. " wins!")
+	local timeUp = remotes:GetAttribute("EndReason") == "TimeUp"
+	local title = timeUp and "Time's up!" or (practice and "Practice complete!" or (winner .. " wins!"))
 	local card = openModal("results", title, GOLD)
 	local standings = {}
 	pcall(function()
@@ -488,8 +490,13 @@ local function openResults()
 		text({ TextSize = 18, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(1, -244, 0, 0), Size = UDim2.fromOffset(230, 46), Text = string.format("%d/%d levels   %d toys", row.completed or 0, LEVEL_COUNT, row.toys or 0) }).Parent = line
 		line.Parent = card
 	end
+	if timeUp then
+		text({ Name = "Why", TextSize = 19, TextColor3 = SNOW, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -46), Size = UDim2.new(1, -40, 0, 50), Text = string.format("Nobody beat all %d reindeer in time, so there is no winner. This is how far everyone got.", LEVEL_COUNT) }).Parent = card
+	end
 	text({ Name = "Next", Font = TITLE_FONT, TextSize = 22, TextColor3 = SNOW, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -12), Size = UDim2.new(1, -40, 0, 30), Text = "" }).Parent = card
-	if winner == player.DisplayName and not practice then
+	if timeUp then
+		Sfx.results()
+	elseif winner == player.DisplayName and not practice then
 		confetti(90)
 		Sfx.win()
 	else
@@ -630,8 +637,22 @@ local function refresh()
 			bannerTitle.Text = "Race in progress"
 			bannerSub.Text = "You are in the next race!"
 		end
+		-- the last two minutes of a race that is running out of time
+		local endsAt = remotes:GetAttribute("RaceEndsAt") or 0
+		local left = endsAt > 0 and math.max(0, math.ceil(endsAt - now())) or nil
+		if left and left <= 120 then
+			bannerSub.Text = string.format("Time left  %d:%02d", math.floor(left / 60), left % 60)
+			bannerSub.TextColor3 = left <= 30 and RED or GOLD
+		else
+			bannerSub.TextColor3 = SUB_COLOR
+		end
 	elseif phase == "Results" then
-		bannerTitle.Text = practice and "Practice complete!" or ((remotes:GetAttribute("WinnerName") or "") .. " wins!")
+		bannerSub.TextColor3 = SUB_COLOR
+		if remotes:GetAttribute("EndReason") == "TimeUp" then
+			bannerTitle.Text = "Time's up!"
+		else
+			bannerTitle.Text = practice and "Practice complete!" or ((remotes:GetAttribute("WinnerName") or "") .. " wins!")
+		end
 		bannerSub.Text = string.format("Next race in %d", secondsLeft())
 		local card = modal:FindFirstChild("Card")
 		local nextLabel = modalKind == "results" and card and card:FindFirstChild("Next")
@@ -740,6 +761,14 @@ notifyEvent.OnClientEvent:Connect(function(kind, data)
 		showReveal(data)
 	elseif kind == "Challenger" then
 		showToast("A challenger arrived! New race starting...", GOLD, 3)
+	elseif kind == "TimeWarning" then
+		Sfx.tick()
+		showToast("One minute left!", GOLD, 3)
+	elseif kind == "IdleWarning" then
+		Sfx.tick()
+		showToast("Is anyone playing? Walk a few steps to keep this race going!", GOLD, 5)
+	elseif kind == "IdleRestart" then
+		showToast("Nobody was playing - starting a fresh race!", SNOW, 3)
 	elseif kind == "NowPractice" then
 		showToast("Everyone else left - keep practising!", SNOW, 3)
 	elseif kind == "Denied" then
