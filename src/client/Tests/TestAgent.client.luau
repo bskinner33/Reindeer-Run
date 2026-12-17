@@ -145,6 +145,111 @@ local function snapshot()
 	}
 end
 
+-- Where everything is on this client's screen, for the layout checks.
+local GuiService = game:GetService("GuiService")
+local TextChatService = game:GetService("TextChatService")
+local UserInputService = game:GetService("UserInputService")
+
+local function rect(object)
+	return { x = object.AbsolutePosition.X, y = object.AbsolutePosition.Y, w = object.AbsoluteSize.X, h = object.AbsoluteSize.Y }
+end
+
+local function onScreen(object, gui)
+	local node = object
+	while node and node ~= gui do
+		if node:IsA("GuiObject") and not node.Visible then
+			return false
+		end
+		node = node.Parent
+	end
+	return node == gui
+end
+
+local HUD_PANELS = { "Banner", "Track", "Stats", "HelpButton", "BookButton", "Standings", "Objective", "Modal", "ToyReveal", "Timeout", "Toast" }
+
+local function layout()
+	local gui = player.PlayerGui:FindFirstChild("ReindeerRunHud")
+	local root = gui and gui:FindFirstChild("Root")
+	if not root then
+		return { hud = false }
+	end
+	local scale = root:FindFirstChildOfClass("UIScale").Scale
+	local camera = workspace.CurrentCamera
+	local topLeft, bottomRight = GuiService:GetGuiInset()
+	local out = {
+		hud = true,
+		viewport = { x = camera.ViewportSize.X, y = camera.ViewportSize.Y },
+		inset = { left = topLeft.X, top = topLeft.Y, right = bottomRight.X, bottom = bottomRight.Y },
+		touch = UserInputService.TouchEnabled,
+		chatNarrowed = gui:GetAttribute("ChatNarrowed"),
+		scale = scale,
+		root = rect(root),
+		panels = {},
+		textCount = 0,
+		smallestText = nil,
+		smallestTextPx = math.huge,
+		cutOff = {},
+	}
+	for _, name in ipairs(HUD_PANELS) do
+		local object = root:FindFirstChild(name)
+		if object then
+			local r = rect(object)
+			r.visible = object.Visible and not (object:IsA("TextLabel") and object.TextTransparency > 0.9)
+			out.panels[name] = r
+		end
+	end
+	local modal = root:FindFirstChild("Modal")
+	local close = modal and modal.Visible and modal:FindFirstChild("Close", true)
+	if close then
+		out.panels.ModalClose = rect(close)
+		out.panels.ModalClose.visible = true
+	end
+	-- every piece of text that is showing: how tall in real pixels, and does it fit its box?
+	for _, item in ipairs(gui:GetDescendants()) do
+		if (item:IsA("TextLabel") or item:IsA("TextButton")) and item.Text ~= "" and item.TextTransparency < 0.9 and onScreen(item, gui) then
+			out.textCount = out.textCount + 1
+			local px = item.TextSize * scale
+			local label = item.Parent.Name .. "." .. item.Name .. ' "' .. string.sub(item.ContentText, 1, 24) .. '"'
+			if px < out.smallestTextPx then
+				out.smallestTextPx, out.smallestText = px, label
+			end
+			-- (labels that are meant to shorten a long player name with "..." are not a fault)
+			if not item.TextFits and not item:GetAttribute("CanTruncate") and #out.cutOff < 8 then
+				table.insert(out.cutOff, label)
+			end
+		end
+	end
+	-- Roblox's own chat window and touch controls (they are not ours to move)
+	pcall(function()
+		local window = TextChatService:FindFirstChildOfClass("ChatWindowConfiguration")
+		local bar = TextChatService:FindFirstChildOfClass("ChatInputBarConfiguration")
+		out.chat = {
+			enabled = window.Enabled,
+			x = window.AbsolutePosition.X,
+			y = window.AbsolutePosition.Y,
+			w = window.AbsoluteSize.X,
+			h = window.AbsoluteSize.Y,
+			barEnabled = bar and bar.Enabled,
+			barX = bar and bar.AbsolutePosition.X,
+			barY = bar and bar.AbsolutePosition.Y,
+			barW = bar and bar.AbsoluteSize.X,
+			barH = bar and bar.AbsoluteSize.Y,
+		}
+	end)
+	local touchGui = player.PlayerGui:FindFirstChild("TouchGui")
+	if touchGui then
+		out.touchControls = { enabled = touchGui.Enabled, ignoreInset = touchGui.IgnoreGuiInset }
+		for _, item in ipairs(touchGui:GetDescendants()) do
+			if item:IsA("GuiObject") and (item.Parent.Name == "TouchControlFrame" or item.Parent.Parent.Name == "TouchControlFrame") then
+				local r = rect(item)
+				r.visible = onScreen(item, touchGui)
+				out.touchControls[item.Parent.Name == "TouchControlFrame" and item.Name or (item.Parent.Name .. "." .. item.Name)] = r
+			end
+		end
+	end
+	return out
+end
+
 remote.OnClientEvent:Connect(function(command, data)
 	if command == "prompt" then
 		local prompt = findPrompt(data)
@@ -196,6 +301,44 @@ remote.OnClientEvent:Connect(function(command, data)
 			sound:Destroy()
 		end
 		remote:FireServer("sounds", { id = data.id, total = total, missing = missing })
+	elseif command == "resources" then
+		-- what this client is holding on to, for the several-races-in-a-row test
+		local world = #workspace:GetDescendants()
+		for _, other in ipairs(Players:GetPlayers()) do
+			if other.Character then
+				world = world - #other.Character:GetDescendants() - 1
+			end
+		end
+		local totalMb = 0
+		pcall(function()
+			totalMb = game:GetService("Stats"):GetTotalMemoryUsageMb()
+		end)
+		local result = {
+			world = world,
+			gui = #player.PlayerGui:GetDescendants(),
+			luaKb = gcinfo(),
+			totalMb = totalMb,
+			fps = elapsed > 0 and math.floor(frames / elapsed + 0.5) or 0,
+		}
+		frames, elapsed = 0, 0
+		remote:FireServer("resources", { id = data.id, data = result })
+	elseif command == "layout" then
+		local ok, result = pcall(layout)
+		remote:FireServer("layout", { id = data.id, ok = ok, data = ok and result or tostring(result) })
+	elseif command == "chat" then
+		-- open or close Roblox's chat window, as tapping the chat button would
+		local ok = pcall(function()
+			game:GetService("StarterGui"):SetCore("ChatActive", data.open == true)
+		end)
+		task.wait(0.6)
+		remote:FireServer("chat", { id = data.id, ok = ok })
+	elseif command == "screen" then
+		-- ask the HUD to lay itself out for another screen size (nil = the real one)
+		local gui = player.PlayerGui:FindFirstChild("ReindeerRunHud")
+		if gui then
+			gui:SetAttribute("PretendScreen", data.w and Vector3.new(data.w, data.h, data.top or 0) or nil)
+		end
+		remote:FireServer("screen", { id = data.id, found = gui ~= nil })
 	elseif command == "panel" then
 		local gui = player.PlayerGui:FindFirstChild("ReindeerRunHud")
 		local event = gui and gui:FindFirstChild("OpenPanel")

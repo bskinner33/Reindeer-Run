@@ -7,9 +7,16 @@
 	and from the one server->client RemoteEvent "Notify" for moments such as
 	"you found a toy". The HUD never sends anything to the server.
 
-	Sized with one UIScale from the screen height, so the same layout works
-	on PC, tablet and phone; nothing sits under the mobile thumbstick or jump
-	button (bottom corners).
+	Where things go (the same on PC, tablet and phone):
+	  top centre     level banner and the row of level numbers
+	  top right      standings, with the Help and Toy Book buttons underneath
+	  bottom centre  hearts and powers, and what to do next
+	  left side      nothing of ours: the top-left belongs to Roblox's chat and
+	                 the bottom-left to the on-screen thumbstick
+	  bottom right   nothing of ours: Roblox's jump button lives there
+
+	Sized with one UIScale so that the smallest text is still about 11 pixels
+	tall on a 360-pixel-high phone.
 ]]
 
 local Players = game:GetService("Players")
@@ -19,6 +26,7 @@ local StarterGui = game:GetService("StarterGui")
 local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
+local TextChatService = game:GetService("TextChatService")
 
 local player = Players.LocalPlayer
 local shared = ReplicatedStorage:WaitForChild("ReindeerRun")
@@ -114,27 +122,70 @@ local uiScale = new("UIScale", { Scale = 1 })
 local root = new("Frame", { Name = "Root", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1) }, { uiScale })
 root.Parent = gui
 
+-- Roblox's chat window sits in the top-left corner. It is made a little
+-- narrower so that it and the level banner never share the same space.
+local CHAT_WIDTH_SCALE = 0.7
+local BANNER_WIDTH = 420
+local BOARD_WIDTH = 258
+-- Pop-up messages ("Got it! RUN!") use the middle of the screen, between the
+-- space kept for chat on the left and the standings on the right.
+local TOAST_HEIGHT = 132
+local toastWidth = 760
+local toast = nil
+task.spawn(function()
+	local ok = pcall(function()
+		local window = TextChatService:FindFirstChildOfClass("ChatWindowConfiguration") or TextChatService:WaitForChild("ChatWindowConfiguration", 10)
+		window.WidthScale = CHAT_WIDTH_SCALE
+	end)
+	gui:SetAttribute("ChatNarrowed", ok)
+end)
+
 local function updateScale()
-	local camera = workspace.CurrentCamera
-	local size = camera and camera.ViewportSize or Vector2.new(1280, 720)
-	-- Designed on a 760-tall canvas. Phones (about 330-390 tall in landscape) get
-	-- 0.6 so text stays readable; the tallest panel (470) still fits.
-	local scale = math.clamp(size.Y / 760, 0.6, 1.35)
-	-- narrower screens: keep the top banner and the standings board apart
-	scale = math.min(scale, math.max(0.45, size.X / 1060))
+	-- the part of the screen we may draw on: below Roblox's top bar, inside any notch
+	local usable = gui.AbsoluteSize
+	-- Layout checks can ask the HUD to lay itself out for another screen size:
+	-- X, Y = that screen in pixels, Z = height of Roblox's top bar on it.
+	local pretend = gui:GetAttribute("PretendScreen")
+	local box = nil
+	if typeof(pretend) == "Vector3" then
+		usable = Vector2.new(pretend.X, pretend.Y - pretend.Z)
+		box = usable
+	end
+	if usable.X < 50 or usable.Y < 50 then
+		return -- not laid out yet
+	end
+	-- Designed on a 760-tall screen. Never below 0.6, so that the smallest text
+	-- (19) stays about 11 pixels tall; the tallest panel (470) still fits a
+	-- 360-pixel-high phone.
+	local scale = math.clamp((usable.Y + 58) / 760, 0.6, 1.35)
+	-- narrow screens: the banner must stay clear of the chat window on its left
+	-- (40% of the width, narrowed as above) and of the standings on its right
+	local roomForBanner = usable.X * (0.5 - 0.4 * CHAT_WIDTH_SCALE) - 14
+	scale = math.min(scale, math.max(0.45, roomForBanner / (BANNER_WIDTH / 2)))
 	uiScale.Scale = scale
+	toastWidth = math.clamp(usable.X / scale - 2 * (BOARD_WIDTH + 26), 360, 760)
+	if toast then
+		toast.Size = UDim2.fromOffset(toastWidth, TOAST_HEIGHT)
+	end
 	-- a scaled frame needs to be larger so that it still covers the screen
-	root.Size = UDim2.fromScale(1 / scale, 1 / scale)
+	if box then
+		root.Size = UDim2.fromOffset(box.X / scale, box.Y / scale)
+	else
+		root.Size = UDim2.fromScale(1 / scale, 1 / scale)
+	end
 end
+gui:GetAttributeChangedSignal("PretendScreen"):Connect(updateScale)
+gui:GetPropertyChangedSignal("AbsoluteSize"):Connect(updateScale)
 
 -- Top banner + level track -----------------------------------------------------------
-local bannerTitle = text({ Name = "Title", Font = TITLE_FONT, TextSize = 30, Size = UDim2.new(1, -20, 0, 36), Position = UDim2.fromOffset(10, 6), TextScaled = false })
 local SUB_COLOR = Color3.fromRGB(205, 220, 245)
-local bannerSub = text({ Name = "Sub", TextSize = 17, TextColor3 = SUB_COLOR, Size = UDim2.new(1, -20, 0, 22), Position = UDim2.fromOffset(10, 42) })
-local banner = panel({ Name = "Banner", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 6), Size = UDim2.fromOffset(520, 72) }, { bannerTitle, bannerSub })
+local bannerTitle = text({ Name = "Title", Font = TITLE_FONT, TextSize = 30, Size = UDim2.new(1, -16, 0, 36), Position = UDim2.fromOffset(8, 4), TextWrapped = false, TextTruncate = Enum.TextTruncate.AtEnd })
+bannerTitle:SetAttribute("CanTruncate", true) -- a very long player name in "... wins!"
+local bannerSub = text({ Name = "Sub", TextSize = 19, TextColor3 = SUB_COLOR, Size = UDim2.new(1, -16, 0, 44), Position = UDim2.fromOffset(8, 40) })
+local banner = panel({ Name = "Banner", AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 6), Size = UDim2.fromOffset(BANNER_WIDTH, 88) }, { bannerTitle, bannerSub })
 banner.Parent = root
 
-local track = new("Frame", { Name = "Track", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 84), Size = UDim2.fromOffset(LEVEL_COUNT * 46, 40) }, {
+local track = new("Frame", { Name = "Track", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 98), Size = UDim2.fromOffset(LEVEL_COUNT * 46, 40) }, {
 	new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, HorizontalAlignment = Enum.HorizontalAlignment.Center, Padding = UDim.new(0, 8), SortOrder = Enum.SortOrder.LayoutOrder }),
 })
 track.Parent = root
@@ -157,52 +208,69 @@ for i = 1, LEVEL_COUNT do
 	pips[i] = { label = pip, ring = ring }
 end
 
--- My stats card (left) ---------------------------------------------------------------
-local livesLabel = text({ Name = "Lives", Font = TITLE_FONT, TextSize = 30, TextColor3 = RED, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, -24, 0, 34), Position = UDim2.fromOffset(12, 6), RichText = true })
-local speedLabel = text({ Name = "Speed", TextSize = 18, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, -24, 0, 22), Position = UDim2.fromOffset(12, 44), RichText = true })
-local graceLabel = text({ Name = "Grace", TextSize = 18, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, -24, 0, 22), Position = UDim2.fromOffset(12, 68), RichText = true })
-local toysLabel = text({ Name = "Toys", TextSize = 18, TextXAlignment = Enum.TextXAlignment.Left, Size = UDim2.new(1, -24, 0, 22), Position = UDim2.fromOffset(12, 92), RichText = true })
-local statsCard = panel({ Name = "Stats", Position = UDim2.new(0, 10, 0, 100), Size = UDim2.fromOffset(212, 124) }, { livesLabel, speedLabel, graceLabel, toysLabel })
-statsCard.Parent = root
+-- Standings (top right), with the two buttons underneath ---------------------------------
+local boardTitle = text({ Name = "Title", Font = TITLE_FONT, TextSize = 20, TextColor3 = GOLD, Size = UDim2.new(1, 0, 0, 26), Position = UDim2.fromOffset(0, 5) })
+local boardList = new("Frame", { Name = "List", BackgroundTransparency = 1, Position = UDim2.fromOffset(8, 34), Size = UDim2.new(1, -16, 1, -40) }, {
+	new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }),
+})
+local board = panel({ Name = "Standings", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 6), Size = UDim2.fromOffset(BOARD_WIDTH, 78) }, { boardTitle, boardList })
+board.Parent = root
 
--- Buttons under the stats card ---------------------------------------------------------
+-- Big enough to tap on a phone (about 74 x 44 pixels at the smallest scale).
 local function button(label, color, position)
 	local b = new("TextButton", {
 		Text = label,
 		Font = TITLE_FONT,
-		TextSize = 19,
+		TextSize = 22,
 		TextColor3 = SNOW,
 		BackgroundColor3 = color,
 		AutoButtonColor = true,
+		AnchorPoint = Vector2.new(1, 0),
 		Position = position,
-		Size = UDim2.fromOffset(102, 50),
-	}, { corner(12) })
+		Size = UDim2.fromOffset(124, 74),
+	}, { corner(14) })
 	stroke(SNOW, 2, 0.4).Parent = b
 	return b
 end
-local helpButton = button("? Help", BLUE, UDim2.new(0, 10, 0, 232))
+local helpButton = button("? Help", BLUE, UDim2.new(1, -144, 0, 92))
 helpButton.Name = "HelpButton"
 helpButton.Parent = root
-local bookButton = button("Toy Book", Color3.fromRGB(170, 100, 220), UDim2.new(0, 120, 0, 232))
+local bookButton = button("Toy Book", Color3.fromRGB(170, 100, 220), UDim2.new(1, -10, 0, 92))
 bookButton.Name = "BookButton"
 bookButton.Parent = root
+local function placeButtons()
+	local y = 6 + board.Size.Y.Offset + 8
+	helpButton.Position = UDim2.new(1, -144, 0, y)
+	bookButton.Position = UDim2.new(1, -10, 0, y)
+end
 
--- Standings (right) -------------------------------------------------------------------
-local boardTitle = text({ Name = "Title", Font = TITLE_FONT, TextSize = 20, TextColor3 = GOLD, Size = UDim2.new(1, 0, 0, 26), Position = UDim2.fromOffset(0, 4) })
-local boardList = new("Frame", { Name = "List", BackgroundTransparency = 1, Position = UDim2.fromOffset(8, 32), Size = UDim2.new(1, -16, 1, -38) }, {
-	new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }),
-})
-local board = panel({ Name = "Standings", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 6), Size = UDim2.fromOffset(250, 70) }, { boardTitle, boardList })
-board.Parent = root
-
--- Objective (bottom centre) -------------------------------------------------------------
-local objectiveLabel = text({ Name = "Text", Font = TITLE_FONT, TextSize = 26, Size = UDim2.new(1, -20, 1, 0), Position = UDim2.fromOffset(10, 0) })
-local objective = panel({ Name = "Objective", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -16), Size = UDim2.fromOffset(500, 56), BackgroundColor3 = NIGHT }, { objectiveLabel })
+-- Objective (bottom centre) and, just above it, my hearts and powers ------------------------
+local objectiveLabel = text({ Name = "Text", Font = TITLE_FONT, TextSize = 24, Size = UDim2.new(1, -20, 1, 0), Position = UDim2.fromOffset(10, 0) })
+local objective = panel({ Name = "Objective", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -12), Size = UDim2.fromOffset(560, 64), BackgroundColor3 = NIGHT }, { objectiveLabel })
 local objectiveStroke = objective:FindFirstChildOfClass("UIStroke")
 objective.Parent = root
 
+local function statLabel(name, order, size, color)
+	return text({ Name = name, LayoutOrder = order, Font = size > 20 and TITLE_FONT or BODY_FONT, TextSize = size, TextColor3 = color or SNOW, RichText = true, TextWrapped = false, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 40) })
+end
+local livesLabel = statLabel("Lives", 1, 28, RED)
+local speedLabel = statLabel("Speed", 2, 19)
+local graceLabel = statLabel("Grace", 3, 19)
+local toysLabel = statLabel("Toys", 4, 19)
+local statsCard = panel({ Name = "Stats", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -82), Size = UDim2.fromOffset(560, 44) }, {
+	new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, HorizontalAlignment = Enum.HorizontalAlignment.Center, VerticalAlignment = Enum.VerticalAlignment.Center, Padding = UDim.new(0, 18), SortOrder = Enum.SortOrder.LayoutOrder }),
+	livesLabel,
+	speedLabel,
+	graceLabel,
+	toysLabel,
+})
+statsCard.Parent = root
+
 -- Toast (transient messages) -------------------------------------------------------------
-local toast = text({ Name = "Toast", Font = TITLE_FONT, TextSize = 40, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.3), Size = UDim2.fromOffset(760, 110), TextTransparency = 1, TextStrokeTransparency = 1, TextStrokeColor3 = NIGHT, ZIndex = 20 })
+-- The text shrinks (40 down to 26) rather than spill over the standings when a
+-- long message meets a narrow phone.
+toast = text({ Name = "Toast", Font = TITLE_FONT, TextSize = 40, TextScaled = true, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.42), Size = UDim2.fromOffset(toastWidth, TOAST_HEIGHT), TextTransparency = 1, TextStrokeTransparency = 1, TextStrokeColor3 = NIGHT, ZIndex = 20 })
+new("UITextSizeConstraint", { MaxTextSize = 40, MinTextSize = 26 }).Parent = toast
 toast.Parent = root
 local toastToken = 0
 local function showToast(message, color, seconds)
@@ -212,8 +280,8 @@ local function showToast(message, color, seconds)
 	toast.TextColor3 = color or SNOW
 	toast.TextTransparency = 0
 	toast.TextStrokeTransparency = 0.1
-	toast.Size = UDim2.fromOffset(760 * 0.8, 110 * 0.8)
-	TweenService:Create(toast, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(760, 110) }):Play()
+	toast.Size = UDim2.fromOffset(toastWidth * 0.8, TOAST_HEIGHT * 0.8)
+	TweenService:Create(toast, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(toastWidth, TOAST_HEIGHT) }):Play()
 	task.delay(seconds or 2.2, function()
 		if token == toastToken then
 			TweenService:Create(toast, TweenInfo.new(0.4), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
@@ -255,7 +323,7 @@ local function toyViewport(key, known)
 end
 
 -- Toy reveal card ------------------------------------------------------------------------------
-local revealHolder = new("Frame", { Name = "ToyReveal", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.48), Size = UDim2.fromOffset(440, 330), Visible = false, ZIndex = 30 })
+local revealHolder = new("Frame", { Name = "ToyReveal", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.48), Size = UDim2.fromOffset(440, 340), Visible = false, ZIndex = 30 })
 revealHolder.Parent = root
 local revealToken = 0
 local function showReveal(data)
@@ -276,7 +344,7 @@ local function showReveal(data)
 	viewport.Parent = card
 	spinning[camera] = true
 	text({ Name = "ToyName", Font = TITLE_FONT, TextSize = 30, TextColor3 = color, Size = UDim2.new(1, -20, 0, 36), Position = UDim2.fromOffset(10, 208), Text = data.name or data.toy }).Parent = card
-	local pill = new("TextLabel", { Font = TITLE_FONT, TextSize = 18, TextColor3 = NIGHT, BackgroundColor3 = color, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 246), Size = UDim2.fromOffset(120, 26), Text = string.upper(data.rarity or "") }, { corner(13) })
+	local pill = new("TextLabel", { Font = TITLE_FONT, TextSize = 19, TextColor3 = NIGHT, BackgroundColor3 = color, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 246), Size = UDim2.fromOffset(130, 28), Text = string.upper(data.rarity or "") }, { corner(14) })
 	pill.Parent = card
 	local powers = {}
 	if (data.speedGain or 0) > 0.001 then
@@ -289,11 +357,11 @@ local function showReveal(data)
 		table.insert(powers, "You are already at top power!")
 	end
 	local rarity = Config.RARITIES[data.rarity]
-	text({ Name = "Powers", TextSize = 20, TextColor3 = SNOW, Size = UDim2.new(1, -20, 0, 48), Position = UDim2.fromOffset(10, 276), Text = (rarity and rarity.power or "Magic") .. ":  " .. table.concat(powers, "  and  ") }).Parent = card
+	text({ Name = "Powers", TextSize = 20, TextColor3 = SNOW, Size = UDim2.new(1, -20, 0, 54), Position = UDim2.fromOffset(10, 280), Text = (rarity and rarity.power or "Magic") .. ":  " .. table.concat(powers, "  and  ") }).Parent = card
 	card.Parent = revealHolder
 	revealHolder.Visible = true
-	revealHolder.Size = UDim2.fromOffset(440 * 0.6, 330 * 0.6)
-	TweenService:Create(revealHolder, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(440, 330) }):Play()
+	revealHolder.Size = UDim2.fromOffset(440 * 0.6, 340 * 0.6)
+	TweenService:Create(revealHolder, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(440, 340) }):Play()
 	task.delay(data.finished and 2.6 or 4.2, function()
 		if token == revealToken then
 			revealHolder.Visible = false
@@ -333,8 +401,11 @@ local function openModal(kind, title, accent)
 	card:FindFirstChildOfClass("UIStroke").Color = accent or GOLD
 	card:FindFirstChildOfClass("UIStroke").Transparency = 0
 	card:FindFirstChildOfClass("UIStroke").Thickness = 3
-	text({ Name = "Title", Font = TITLE_FONT, TextSize = 32, TextColor3 = accent or GOLD, Size = UDim2.new(1, -120, 0, 44), Position = UDim2.fromOffset(60, 10), Text = title }).Parent = card
-	local close = new("TextButton", { Name = "Close", Text = "X", Font = TITLE_FONT, TextSize = 24, TextColor3 = SNOW, BackgroundColor3 = RED, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 10), Size = UDim2.fromOffset(46, 46) }, { corner(23) })
+	local title_ = text({ Name = "Title", Font = TITLE_FONT, TextSize = 32, TextColor3 = accent or GOLD, Size = UDim2.new(1, -160, 0, 44), Position = UDim2.fromOffset(80, 10), TextWrapped = false, TextTruncate = Enum.TextTruncate.AtEnd, Text = title })
+	title_:SetAttribute("CanTruncate", true)
+	title_.Parent = card
+	-- large enough to tap on a phone
+	local close = new("TextButton", { Name = "Close", Text = "X", Font = TITLE_FONT, TextSize = 28, TextColor3 = SNOW, BackgroundColor3 = RED, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -6, 0, 6), Size = UDim2.fromOffset(66, 56) }, { corner(18) })
 	close.Activated:Connect(closeModal)
 	close.Parent = card
 	card.Parent = modal
@@ -350,26 +421,28 @@ local HOW_TO = {
 	{ "5", string.format("First to beat all %d reindeer wins!", LEVEL_COUNT) },
 }
 
-local function fillHowTo(card, top)
+local LIVES_NOTE = "You have 3 lives. Red presents are close to the reindeer: quick but risky. Green presents are far away: slower but safer."
+
+local function fillHowTo(card, top, rowHeight)
 	for i, row in ipairs(HOW_TO) do
-		local y = top + (i - 1) * 58
-		new("TextLabel", { Text = row[1], Font = TITLE_FONT, TextSize = 26, TextColor3 = NIGHT, BackgroundColor3 = GOLD, Position = UDim2.fromOffset(28, y), Size = UDim2.fromOffset(44, 44) }, { corner(22) }).Parent = card
-		text({ TextSize = 22, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(86, y - 4), Size = UDim2.new(1, -110, 0, 52), Text = row[2] }).Parent = card
+		local y = top + (i - 1) * rowHeight
+		new("TextLabel", { Text = row[1], Font = TITLE_FONT, TextSize = 26, TextColor3 = NIGHT, BackgroundColor3 = GOLD, Position = UDim2.fromOffset(24, y + 4), Size = UDim2.fromOffset(44, 44) }, { corner(22) }).Parent = card
+		text({ TextSize = 21, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(82, y), Size = UDim2.new(1, -100, 0, rowHeight - 2), Text = row[2] }).Parent = card
 	end
-	text({ TextSize = 19, TextColor3 = Color3.fromRGB(255, 150, 160), Position = UDim2.fromOffset(28, top + #HOW_TO * 58), Size = UDim2.new(1, -56, 0, 50), Text = "You have 3 lives. Red presents are close to the reindeer (quick but risky). Green presents are far away (slower but safer)." }).Parent = card
+	text({ Name = "LivesNote", TextSize = 19, TextColor3 = Color3.fromRGB(255, 150, 160), Position = UDim2.fromOffset(20, top + #HOW_TO * rowHeight + 2), Size = UDim2.new(1, -40, 0, 68), Text = LIVES_NOTE }).Parent = card
 end
 
 local function openHelp()
 	local card = openModal("help", "How to play", GOLD)
-	fillHowTo(card, 66)
+	fillHowTo(card, 70, 60)
 end
 
 local LIFETIME = {
 	{ "RacesPlayed", "Races" },
 	{ "Wins", "Wins" },
-	{ "PresentsOpened", "Presents opened" },
-	{ "Escapes", "Great escapes" },
-	{ "TimesCaught", "Times caught" },
+	{ "PresentsOpened", "Presents" },
+	{ "Escapes", "Escapes" },
+	{ "TimesCaught", "Caught" },
 }
 
 local function openBook()
@@ -383,33 +456,33 @@ local function openBook()
 			found = found + 1
 		end
 		local col, rowIndex = (i - 1) % columns, math.floor((i - 1) / columns)
-		local cell = panel({ Name = "Toy_" .. toy.key, Position = UDim2.fromOffset(22 + col * 156, 62 + rowIndex * 152), Size = UDim2.fromOffset(148, 144), BackgroundColor3 = PANEL }, {})
+		local cell = panel({ Name = "Toy_" .. toy.key, Position = UDim2.fromOffset(20 + col * 156, 66 + rowIndex * 152), Size = UDim2.fromOffset(152, 148), BackgroundColor3 = PANEL }, {})
 		cell:FindFirstChildOfClass("UIStroke").Color = known and rarityColor(toy.rarity) or DIM
 		local viewport = toyViewport(toy.key, known)
-		viewport.Size = UDim2.fromOffset(86, 86)
+		viewport.Size = UDim2.fromOffset(66, 66)
 		viewport.AnchorPoint = Vector2.new(0.5, 0)
 		viewport.Position = UDim2.new(0.5, 0, 0, 2)
 		viewport.Parent = cell
-		text({ TextSize = 15, TextColor3 = known and SNOW or DIM, Position = UDim2.fromOffset(4, 88), Size = UDim2.new(1, -8, 0, 34), Text = known and toy.name or "???" }).Parent = cell
-		text({ TextSize = 14, TextColor3 = known and rarityColor(toy.rarity) or DIM, Position = UDim2.fromOffset(4, 122), Size = UDim2.new(1, -8, 0, 18), Text = known and string.format("%s  x%d", toy.rarity, count) or toy.rarity }).Parent = cell
+		text({ Name = "ToyName", TextSize = 19, TextColor3 = known and SNOW or DIM, Position = UDim2.fromOffset(3, 68), Size = UDim2.new(1, -6, 0, 48), Text = known and toy.name or "???" }).Parent = cell
+		text({ Name = "Rarity", TextSize = 19, TextColor3 = known and rarityColor(toy.rarity) or DIM, Position = UDim2.fromOffset(3, 118), Size = UDim2.new(1, -6, 0, 26), Text = known and string.format("%s  x%d", toy.rarity, count) or toy.rarity }).Parent = cell
 		cell.Parent = card
 	end
 	local parts = { string.format("Found %d of %d toys", found, #Config.TOYS) }
 	for _, entry in ipairs(LIFETIME) do
-		table.insert(parts, string.format("%s: %d", entry[2], player:GetAttribute("RRLife_" .. entry[1]) or 0))
+		table.insert(parts, string.format("%s %d", entry[2], player:GetAttribute("RRLife_" .. entry[1]) or 0))
 	end
 	local best = player:GetAttribute("RRLife_BestTime")
 	if best then
-		table.insert(parts, string.format("Best finish: %d:%02d", math.floor(best / 60), math.floor(best % 60)))
+		table.insert(parts, string.format("Best %d:%02d", math.floor(best / 60), math.floor(best % 60)))
 	end
-	text({ Name = "Lifetime", TextSize = 17, TextColor3 = SNOW, Position = UDim2.fromOffset(20, 372), Size = UDim2.new(1, -40, 0, 50), Text = table.concat(parts, "   |   ") }).Parent = card
-	text({ TextSize = 14, TextColor3 = DIM, Position = UDim2.fromOffset(20, 424), Size = UDim2.new(1, -40, 0, 36), Text = (remotes:GetAttribute("Saving") and "Your book is saved between visits." or "Your book lasts for this visit (saving turns on once the game is published).") .. " Toys in the book are for fun: every race starts with equal power for everyone." }).Parent = card
+	text({ Name = "Lifetime", TextSize = 19, TextColor3 = SNOW, Position = UDim2.fromOffset(16, 370), Size = UDim2.new(1, -32, 0, 48), Text = table.concat(parts, "  ·  ") }).Parent = card
+	text({ Name = "Note", TextSize = 19, TextColor3 = DIM, Position = UDim2.fromOffset(16, 418), Size = UDim2.new(1, -32, 0, 48), Text = "Just for fun: every race starts equal for everyone. " .. (remotes:GetAttribute("Saving") and "Your book is saved between visits." or "Your book is kept for this visit.") }).Parent = card
 end
 
 local function openWelcome()
 	local card = openModal("welcome", "Welcome to Reindeer Run!", GREEN)
-	fillHowTo(card, 62)
-	local go = new("TextButton", { Name = "GotIt", Text = "Got it!", Font = TITLE_FONT, TextSize = 26, TextColor3 = SNOW, BackgroundColor3 = GREEN, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -8), Size = UDim2.fromOffset(200, 46) }, { corner(14) })
+	fillHowTo(card, 62, 54)
+	local go = new("TextButton", { Name = "GotIt", Text = "Got it!", Font = TITLE_FONT, TextSize = 26, TextColor3 = SNOW, BackgroundColor3 = GREEN, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -6), Size = UDim2.fromOffset(240, 60) }, { corner(16) })
 	go.Activated:Connect(closeModal)
 	go.Parent = card
 end
@@ -429,6 +502,7 @@ bookButton.Activated:Connect(function()
 	end
 end)
 -- Lets other client scripts (and the automated tests) open or close a panel.
+local openResults
 local openPanel = Instance.new("BindableEvent")
 openPanel.Name = "OpenPanel"
 openPanel.Event:Connect(function(kind)
@@ -436,6 +510,10 @@ openPanel.Event:Connect(function(kind)
 		openHelp()
 	elseif kind == "book" then
 		openBook()
+	elseif kind == "welcome" then
+		openWelcome()
+	elseif kind == "results" then
+		openResults()
 	else
 		closeModal()
 	end
@@ -468,7 +546,7 @@ local function confetti(amount)
 	end
 end
 
-local function openResults()
+function openResults()
 	local practice = remotes:GetAttribute("Practice")
 	local winner = remotes:GetAttribute("WinnerName") or ""
 	local timeUp = remotes:GetAttribute("EndReason") == "TimeUp"
@@ -486,12 +564,14 @@ local function openResults()
 		local y = 64 + (i - 1) * 52
 		local line = panel({ Position = UDim2.fromOffset(40, y), Size = UDim2.new(1, -80, 0, 46), BackgroundColor3 = i == 1 and Color3.fromRGB(96, 78, 24) or PANEL }, {})
 		text({ Font = TITLE_FONT, TextSize = 24, TextColor3 = i == 1 and GOLD or SNOW, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(14, 0), Size = UDim2.fromOffset(70, 46), Text = medals[i] or tostring(i) }).Parent = line
-		text({ Font = TITLE_FONT, TextSize = 22, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, TextWrapped = false, Position = UDim2.fromOffset(86, 0), Size = UDim2.new(1, -330, 1, 0), Text = tostring(row.name) }).Parent = line
-		text({ TextSize = 18, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(1, -244, 0, 0), Size = UDim2.fromOffset(230, 46), Text = string.format("%d/%d levels   %d toys", row.completed or 0, LEVEL_COUNT, row.toys or 0) }).Parent = line
+		local who = text({ Font = TITLE_FONT, TextSize = 22, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, TextWrapped = false, Position = UDim2.fromOffset(86, 0), Size = UDim2.new(1, -330, 1, 0), Text = tostring(row.name) })
+		who:SetAttribute("CanTruncate", true)
+		who.Parent = line
+		text({ TextSize = 19, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(1, -244, 0, 0), Size = UDim2.fromOffset(230, 46), Text = string.format("%d/%d levels   %d toys", row.completed or 0, LEVEL_COUNT, row.toys or 0) }).Parent = line
 		line.Parent = card
 	end
 	if timeUp then
-		text({ Name = "Why", TextSize = 19, TextColor3 = SNOW, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -46), Size = UDim2.new(1, -40, 0, 50), Text = string.format("Nobody beat all %d reindeer in time, so there is no winner. This is how far everyone got.", LEVEL_COUNT) }).Parent = card
+		text({ Name = "Why", TextSize = 19, TextColor3 = SNOW, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -44), Size = UDim2.new(1, -40, 0, 48), Text = string.format("Nobody beat all %d reindeer in time, so there is no winner. This is how far everyone got.", LEVEL_COUNT) }).Parent = card
 	end
 	text({ Name = "Next", Font = TITLE_FONT, TextSize = 22, TextColor3 = SNOW, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -12), Size = UDim2.new(1, -40, 0, 30), Text = "" }).Parent = card
 	if timeUp then
@@ -568,21 +648,24 @@ local function refreshBoard(phase)
 		local slot = other:GetAttribute("RRSlot") or 0
 		local colorTriple = Config.BASE_COLORS[((math.max(slot, 1) - 1) % #Config.BASE_COLORS) + 1]
 		local color = slot > 0 and Color3.fromRGB(colorTriple[1], colorTriple[2], colorTriple[3]) or DIM
-		local row = new("Frame", { Name = "Row_" .. other.Name, LayoutOrder = i, BackgroundColor3 = other == player and Color3.fromRGB(50, 80, 120) or NIGHT, BackgroundTransparency = 0.3, Size = UDim2.new(1, 0, 0, 30) }, { corner(8) })
-		new("Frame", { BackgroundColor3 = color, Position = UDim2.fromOffset(6, 7), Size = UDim2.fromOffset(16, 16) }, { corner(8) }).Parent = row
-		text({ TextSize = 16, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, TextWrapped = false, Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -118, 1, 0), Text = other.DisplayName }).Parent = row
+		local row = new("Frame", { Name = "Row_" .. other.Name, LayoutOrder = i, BackgroundColor3 = other == player and Color3.fromRGB(50, 80, 120) or NIGHT, BackgroundTransparency = 0.3, Size = UDim2.new(1, 0, 0, 34) }, { corner(8) })
+		new("Frame", { BackgroundColor3 = color, Position = UDim2.fromOffset(6, 9), Size = UDim2.fromOffset(16, 16) }, { corner(8) }).Parent = row
+		local who = text({ Name = "Who", TextSize = 19, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, TextWrapped = false, Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -134, 1, 0), Text = other.DisplayName })
+		who:SetAttribute("CanTruncate", true)
+		who.Parent = row
 		local detail = ""
 		if other:GetAttribute("RRRacing") then
 			local lives = other:GetAttribute("RRLives") or 0
-			detail = string.format('%d/%d  <font color="#FF5A6A">%s</font>', other:GetAttribute("RRCompleted") or 0, LEVEL_COUNT, string.rep("♥", lives))
+			detail = string.format('%d/%d <font color="#FF5A6A">%s</font>', other:GetAttribute("RRCompleted") or 0, LEVEL_COUNT, string.rep("♥", lives))
 		elseif phase == "Racing" then
 			detail = "next race"
 		end
-		text({ TextSize = 16, RichText = true, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(1, -92, 0, 0), Size = UDim2.fromOffset(86, 30), Text = detail }).Parent = row
+		text({ Name = "Detail", TextSize = 19, RichText = true, TextWrapped = false, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(1, -106, 0, 0), Size = UDim2.fromOffset(102, 34), Text = detail }).Parent = row
 		row.Parent = boardList
 		table.insert(boardRows, row)
 	end
-	board.Size = UDim2.fromOffset(250, 40 + math.max(1, #boardRows) * 34)
+	board.Size = UDim2.fromOffset(BOARD_WIDTH, 40 + math.max(1, #boardRows) * 38)
+	placeButtons()
 end
 
 local lastPhase = nil
@@ -631,7 +714,7 @@ local function refresh()
 		end
 	elseif phase == "Racing" then
 		if racing then
-			bannerTitle.Text = string.format("%sLevel %d of %d:  %s", practice and "Practice  " or "", level, LEVEL_COUNT, string.upper(LEVELS[level].name))
+			bannerTitle.Text = string.format("Level %d of %d:  %s", level, LEVEL_COUNT, string.upper(LEVELS[level].name))
 			bannerSub.Text = LEVELS[level].place .. " - " .. LEVELS[level].blurb
 		else
 			bannerTitle.Text = "Race in progress"
@@ -679,8 +762,8 @@ local function refresh()
 	-- stats
 	statsCard.Visible = racing and (phase == "Racing" or phase == "Results")
 	livesLabel.Text = string.rep("♥", lives) .. '<font color="#51607A">' .. string.rep("♥", math.max(0, Config.LIVES - lives)) .. "</font>"
-	speedLabel.Text = string.format('Speed  <font color="#FFD250">%.1f</font>', player:GetAttribute("RRSpeed") or Config.BASE_SPEED)
-	graceLabel.Text = string.format('Head start  <font color="#FFD250">%.2fs</font>', player:GetAttribute("RRGrace") or Config.BASE_GRACE)
+	speedLabel.Text = string.format('Speed <font color="#FFD250">%.1f</font>', player:GetAttribute("RRSpeed") or Config.BASE_SPEED)
+	graceLabel.Text = string.format('Head start <font color="#FFD250">%.2fs</font>', player:GetAttribute("RRGrace") or Config.BASE_GRACE)
 	local counts = { Common = 0, Rare = 0, Epic = 0 }
 	for key in string.gmatch(player:GetAttribute("RRToys") or "", "[^,]+") do
 		local toy = TOY_BY_KEY[key]
@@ -688,7 +771,7 @@ local function refresh()
 			counts[toy.rarity] = (counts[toy.rarity] or 0) + 1
 		end
 	end
-	toysLabel.Text = string.format('Toys  <font color="#78C88C">%d</font> <font color="#5AAAFF">%d</font> <font color="#FFCD50">%d</font>', counts.Common, counts.Rare, counts.Epic)
+	toysLabel.Text = string.format('Toys <font color="#78C88C">%d</font> <font color="#5AAAFF">%d</font> <font color="#FFCD50">%d</font>', counts.Common, counts.Rare, counts.Epic)
 
 	-- objective
 	local info = OBJECTIVES[objectiveKey] or OBJECTIVES.None
@@ -786,10 +869,6 @@ end)
 -- Go --------------------------------------------------------------------------------------------------
 gui.Parent = player:WaitForChild("PlayerGui")
 updateScale()
-local camera = workspace.CurrentCamera
-if camera then
-	camera:GetPropertyChangedSignal("ViewportSize"):Connect(updateScale)
-end
 if UserInputService.TouchEnabled then
 	gui:SetAttribute("Touch", true)
 end

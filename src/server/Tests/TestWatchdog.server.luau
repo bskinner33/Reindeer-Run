@@ -17,8 +17,27 @@ local LogService = game:GetService("LogService")
 local Hooks = require(script.Parent:WaitForChild("Hooks"))
 
 Hooks.problems = {}
+Hooks.noise = {} -- warnings from Studio itself, not from the game
+
+-- Studio's own plugins, and Roblox's servers timing out while several test
+-- clients download avatars at once, write warnings that say nothing about
+-- the game. They are counted and reported separately, never hidden.
+local function isStudioNoise(message)
+	if string.sub(message, 1, 9) == "[Roblox][" then
+		return true
+	end
+	if string.find(message, "^ContentId: rbxassetid://%d+ failed due to: HTTP 408") then
+		return true -- the game itself uses no rbxassetid content at all
+	end
+	return false
+end
+
 local function record(message, messageType)
 	if messageType == Enum.MessageType.MessageError or messageType == Enum.MessageType.MessageWarning then
+		if messageType == Enum.MessageType.MessageWarning and isStudioNoise(message) then
+			table.insert(Hooks.noise, string.sub(message, 1, 160))
+			return
+		end
 		if #Hooks.problems < 40 then
 			table.insert(Hooks.problems, (messageType == Enum.MessageType.MessageError and "ERROR " or "WARN  ") .. string.sub(message, 1, 300))
 		end

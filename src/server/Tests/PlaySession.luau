@@ -4,11 +4,7 @@
 	Started by tools/studio_test.py through StudioTestService in a real test
 	session: one server plus two clients with real characters, real physics,
 	real replication, the real HUD and real ProximityPrompts. This script runs
-	on the server and plays both players like puppets:
-
-	  * walking uses Humanoid:MoveTo on the real characters
-	  * prompts are pressed by each player's own client (client/TestAgent)
-	  * each client is asked what it can see (HUD text, attributes, errors, FPS)
+	on the server and plays both players like puppets (see Tests/Driver).
 
 	It walks through the acceptance checklist in CLAUDE.md and reports every
 	check through StudioTestService:EndTest. It never runs in normal play.
@@ -18,345 +14,37 @@
 ]]
 
 local Players = game:GetService("Players")
-local ReplicatedStorage = game:GetService("ReplicatedStorage")
-local RunService = game:GetService("RunService")
 local HttpService = game:GetService("HttpService")
-local StudioTestService = game:GetService("StudioTestService")
 
-local Hooks = require(script.Parent:WaitForChild("Hooks"))
+local Driver = require(script.Parent:WaitForChild("Driver"))
+local Hooks = Driver.Hooks
+local info = Driver.info
+local check = Driver.check
+local waitFor = Driver.waitFor
+local ask = Driver.ask
+local snapshot = Driver.snapshot
+local record = Driver.record
+local rootOf = Driver.rootOf
+local flat = Driver.flat
+local here = Driver.here
+local stop = Driver.stop
+local walkTo = Driver.walkTo
+local press = Driver.press
+local pressTogether = Driver.pressTogether
+local settled = Driver.settled
+local enterPaddock = Driver.enterPaddock
+local giftSpot = Driver.giftSpot
+local fetchGift = Driver.fetchGift
+local runHome = Driver.runHome
+local openPresent = Driver.openPresent
+local playLevel = Driver.playLevel
+local partsVisible = Driver.partsVisible
+local lines, ready = Driver.lines, Driver.ready
 
 local PlaySession = {}
 
 local core, world, layout, config, actions
-local remote
-local lines = {}
-local replies = {}
-local nextId = 0
-
-local function info(message)
-	table.insert(lines, "INFO  " .. message)
-	Hooks.lines = lines
-end
-
-local function check(name, condition, detail)
-	if condition then
-		Hooks.passed = (Hooks.passed or 0) + 1
-		table.insert(lines, "PASS  " .. name)
-	else
-		Hooks.failed = (Hooks.failed or 0) + 1
-		table.insert(lines, "FAIL  " .. name .. (detail and ("  [" .. tostring(detail) .. "]") or ""))
-	end
-	Hooks.lines = lines
-	return condition
-end
-
-local function waitFor(predicate, timeout)
-	local deadline = os.clock() + (timeout or 10)
-	while os.clock() < deadline do
-		local value = predicate()
-		if value then
-			return value
-		end
-		task.wait(0.1)
-	end
-	return predicate()
-end
-
-local function ask(player, command, data, timeout)
-	nextId = nextId + 1
-	local id = nextId
-	data = data or {}
-	data.id = id
-	remote:FireClient(player, command, data)
-	waitFor(function()
-		return replies[id] ~= nil
-	end, timeout or 8)
-	local reply = replies[id]
-	replies[id] = nil
-	return reply
-end
-
-local function snapshot(player)
-	local reply = ask(player, "snapshot", {}, 10)
-	if reply and reply.ok and type(reply.data) == "table" then
-		return reply.data
-	end
-	return nil, reply and tostring(reply.data) or "no reply"
-end
-
-local function record(player)
-	return core.players[player.UserId]
-end
-
-local function rootOf(player)
-	local character = player.Character
-	local humanoid = character and character:FindFirstChildOfClass("Humanoid")
-	local root = character and character:FindFirstChild("HumanoidRootPart")
-	if humanoid and root and humanoid.Health > 0 then
-		return root, humanoid
-	end
-	return nil, nil
-end
-
-local function flat(a, b)
-	local dx, dz = a.x - b.x, a.z - b.z
-	return math.sqrt(dx * dx + dz * dz)
-end
-
-local function here(player)
-	local root = rootOf(player)
-	if root then
-		return { x = root.Position.X, y = root.Position.Y, z = root.Position.Z }
-	end
-	return nil
-end
-
-local function stop(player)
-	local root, humanoid = rootOf(player)
-	if root then
-		humanoid:MoveTo(root.Position)
-	end
-end
-
--- Walk a real character to a spot, steering around paddock props and (when
--- asked) stepping out of the reindeer's charge lane like a player would.
--- Returns "arrived", "teleported", "gone" or "timeout".
-local function walkTo(player, goal, options)
-	options = options or {}
-	local deadline = os.clock() + (options.timeout or 30)
-	local p = record(player)
-	local startRound = core.roundId
-	while os.clock() < deadline do
-		local root, humanoid = rootOf(player)
-		if not root or not p or core.players[player.UserId] ~= p then
-			return "gone"
-		end
-		if p.pending or core.roundId ~= startRound then
-			stop(player)
-			return "teleported"
-		end
-		if options.untilTrue and options.untilTrue() then
-			stop(player)
-			return "arrived"
-		end
-		local position = root.Position
-		if options.straight then
-			goal.x = position.X -- "run straight for the line from wherever I am now"
-		end
-		local dx, dz = goal.x - position.X, goal.z - position.Z
-		local distance = math.sqrt(dx * dx + dz * dz)
-		if distance < (options.radius or 2.5) then
-			stop(player)
-			return "arrived"
-		end
-		dx, dz = dx / distance, dz / distance
-		if p.inArena then
-			local arena = layout.arenas[p.level]
-			local lx, lz = position.X - arena.cx, position.Z - arena.cz
-			for _, o in ipairs(arena.obstacles) do
-				local ox, oz = lx - o.x, lz - o.z
-				local od = math.sqrt(ox * ox + oz * oz)
-				local reach = o.r + 4
-				-- only props that are in front of us matter
-				if od < reach and od > 0.01 and (-ox * dx - oz * dz) > 0 then
-					local nx, nz = ox / od, oz / od
-					local tx, tz = -nz, nx
-					if tx * dx + tz * dz < 0 then
-						tx, tz = -tx, -tz
-					end
-					local weight = (reach - od) / reach
-					dx, dz = dx + (nx * 0.6 + tx) * weight * 2.5, dz + (nz * 0.6 + tz) * weight * 2.5
-				end
-			end
-			if options.dodge then
-				local deer = core.deer[p.level]
-				if deer.mode == "windup" or deer.mode == "charge" then
-					local perpX, perpZ = -deer.dirZ, deer.dirX
-					local offset = (lx - (deer.laneX or deer.x)) * perpX + (lz - (deer.laneZ or deer.z)) * perpZ
-					if math.abs(offset) < 7.5 then
-						local side = offset >= 0 and 1 or -1
-						if math.abs(lx + perpX * side * 9) > arena.halfW - 2 then
-							side = -side
-						end
-						dx, dz = perpX * side, perpZ * side
-					end
-				end
-			end
-			local length = math.sqrt(dx * dx + dz * dz)
-			if length > 0.001 then
-				dx, dz = dx / length, dz / length
-			end
-		end
-		humanoid:MoveTo(Vector3.new(position.X + dx * 8, position.Y, position.Z + dz * 8))
-		task.wait(0.1)
-	end
-	stop(player)
-	return "timeout"
-end
-
--- Presses a prompt as the player's own client. Returns: the client found the
--- prompt, and whether Roblox was showing it to the player at that moment.
-local function press(player, query)
-	local reply = ask(player, "prompt", query, 6)
-	return reply ~= nil and reply.found == true, reply ~= nil and reply.shown == true
-end
-
-local function settled(player)
-	return waitFor(function()
-		local p = record(player)
-		return p and p.alive and not p.pending
-	end, 8)
-end
-
--- Gate -> paddock. Returns true when the player is standing in the paddock.
-local function enterPaddock(player)
-	local p = record(player)
-	settled(player)
-	local base = layout.bases[p.slot]
-	local walked = walkTo(player, { x = base.gate.x, z = base.gate.z }, { radius = 5, timeout = 15 })
-	local pressed = 0
-	for _ = 1, 3 do
-		local _, wasShown = press(player, { kind = "Gate", slot = p.slot })
-		if wasShown then
-			pressed = pressed + 1
-		end
-		if waitFor(function()
-			return p.inArena
-		end, 2.5) then
-			break
-		end
-	end
-	local ok = waitFor(function()
-		return p.inArena and not p.pending
-	end, 6)
-	if ok ~= true then
-		local position = here(player)
-		local denied = Hooks.lastDenied[player]
-		info(string.format(
-			"%s could not enter: walk=%s, %.0f studs from the gate, %d/3 presses while the prompt was on screen, last refusal=%s (%.1fs ago), alive=%s pending=%s timeout=%s objective=%s",
-			player.Name,
-			tostring(walked),
-			position and flat(position, base.gate) or -1,
-			pressed,
-			denied and (denied.action .. ":" .. tostring(denied.reason)) or "none",
-			denied and (os.clock() - denied.at) or -1,
-			tostring(p.alive),
-			tostring(p.pending ~= nil),
-			tostring(p.timeoutUntil),
-			tostring(player:GetAttribute("RRObjective"))
-		))
-	end
-	return ok == true
-end
-
-local function giftSpot(level, index)
-	local gift = core.gifts[level][index]
-	return { x = gift.x, z = gift.z + 3.5 }
-end
-
--- Walk to a present and grab it. Returns true when carrying.
-local function fetchGift(player, index)
-	local p = record(player)
-	local result = walkTo(player, giftSpot(p.level, index), { radius = 2.5, timeout = 30 })
-	if result ~= "arrived" then
-		return false, "walk: " .. result
-	end
-	for _ = 1, 3 do
-		press(player, { kind = "Gift", level = p.level, index = index })
-		if waitFor(function()
-			return p.gift ~= nil
-		end, 2) then
-			return true, "grab"
-		end
-		if core.gifts[p.level][index].owner ~= nil then
-			break -- somebody else has it
-		end
-	end
-	return p.gift ~= nil, "grab"
-end
-
--- Run for the safe line. Returns true when the present is secured.
-local function runHome(player)
-	local p = record(player)
-	local arena = layout.arenas[p.level]
-	local position = here(player)
-	walkTo(player, { x = position and position.x or arena.cx, z = arena.cz + arena.safeZ + 6 }, {
-		dodge = true,
-		straight = true,
-		timeout = 30,
-		radius = 1.5,
-		untilTrue = function()
-			return p.secured or not p.gift
-		end,
-	})
-	settled(player)
-	return p.gift ~= nil and p.secured == true
-end
-
-local function openPresent(player)
-	local p = record(player)
-	local base = layout.bases[p.slot]
-	settled(player)
-	walkTo(player, { x = base.chest.x, z = base.chest.z }, { radius = 6, timeout = 15 })
-	local before = p.completed
-	for _ = 1, 3 do
-		press(player, { kind = "Chest", slot = p.slot })
-		if waitFor(function()
-			return p.completed > before
-		end, 2.5) then
-			return true
-		end
-	end
-	return false
-end
-
--- Play one whole level with the careful strategy, retrying after catches.
-local function playLevel(player, preferred, holdFinalOpen)
-	local p = record(player)
-	for attempt = 1, 6 do
-		if core.phase ~= "Racing" or not p.racing then
-			return false, "race ended"
-		end
-		if p.timeoutUntil > 0 then
-			waitFor(function()
-				return p.timeoutUntil == 0
-			end, config.TIMEOUT_SECONDS + 3)
-		end
-		if not (p.gift and p.secured) then
-			if not p.inArena and not enterPaddock(player) then
-				return false, "could not enter (attempt " .. attempt .. ")"
-			end
-			local index = preferred
-			if core.gifts[p.level][index].owner ~= nil then
-				index = preferred == 3 and 4 or 3
-			end
-			local got, why = fetchGift(player, index)
-			if got then
-				if not runHome(player) then
-					local c = p.lastCatchInfo or {}
-					info(string.format("%s lost a present on level %d (attempt %d): %s; reindeer was in '%s' mode, %.1fs after the grab, %.0f studs from the safe line", player.Name, p.level, attempt, tostring(p.lastCatchCause), tostring(c.mode), c.after or -1, (layout.arenas[p.level].safeZ - (c.z or 0))))
-				end
-			else
-				info(string.format("%s could not fetch a present on level %d (attempt %d): %s", player.Name, p.level, attempt, tostring(why)))
-			end
-		end
-		if p.gift and p.secured then
-			if holdFinalOpen then
-				holdFinalOpen()
-			end
-			if openPresent(player) then
-				return true, attempt
-			end
-			return false, "could not open"
-		end
-		task.wait(0.5)
-	end
-	return false, "caught too many times"
-end
-
-local function partsVisible(parts)
-	return parts[1].Transparency < 0.5
-end
+local remotes
 
 -- Solo probe: one real character plays every level against the real reindeer.
 -- Reports how many tries each level took (used for balance tuning).
@@ -391,36 +79,14 @@ local function levelsProbe(args, ready)
 end
 
 local function main(args)
-	core, world, layout, config, actions = Hooks.core, Hooks.world, Hooks.layout, Hooks.config, Hooks.actions
-	local remotes = ReplicatedStorage:WaitForChild("ReindeerRunRemotes")
-	remote = Instance.new("RemoteEvent")
-	remote.Name = "TestRemote"
-	local ready = {}
-	remote.OnServerEvent:Connect(function(player, kind, data)
-		if kind == "ready" then
-			ready[player] = true
-		elseif type(data) == "table" and data.id then
-			replies[data.id] = data
-		end
-	end)
-	remote.Parent = remotes
+	core, world, layout, config, actions = Driver.init()
+	remotes = Driver.remotes
 	if args.scenario == "levels" then
 		levelsProbe(args, ready)
 		return
 	end
 
-	local heartbeats, heartbeatTime, worstFrame, worstAt, slowFrames = 0, 0, 0, 0, 0
-	local sessionStart = os.clock()
-	RunService.Heartbeat:Connect(function(dt)
-		heartbeats = heartbeats + 1
-		heartbeatTime = heartbeatTime + dt
-		if dt > worstFrame then
-			worstFrame, worstAt = dt, os.clock() - sessionStart
-		end
-		if dt > 0.1 then
-			slowFrames = slowFrames + 1
-		end
-	end)
+	local health = Driver.startHealth()
 
 	local levelCount = #config.LEVELS
 
@@ -531,9 +197,7 @@ local function main(args)
 	task.wait(0.6)
 	check("abuse: a prompt pressed from across the paddock is rejected", b.gift == nil and core.gifts[1][4].owner == nil)
 	-- now both press the same present at the same moment
-	nextId = nextId + 2
-	remote:FireClient(P1, "prompt", { kind = "Gift", level = 1, index = 3, id = nextId - 1 })
-	remote:FireClient(P2, "prompt", { kind = "Gift", level = 1, index = 3, id = nextId })
+	pressTogether({ P1, P2 }, { kind = "Gift", level = 1, index = 3 })
 	waitFor(function()
 		return core.gifts[1][3].owner ~= nil
 	end, 5)
@@ -795,7 +459,7 @@ local function main(args)
 	task.wait(4.5) -- (long enough for the picture taker)
 	local bookSnap = snapshot(W) or {}
 	local lifetime = tostring(bookSnap.lifetime)
-	check("toy book: opens and lists this visit's toys and lifetime numbers", bookSnap.modalTitle == "My Toy Book" and string.find(lifetime, "Found [1-7] of 7 toys") ~= nil and string.find(lifetime, "Wins: 1", 1, true) ~= nil and string.find(lifetime, "Races: 1", 1, true) ~= nil, lifetime)
+	check("toy book: opens and lists this visit's toys and lifetime numbers", bookSnap.modalTitle == "My Toy Book" and string.find(lifetime, "Found [1-7] of 7 toys") ~= nil and string.find(lifetime, "Wins 1", 1, true) ~= nil and string.find(lifetime, "Races 1", 1, true) ~= nil, lifetime)
 	local helpSnap = snapshot(L) or {}
 	check("help: the How to play panel opens", helpSnap.modalTitle == "How to play", helpSnap.modalTitle)
 	ask(W, "panel", { name = "close" })
@@ -840,29 +504,24 @@ local function main(args)
 	for _, problem in ipairs(problems) do
 		table.insert(lines, "LOG   " .. problem)
 	end
-	if heartbeats > 0 then
-		info(string.format("server: %.0f updates per second on average over %.0fs; %d updates slower than 100 ms; slowest %.0f ms at %.0fs into the session", heartbeats / heartbeatTime, heartbeatTime, slowFrames, worstFrame * 1000, worstAt))
+	Driver.reportNoise()
+	if health.beats > 0 then
+		info(string.format("server: %.0f updates per second on average over %.0fs; %d updates slower than 100 ms; slowest %.0f ms at %.0fs into the session", health.beats / health.time, health.time, health.slow, health.worst * 1000, health.worstAt))
 	end
 end
 
 function PlaySession.run(args)
-	task.spawn(function()
-		local ok, err = pcall(main, args)
-		if not ok then
-			check("the test driver itself ran without crashing", false, err)
-		end
-		if Hooks.finished then
-			return
-		end
-		Hooks.finished = true
-		for _, problem in ipairs(Hooks.problems or {}) do
-			local line = "LOG   " .. problem
-			if not table.find(lines, line) then
-				table.insert(lines, line)
-			end
-		end
-		StudioTestService:EndTest({ passed = Hooks.passed or 0, failed = Hooks.failed or 0, lines = lines })
-	end)
+	if args.plainAvatars then
+		Driver.plainAvatars()
+	end
+	local scenario = args.scenario
+	if scenario == "hud" then
+		Driver.run(require(script.Parent:WaitForChild("HudSession")).main, args)
+	elseif scenario == "crowd" or scenario == "soak" then
+		Driver.run(require(script.Parent:WaitForChild("CrowdSession"))[scenario], args)
+	else
+		Driver.run(main, args)
+	end
 end
 
 return PlaySession
