@@ -1,0 +1,218 @@
+#!/usr/bin/env python3
+"""Run Reindeer Run's automated tests inside a locally installed Roblox Studio.
+
+    python tools/studio_test.py unit    # pure rule tests in Studio's Luau VM
+    python tools/studio_test.py play    # real play session: 1 server + 2 clients
+    python tools/studio_test.py levels  # balance probe: one bot plays every level
+    python tools/studio_test.py all
+    python tools/studio_test.py levels --shots   # also save pictures of the test windows to build/shots/
+
+How it works: the place is rebuilt with tools/build_place.py, then Studio is
+started with its documented command line
+(`--task RunScript --localPlaceFile ... --runScriptFile ... --quitAfterExecution`)
+which runs one of the scripts in tools/studio/ and exits. A separate Studio
+window opens for a short while; any Studio window you already have open is
+left alone. Windows only. Studio must be installed and signed in.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+BUILD = ROOT / "build"
+
+
+def find_studio() -> Path:
+    override = os.environ.get("ROBLOX_STUDIO_EXE")
+    if override:
+        return Path(override)
+    versions = Path(os.environ.get("LOCALAPPDATA", "")) / "Roblox" / "Versions"
+    candidates = sorted(versions.glob("*/RobloxStudioBeta.exe"), key=lambda p: p.stat().st_mtime, reverse=True)
+    if not candidates:
+        raise SystemExit("Roblox Studio was not found. Install it or set ROBLOX_STUDIO_EXE.")
+    return candidates[0]
+
+
+TEST_PLACE = BUILD / "ReindeerRun-test.rbxlx"   # the game plus the test code
+PLAY_PLACE = BUILD / "ReindeerRun.rbxlx"        # the file that is played and published
+
+
+def run(name: str, script: Path, timeout: int, shots: bool = False, place: Path = TEST_PLACE) -> bool:
+    out = BUILD / f"studio-{name}.log"
+    if out.exists():
+        out.unlink()
+    command = [
+        str(find_studio()),
+        "--task", "RunScript",
+        "--localPlaceFile", str(place),
+        "--runScriptFile", str(script),
+        "--outputFile", str(out),
+        "--quitAfterExecution",
+    ]
+    print(f"[{name}] starting Studio (timeout {timeout}s) ...", flush=True)
+    started = time.time()
+    shooter = None
+    if shots:
+        from window_shots import Shooter
+        shooter = Shooter(BUILD / "shots", name).start()
+    process = subprocess.Popen(command)
+    try:
+        process.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        process.kill()  # only the Studio process this script started
+        print(f"[{name}] TIMED OUT after {timeout}s; Studio process stopped.")
+    print(f"[{name}] Studio exited after {time.time() - started:.0f}s")
+    if shooter:
+        print(f"[{name}] saved {shooter.stop()} pictures in {BUILD / 'shots'}")
+    if not out.exists():
+        print(f"[{name}] no output file was produced: {out}")
+        return False
+
+    result = None
+    for line in out.read_text(encoding="utf-8", errors="replace").splitlines():
+        if line.startswith("RR_LINE "):
+            print("  " + line[len("RR_LINE "):])
+        elif line.startswith("RR_RESULT "):
+            try:
+                result = json.loads(line[len("RR_RESULT "):])
+            except json.JSONDecodeError:
+                print("  could not parse: " + line)
+    if result is None:
+        print(f"[{name}] no result line found. Raw output is in {out}")
+        return False
+    print(f"[{name}] passed {result.get('passed')}  failed {result.get('failed')}")
+    return result.get("failed") == 0 and (result.get("passed") or 0) > 0
+
+
+SIMULATOR_KEY = r"Software\Roblox\RobloxStudio\emulationDevices"
+SIMULATOR_VALUE = "preferredDeviceId"
+# Device ids of Studio's Device Simulator (Studio 0.751). --device accepts any of them.
+DEVICES = [
+    "samsung_galaxy_a06", "samsung_galaxy_a16", "samsung_galaxy_s22_ultra", "samsung_galaxy_s25_ultra",
+    "iphone_7", "iphone_6_Plus", "iphone_XR", "iphone_11", "iphone_13", "iphone_13_pro_max", "iphone_14",
+    "iphone_16", "iphone_16_pro_max", "iphone_17_pro",
+    "samsung_galaxy_tab_a8", "samsung_galaxy_tab_a9", "samsung_galaxy_tab_S11",
+    "ipad_6th_generation", "ipad_9th_generation", "ipad_10th_generation", "ipad_a16",
+    "ipad_air_5th_generation", "ipad_pro_M4_11in", "ipad_pro_M5_13in",
+]
+
+
+class SimulatedDevice:
+    """Run the test clients inside Studio's Device Simulator.
+
+    Studio remembers the simulator's device in one registry value, and the
+    client windows of a test session start in that device, with its screen
+    size, notch and touch controls. This sets the value for the run and puts
+    it back exactly as it was afterwards (removing it if it was not there).
+    """
+
+    def __init__(self, device: str | None):
+        self.device = device
+        self.before: str | None = None
+        self.had_key = False
+
+    def __enter__(self):
+        if not self.device:
+            return self
+        import winreg
+        try:
+            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, SIMULATOR_KEY) as key:
+                self.had_key = True
+                try:
+                    self.before = winreg.QueryValueEx(key, SIMULATOR_VALUE)[0]
+                except FileNotFoundError:
+                    self.before = None
+        except FileNotFoundError:
+            self.had_key = False
+        with winreg.CreateKey(winreg.HKEY_CURRENT_USER, SIMULATOR_KEY) as key:
+            winreg.SetValueEx(key, SIMULATOR_VALUE, 0, winreg.REG_SZ, self.device)
+        return self
+
+    def __exit__(self, *_):
+        if not self.device:
+            return False
+        import winreg
+        if self.before is not None:
+            with winreg.CreateKey(winreg.HKEY_CURRENT_USER, SIMULATOR_KEY) as key:
+                winreg.SetValueEx(key, SIMULATOR_VALUE, 0, winreg.REG_SZ, self.before)
+        else:
+            try:
+                with winreg.OpenKey(winreg.HKEY_CURRENT_USER, SIMULATOR_KEY, 0, winreg.KEY_SET_VALUE) as key:
+                    winreg.DeleteValue(key, SIMULATOR_VALUE)
+            except FileNotFoundError:
+                pass
+            if not self.had_key:
+                try:
+                    winreg.DeleteKey(winreg.HKEY_CURRENT_USER, SIMULATOR_KEY)
+                except OSError:
+                    pass
+        return False
+
+
+# name -> (script in tools/studio/, default timeout in seconds, place file)
+SUITES = {
+    "unit": ("unit.luau", 180, TEST_PLACE),
+    "play": ("play.luau", 600, TEST_PLACE),
+    "levels": ("levels.luau", 600, TEST_PLACE),
+    "release": ("release.luau", 360, PLAY_PLACE),
+    "hud": ("hud.luau", 420, TEST_PLACE),
+    "crowd4": ("crowd4.luau", 840, TEST_PLACE),
+    "crowd3": ("crowd3.luau", 840, TEST_PLACE),
+    "soak": ("soak.luau", 620, TEST_PLACE),
+}
+# `all` = everything except the solo balance probe (`levels`), about half an hour
+ALL = ["unit", "release", "play", "hud", "crowd4", "crowd3", "soak"]
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    parser.add_argument("suite", choices=list(SUITES) + ["all"])
+    parser.add_argument("--timeout", type=int, default=0, help="seconds (default depends on the suite)")
+    parser.add_argument("--no-build", action="store_true")
+    parser.add_argument("--shots", action="store_true", help="save pictures of the test windows to build/shots/")
+    parser.add_argument("--plain-avatars", action="store_true", help="dress the test players as plain coloured figures instead of the avatar "
+                        "of the account signed in to Studio (use with --shots for pictures that will be shared)")
+    parser.add_argument("--device", default="", help="run the test clients inside Studio's Device Simulator as these devices "
+                        "(comma separated, e.g. iphone_7,ipad_air_5th_generation). Known ids: " + ", ".join(DEVICES))
+    args = parser.parse_args()
+    devices = [d.strip() for d in args.device.split(",") if d.strip()]
+
+    if not args.no_build:
+        subprocess.check_call([sys.executable, str(ROOT / "tools" / "build_place.py")])
+        subprocess.check_call([sys.executable, str(ROOT / "tools" / "build_place.py"), "--with-tests"])
+
+    ok = True
+    results = []
+    for name in (ALL if args.suite == "all" else [args.suite]):
+        script_name, timeout, place = SUITES[name]
+        script = ROOT / "tools" / "studio" / script_name
+        for device in (devices or [None]):
+            label = name if not device else f"{name}-{device}"
+            text = script.read_text(encoding="utf-8")
+            if device and name == "hud":
+                # on a simulated device the device itself is the screen under test
+                extra = ", stateSeconds = 6" if args.shots else ""
+                text = text.replace("realOnly = false", "realOnly = true" + extra)
+            if args.plain_avatars:
+                text = text.replace("reindeerRunTest = true,", "reindeerRunTest = true,\n\tplainAvatars = true,", 1)
+            use = script
+            if text != script.read_text(encoding="utf-8"):
+                use = BUILD / ("run-" + script_name)
+                use.write_text(text, encoding="utf-8")
+            with SimulatedDevice(device):
+                good = run(label, use, args.timeout or timeout, args.shots, place)
+            results.append(f"{label}: {'PASS' if good else 'FAIL'}")
+            ok = good and ok
+    print("RESULT: " + ("PASS" if ok else "FAIL") + "   (" + ", ".join(results) + ")")
+    return 0 if ok else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())
