@@ -1,0 +1,793 @@
+--[[
+	Reindeer Run - automated tests with a full house (real Roblox runtime).
+
+	Started by tools/studio_test.py (suites crowd3, crowd4 and soak) in a real
+	test session with three or four clients. Runs on the server and plays every
+	connected player like a puppet (see Tests/Driver).
+
+	crowd : everyone uses their gate at once, several players press the same
+	        present at the same moment, two leaders open their last present at
+	        the same moment, a player leaves while carrying a present, another
+	        leaves between races, and the rematch starts clean.
+	soak  : several races in a row (ended by the race time limit, with catches,
+	        time-outs and resets in every one), measuring instances, memory and
+	        frame rate after each, then a race nobody plays (restart for idleness).
+
+	Never part of the file built for playing and publishing.
+]]
+
+local Players = game:GetService("Players")
+local HttpService = game:GetService("HttpService")
+local Stats = game:GetService("Stats")
+
+local Driver = require(script.Parent:WaitForChild("Driver"))
+local Hooks = Driver.Hooks
+local info = Driver.info
+local check = Driver.check
+local waitFor = Driver.waitFor
+local ask = Driver.ask
+local snapshot = Driver.snapshot
+local record = Driver.record
+local rootOf = Driver.rootOf
+local flat = Driver.flat
+local here = Driver.here
+local stop = Driver.stop
+local walkTo = Driver.walkTo
+local press = Driver.press
+local settled = Driver.settled
+local enterPaddock = Driver.enterPaddock
+local giftSpot = Driver.giftSpot
+local fetchGift = Driver.fetchGift
+local runHome = Driver.runHome
+local playLevel = Driver.playLevel
+local partsVisible = Driver.partsVisible
+
+local CrowdSession = {}
+
+local core, world, layout, config
+local remotes
+
+-- Run several jobs at the same moment and wait for all of them.
+local function together(jobs, timeout)
+	local done, results = 0, {}
+	for i, job in ipairs(jobs) do
+		task.spawn(function()
+			local ok, a, b = pcall(job)
+			results[i] = ok and { a, b } or { false, "error: " .. tostring(a) }
+			done = done + 1
+		end)
+	end
+	waitFor(function()
+		return done == #jobs
+	end, timeout or 60)
+	return results, done == #jobs
+end
+
+local function forAll(players, fn, timeout)
+	local jobs = {}
+	for i, player in ipairs(players) do
+		jobs[i] = function()
+			return fn(player, i)
+		end
+	end
+	return together(jobs, timeout)
+end
+
+local function names(players)
+	local list = {}
+	for _, player in ipairs(players) do
+		table.insert(list, player.Name)
+	end
+	return table.concat(list, ", ")
+end
+
+local function carriedCount(players)
+	local count = 0
+	for _, player in ipairs(players) do
+		if player.Character and player.Character:FindFirstChild("CarriedPresent") then
+			count = count + 1
+		end
+	end
+	return count
+end
+
+-- Watches the rules that must hold at every moment, for the whole session.
+local function startWatch()
+	local watch = { looks = 0, problem = nil, running = true, started = os.clock() }
+	task.spawn(function()
+		while watch.running do
+			local problem = Driver.invariantProblem()
+			watch.looks = watch.looks + 1
+			if problem and not watch.problem then
+				watch.problem = string.format("%s (%.0fs into the test, phase %s)", problem, os.clock() - watch.started, tostring(core.phase))
+			end
+			task.wait(0.05)
+		end
+	end)
+	return watch
+end
+
+-- Connects, waits for every client and for the first race. Returns the
+-- players in name order (Player1, Player2, ...), or nil.
+local function gather(args)
+	core, world, layout, config = Driver.init()
+	remotes = Driver.remotes
+	local wanted = args.players or 3
+	waitFor(function()
+		return #Players:GetPlayers() >= wanted
+	end, 120)
+	local players = Players:GetPlayers()
+	table.sort(players, function(a, b)
+		return a.Name < b.Name
+	end)
+	if not check(string.format("session: %d real clients joined", wanted), #players == wanted, #players) then
+		return nil
+	end
+	waitFor(function()
+		for _, player in ipairs(players) do
+			if not Driver.ready[player] then
+				return false
+			end
+		end
+		return true
+	end, 40)
+	local allReady = true
+	for _, player in ipairs(players) do
+		allReady = allReady and Driver.ready[player] == true
+	end
+	check("session: every client's test agent is connected", allReady)
+	check("lobby: the countdown waits while players gather", core.phase == "Countdown", core.phase)
+	waitFor(function()
+		return core.phase == "Racing"
+	end, config.COUNTDOWN_SECONDS + 30)
+	-- later countdowns in this test can be short
+	config.COUNTDOWN_SECONDS = args.laterCountdown or 8
+	for _, player in ipairs(players) do
+		settled(player)
+	end
+	task.wait(1)
+	return players
+end
+
+local function roundIsFresh(players)
+	local slots, problems = {}, {}
+	for _, player in ipairs(players) do
+		local p = record(player)
+		local _, humanoid = rootOf(player)
+		if not p then
+			table.insert(problems, player.Name .. " has no record")
+		else
+			if not (p.racing and p.level == 1 and p.completed == 0 and p.lives == config.LIVES and #p.toys == 0 and p.gift == nil and p.timeoutUntil == 0) then
+				table.insert(problems, string.format("%s racing=%s level=%d done=%d lives=%d toys=%d", player.Name, tostring(p.racing), p.level, p.completed, p.lives, #p.toys))
+			end
+			if p.speed ~= config.BASE_SPEED or p.grace ~= config.BASE_GRACE then
+				table.insert(problems, player.Name .. " kept a toy power")
+			end
+			if not humanoid or math.abs(humanoid.WalkSpeed - config.BASE_SPEED) > 0.01 then
+				table.insert(problems, player.Name .. " walk speed " .. tostring(humanoid and humanoid.WalkSpeed))
+			end
+			if p.slot == nil or slots[p.slot] then
+				table.insert(problems, player.Name .. " shares workshop " .. tostring(p.slot))
+			else
+				slots[p.slot] = true
+			end
+			local position = here(player)
+			if p.slot and (not position or flat(position, layout.bases[p.slot].home) > 8) then
+				table.insert(problems, player.Name .. " is not standing at their own workshop")
+			end
+		end
+	end
+	return #problems == 0, table.concat(problems, "; ")
+end
+
+local function worldIsFresh()
+	local problems = {}
+	for slot, base in ipairs(world.bases) do
+		if #base.toys:GetChildren() > 0 then
+			table.insert(problems, "toys left on shelf " .. slot)
+		end
+		if partsVisible(base.secured.parts) then
+			table.insert(problems, "a present left on chest " .. slot)
+		end
+	end
+	for level, arenaView in ipairs(world.arenas) do
+		for index, gift in ipairs(arenaView.gifts) do
+			if core.gifts[level][index].owner ~= nil or not partsVisible(gift.parts) then
+				table.insert(problems, string.format("present %d/%d is missing", level, index))
+			end
+		end
+		if core.deer[level].mode ~= "sleep" then
+			table.insert(problems, "reindeer " .. level .. " is not asleep")
+		end
+	end
+	return #problems == 0, table.concat(problems, "; ")
+end
+
+local function finishUp(players, watch, health)
+	for _, player in ipairs(players) do
+		if player.Parent == Players then
+			local snap, why = snapshot(player)
+			check("client " .. player.Name .. ": no script errors during the whole session", snap ~= nil and #snap.errors == 0, snap and table.concat(snap.errors, " | ") or why)
+			if snap then
+				info(string.format("client %s: about %d frames per second at the end", player.Name, snap.fps))
+			end
+		end
+	end
+	watch.running = false
+	check(string.format("rules: presents, lives, powers and workshops stayed consistent at every one of %d looks (many times a second)", watch.looks), watch.problem == nil, watch.problem)
+	local problems = Hooks.problems or {}
+	check("server: no errors or warnings were logged during the session", #problems == 0, #problems)
+	Driver.reportNoise()
+	if health and health.beats > 0 then
+		info(string.format("server: %.0f updates per second on average over %.0fs; %d updates slower than 100 ms; slowest %.0f ms", health.beats / health.time, health.time, health.slow, health.worst * 1000))
+	end
+end
+
+-- crowd -------------------------------------------------------------------------------------------
+
+local FINAL = "holding the last present"
+
+function CrowdSession.crowd(args)
+	local players = gather(args)
+	if not players then
+		return
+	end
+	local count = #players
+	local health = Driver.startHealth()
+	local watch = startWatch()
+	local levelCount = #config.LEVELS
+
+	-- 1. Start ---------------------------------------------------------------------------------
+	local fresh, why = roundIsFresh(players)
+	check(string.format("start: all %d players race, each at their own workshop, with equal stats", count), fresh and core.phase == "Racing" and core.practice == false, why)
+	do
+		local snap = snapshot(players[count])
+		check(string.format("start: the standings on screen list all %d racers", count), snap ~= nil and snap.standingsRows == count, snap and snap.standingsRows)
+	end
+
+	-- 2. Everyone through their own gate at the same moment ----------------------------------------
+	local entered = forAll(players, function(player)
+		return enterPaddock(player)
+	end, 45)
+	local inside = 0
+	for i, player in ipairs(players) do
+		if entered[i] and entered[i][1] == true and record(player).inArena then
+			inside = inside + 1
+		end
+	end
+	check(string.format("gates: all %d players use their gates at the same moment and all arrive in the paddock", count), inside == count, inside)
+	check("gates: the reindeer stays asleep while nobody has a present", core.deer[1].mode == "sleep", core.deer[1].mode)
+
+	-- 3. Everyone presses the same present at the same moment ------------------------------------------
+	local spot = giftSpot(1, 3)
+	forAll(players, function(player, i)
+		return walkTo(player, { x = spot.x + (i - (count + 1) / 2) * 3, z = spot.z + 0.5 }, { radius = 2.5, timeout = 25 })
+	end, 30)
+	Driver.pressTogether(players, { kind = "Gift", level = 1, index = 3 })
+	waitFor(function()
+		return core.gifts[1][3].owner ~= nil
+	end, 5)
+	task.wait(0.8)
+	local holders = {}
+	for _, player in ipairs(players) do
+		if record(player).gift then
+			table.insert(holders, player)
+		end
+	end
+	check(string.format("presents: %d players press one present at the same moment - exactly one gets it", count), #holders == 1 and core.gifts[1][3].owner == holders[1].UserId, #holders)
+	check("presents: exactly one character is carrying a present", carriedCount(players) == 1, carriedCount(players))
+	local first = holders[1]
+	if not first then
+		return
+	end
+	info(first.Name .. " got the first present")
+
+	-- the rest go for a second present together while the first carrier runs home
+	local rest = {}
+	for _, player in ipairs(players) do
+		if player ~= first then
+			table.insert(rest, player)
+		end
+	end
+	local firstHome = nil
+	task.spawn(function()
+		firstHome = runHome(first) == true
+	end)
+	local spot4 = giftSpot(1, 4)
+	forAll(rest, function(player, i)
+		return walkTo(player, { x = spot4.x + (i - (#rest + 1) / 2) * 3, z = spot4.z + 0.5 }, { radius = 2.5, timeout = 25 })
+	end, 30)
+	Driver.pressTogether(rest, { kind = "Gift", level = 1, index = 4 })
+	waitFor(function()
+		return core.gifts[1][4].owner ~= nil
+	end, 5)
+	task.wait(0.8)
+	local second = nil
+	local secondHolders = 0
+	for _, player in ipairs(rest) do
+		if record(player).gift then
+			secondHolders = secondHolders + 1
+			second = player
+		end
+	end
+	check(string.format("presents: the other %d press a second present together - again exactly one gets it", #rest), secondHolders == 1, secondHolders)
+	local secondHome = nil
+	if second then
+		secondHome = runHome(second) == true
+	end
+	waitFor(function()
+		return firstHome ~= nil
+	end, 40)
+	-- whoever was caught on the way lost exactly their present and one life
+	local carriersOk, carrierNotes = true, {}
+	for _, pair in ipairs({ { first, firstHome, 3 }, { second, secondHome, 4 } }) do
+		local player, home, index = pair[1], pair[2], pair[3]
+		if player then
+			local p = record(player)
+			if home then
+				carriersOk = carriersOk and p.gift ~= nil and p.secured == true and p.lives == config.LIVES
+				table.insert(carrierNotes, player.Name .. " escaped")
+			else
+				carriersOk = carriersOk and p.gift == nil and p.lives == config.LIVES - 1 and core.gifts[1][index].owner == nil
+				table.insert(carrierNotes, player.Name .. " was caught")
+			end
+		end
+	end
+	check("presents: two carriers in one paddock - each either escaped with their present or lost it and one life", carriersOk, table.concat(carrierNotes, ", "))
+	info(table.concat(carrierNotes, ", "))
+	-- both open at their own chests at the same moment
+	local openers = {}
+	for _, player in ipairs({ first, second }) do
+		if player and record(player).gift and record(player).secured then
+			table.insert(openers, player)
+		end
+	end
+	if #openers > 0 then
+		forAll(openers, function(player)
+			settled(player)
+			local base = layout.bases[record(player).slot]
+			return walkTo(player, { x = base.chest.x, z = base.chest.z }, { radius = 6, timeout = 15 })
+		end, 20)
+		Driver.pressEach(openers, function(player)
+			return { kind = "Chest", slot = record(player).slot }
+		end)
+		waitFor(function()
+			for _, player in ipairs(openers) do
+				if record(player).completed < 1 then
+					return false
+				end
+			end
+			return true
+		end, 5)
+		task.wait(0.6)
+		local opensOk = true
+		for _, player in ipairs(openers) do
+			local p = record(player)
+			opensOk = opensOk and p.completed == 1 and p.level == 2 and #p.toys == 1
+		end
+		local untouched = true
+		for _, player in ipairs(players) do
+			if not table.find(openers, player) then
+				local p = record(player)
+				untouched = untouched and p.completed == 0 and p.level == 1 and #p.toys == 0
+			end
+		end
+		check(string.format("open: %d players open at their own chests at the same moment - each gets exactly one toy and one level", #openers), opensOk)
+		check("open: nobody else gained anything from it", untouched)
+	end
+
+	-- 4. Roles for the rest of the race --------------------------------------------------------------------
+	local leaderA, leaderB, leaver, extra = players[1], players[2], players[3], players[4]
+	local reports = { [leaderA] = { fails = 0 }, [leaderB] = { fails = 0 } }
+	local function race(player, preferred)
+		local p = record(player)
+		local report = reports[player]
+		while core.phase == "Racing" and p.completed < levelCount and core.players[player.UserId] == p do
+			local isLast = p.level == levelCount
+			local ok, a, b = pcall(playLevel, player, preferred, isLast and function()
+				error(FINAL, 0)
+			end or nil)
+			if not ok and a == FINAL then
+				report.ready = true
+				break
+			elseif not ok then
+				report.error = tostring(a)
+				break
+			elseif not a then
+				report.fails = report.fails + 1
+				report.lastFail = string.format("level %d: %s", p.level, tostring(b))
+				if report.fails > 8 then
+					break
+				end
+			end
+		end
+		report.done = true
+	end
+	task.spawn(race, leaderA, 3)
+	task.spawn(race, leaderB, 4)
+	local extraLevels = 0
+	if extra then
+		task.spawn(function()
+			for _ = 1, 2 do
+				if core.phase == "Racing" and (playLevel(extra, 4)) then
+					extraLevels = extraLevels + 1
+				end
+			end
+		end)
+	end
+
+	-- 5. A player leaves in the middle of the race while carrying a present --------------------------------
+	local lp = record(leaver)
+	local leaverSlot = lp.slot
+	local carrying = false
+	for _ = 1, 4 do
+		if lp.gift and lp.secured then
+			carrying = true -- (already holds a secured present from step 3)
+			break
+		end
+		if (lp.inArena or enterPaddock(leaver)) and fetchGift(leaver, 2) then
+			carrying = true
+			break
+		end
+		if (lp.inArena or enterPaddock(leaver)) and fetchGift(leaver, 1) then
+			carrying = true
+			break
+		end
+		settled(leaver)
+	end
+	check("leave: the player who is about to leave is carrying a present", carrying and lp.gift ~= nil)
+	local heldLevel, heldIndex = lp.gift and lp.gift.level, lp.gift and lp.gift.index
+	local roundBefore = core.roundId
+	leaver:Kick("automated test: a player leaves in the middle of the race")
+	waitFor(function()
+		return core.players[leaver.UserId] == nil
+	end, 15)
+	task.wait(1)
+	check("leave: the departed player is removed from the race", core.players[leaver.UserId] == nil)
+	check("leave: their present is back in the paddock, not lost and not duplicated", heldLevel ~= nil and core.gifts[heldLevel][heldIndex].owner == nil and partsVisible(world.arenas[heldLevel].gifts[heldIndex].parts), heldLevel)
+	check("leave: the race carries on for the others as a real race", core.phase == "Racing" and core.practice == false and core.roundId == roundBefore, core.phase)
+	check("leave: the empty workshop is unclaimed again", world.bases[leaverSlot].sign.Text == "Workshop " .. leaverSlot, world.bases[leaverSlot].sign.Text)
+	local remaining = {}
+	for _, player in ipairs(players) do
+		if player ~= leaver then
+			table.insert(remaining, player)
+		end
+	end
+	do
+		local snap = snapshot(leaderA)
+		check(string.format("leave: the standings on screen now list %d racers", #remaining), snap ~= nil and snap.standingsRows == #remaining, snap and snap.standingsRows)
+	end
+
+	-- 6. Two leaders reach their last present and open at the same moment --------------------------------------
+	waitFor(function()
+		return (reports[leaderA].ready and reports[leaderB].ready) or reports[leaderA].done and not reports[leaderA].ready or reports[leaderB].done and not reports[leaderB].ready or core.phase ~= "Racing"
+	end, args.raceSeconds or 420)
+	local a, b = record(leaderA), record(leaderB)
+	local bothReady = reports[leaderA].ready == true and reports[leaderB].ready == true
+	check(string.format("race: two players each completed %d levels and hold their last present, secured", levelCount - 1), bothReady and a.completed == levelCount - 1 and b.completed == levelCount - 1 and a.secured and b.secured, string.format("%s: %d done%s; %s: %d done%s", leaderA.Name, a.completed, reports[leaderA].lastFail and (" (" .. reports[leaderA].lastFail .. ")") or "", leaderB.Name, b.completed, reports[leaderB].lastFail and (" (" .. reports[leaderB].lastFail .. ")") or ""))
+	info(string.format("the two leaders were caught %d and %d times on the way", a.catches, b.catches))
+	if extra then
+		check("race: the fourth player made progress of their own meanwhile", extraLevels >= 1 or record(extra).completed >= 1, record(extra).completed)
+	end
+	if not bothReady then
+		finishUp(remaining, watch, health)
+		return
+	end
+	local leaders = { leaderA, leaderB }
+	forAll(leaders, function(player)
+		settled(player)
+		local base = layout.bases[record(player).slot]
+		return walkTo(player, { x = base.chest.x, z = base.chest.z }, { radius = 6, timeout = 15 })
+	end, 20)
+	Driver.pressEach(leaders, function(player)
+		return { kind = "Chest", slot = record(player).slot }
+	end)
+	waitFor(function()
+		return core.phase == "Results"
+	end, 6)
+	task.wait(1.2)
+	local winners = (a.completed == levelCount and 1 or 0) + (b.completed == levelCount and 1 or 0)
+	check("finish: two players open their last present at the same moment - the race ends with exactly one winner", core.phase == "Results" and winners == 1 and (core.winnerId == leaderA.UserId or core.winnerId == leaderB.UserId) and core.endReason == "Won", string.format("phase %s, %d finished", tostring(core.phase), winners))
+	local winner, runnerUp = leaderA, leaderB
+	if b.completed == levelCount then
+		winner, runnerUp = leaderB, leaderA
+	end
+	local w, r = record(winner), record(runnerUp)
+	info(winner.Name .. " won; " .. runnerUp.Name .. " was a moment too late")
+	check("finish: the player who was a moment too late keeps six levels and six toys, no more", r.completed == levelCount - 1 and #r.toys == levelCount - 1 and #w.toys == levelCount, r.completed)
+	local standings = {}
+	pcall(function()
+		standings = HttpService:JSONDecode(remotes:GetAttribute("Standings"))
+	end)
+	check("finish: the results list the winner first, then the runner-up, and not the player who left", #standings == #remaining and standings[1].name == winner.DisplayName and standings[2].name == runnerUp.DisplayName and remotes:GetAttribute("WinnerName") == winner.DisplayName, #standings)
+	for _, player in ipairs(remaining) do
+		local snap = snapshot(player)
+		check("finish: " .. player.Name .. "'s screen shows the results exactly once", snap ~= nil and snap.notes.RaceOver == 1 and snap.modalTitle ~= nil and string.find(snap.modalTitle, "wins") ~= nil, snap and tostring(snap.modalTitle))
+	end
+	press(runnerUp, { kind = "Chest", slot = r.slot })
+	task.wait(0.5)
+	check("finish: pressing the chest again during the results changes nothing", r.completed == levelCount - 1 and core.winnerId == winner.UserId)
+
+	-- 7. Somebody leaves between races, then the rematch -------------------------------------------------------
+	local stayers = {}
+	if extra then
+		-- four players: the fourth leaves while the results are showing
+		check("between races: still showing the results", core.phase == "Results", core.phase)
+		extra:Kick("automated test: a player leaves during the results")
+		stayers = { leaderA, leaderB }
+	else
+		-- three players: the runner-up leaves during the countdown to the rematch
+		waitFor(function()
+			return core.phase == "Countdown"
+		end, config.RESULTS_SECONDS + 5)
+		check("between races: the countdown to the rematch is running", core.phase == "Countdown", core.phase)
+		runnerUp:Kick("automated test: a player leaves during the countdown")
+		stayers = { winner }
+	end
+	local gone = extra or runnerUp
+	waitFor(function()
+		return core.players[gone.UserId] == nil
+	end, 15)
+	check("between races: the player who left is removed", core.players[gone.UserId] == nil)
+	waitFor(function()
+		return core.phase == "Racing" and core.roundId == roundBefore + 1
+	end, config.RESULTS_SECONDS + config.COUNTDOWN_SECONDS + 20)
+	check("rematch: a new race starts by itself", core.phase == "Racing" and core.roundId == roundBefore + 1, core.phase)
+	for _, player in ipairs(stayers) do
+		settled(player)
+	end
+	task.wait(1)
+	fresh, why = roundIsFresh(stayers)
+	check(string.format("rematch: every round stat is reset for the %d player(s) still here", #stayers), fresh, why)
+	check(#stayers == 1 and "rematch: one player left, so it is a practice run" or "rematch: two players left, so it is a real race", core.practice == (#stayers == 1), tostring(core.practice))
+	local worldOk, worldWhy = worldIsFresh()
+	check("rematch: shelves are empty, every present is back, every reindeer is asleep", worldOk, worldWhy)
+	check("rematch: the game is playable again (a level completed in the new race)", (playLevel(stayers[1], 3)))
+
+	finishUp(stayers, watch, health)
+end
+
+-- soak --------------------------------------------------------------------------------------------
+
+-- Counted at the same quiet moment of every race (just after it starts, when
+-- the world has been put back), and without the players' own characters,
+-- whose avatars differ and which are replaced whenever somebody resets.
+local function serverSample()
+	local instances = #workspace:GetDescendants() + #game:GetService("ReplicatedStorage"):GetDescendants() + #Players:GetDescendants()
+	for _, player in ipairs(Players:GetPlayers()) do
+		if player.Character then
+			instances = instances - #player.Character:GetDescendants() - 1
+		end
+	end
+	local totalMb = 0
+	pcall(function()
+		totalMb = Stats:GetTotalMemoryUsageMb()
+	end)
+	return { instances = instances, luaKb = gcinfo(), totalMb = totalMb }
+end
+
+local function series(samples, key, format)
+	local parts = {}
+	for _, sample in ipairs(samples) do
+		table.insert(parts, string.format(format, sample[key]))
+	end
+	return table.concat(parts, ", ")
+end
+
+-- "Keeps growing" means: higher after every single race, and clearly higher overall.
+local function keepsGrowing(samples, key, allowance)
+	local rising = true
+	for i = 2, #samples do
+		if samples[i][key] <= samples[i - 1][key] then
+			rising = false
+		end
+	end
+	local growth = samples[#samples][key] - samples[1][key]
+	return rising and growth > allowance, growth
+end
+
+function CrowdSession.soak(args)
+	local players = gather(args)
+	if not players then
+		return
+	end
+	local count = #players
+	local rounds = args.rounds or 5
+	local roundSeconds = args.roundSeconds or 45
+	local health = Driver.startHealth()
+	local watch = startWatch()
+
+	local fresh, why = roundIsFresh(players)
+	check(string.format("start: all %d players race", count), fresh and core.practice == false, why)
+
+	-- short races, ended by the race time limit
+	config.RESULTS_SECONDS = 6
+	config.RACE_TIME_LIMIT_SECONDS = roundSeconds
+	config.RACE_TIME_WARNING_SECONDS = 12
+
+	local serverSamples, clientSamples, rates = {}, {}, {}
+	local played = 0
+	local function measure()
+		table.insert(serverSamples, serverSample())
+		local reply = ask(players[1], "resources", {}, 8)
+		if reply and type(reply.data) == "table" then
+			table.insert(clientSamples, reply.data)
+		end
+	end
+	local firstRound = core.roundId
+	local toysWon, catchesSeen, timeoutsSeen, resets = 0, 0, 0, 0
+	for round = 1, rounds do
+		local roundId = firstRound + round - 1
+		waitFor(function()
+			return core.phase == "Racing" and core.roundId == roundId
+		end, 40)
+		if not check(string.format("round %d: the race is running", round), core.phase == "Racing" and core.roundId == roundId, core.phase) then
+			break
+		end
+		for _, player in ipairs(players) do
+			settled(player)
+		end
+		if round > 1 then
+			task.wait(0.6)
+			fresh, why = roundIsFresh(players)
+			local worldOk, worldWhy = worldIsFresh()
+			check(string.format("round %d: starts clean - stats reset, shelves empty, presents back, reindeer asleep", round), fresh and worldOk, (why or "") .. (worldWhy or ""))
+			measure()
+		end
+		local beatsBefore, timeBefore, slowBefore = health.beats, health.time, health.slow
+		-- every player does something different, all at once
+		forAll(players, function(player, i)
+			local p = record(player)
+			if i <= 2 then
+				-- plays properly
+				while core.phase == "Racing" and core.roundId == roundId do
+					playLevel(player, 2 + i)
+					task.wait(0.2)
+				end
+			elseif i == 3 then
+				-- takes a daring present and just stands there: caught again and again, then a time-out
+				while core.phase == "Racing" and core.roundId == roundId do
+					if p.timeoutUntil > 0 then
+						task.wait(0.5)
+					elseif (p.inArena or enterPaddock(player)) and fetchGift(player, 1) then
+						waitFor(function()
+							return p.gift == nil or core.phase ~= "Racing"
+						end, 15)
+					else
+						task.wait(0.5)
+					end
+				end
+			else
+				-- takes a present, then resets their character (the "Reset" button)
+				while core.phase == "Racing" and core.roundId == roundId do
+					if p.timeoutUntil > 0 then
+						task.wait(0.5)
+					elseif (p.inArena or enterPaddock(player)) and fetchGift(player, 2) then
+						local _, humanoid = rootOf(player)
+						if humanoid then
+							humanoid.Health = 0
+							resets = resets + 1
+						end
+						waitFor(function()
+							return rootOf(player) ~= nil and p.alive and not p.pending
+						end, 10)
+					else
+						task.wait(0.5)
+					end
+				end
+			end
+			return true
+		end, roundSeconds + 30)
+		waitFor(function()
+			return core.phase == "Results"
+		end, 10)
+		check(string.format("round %d: the time limit ended the race - nobody wins a race that ran out of time", round), core.phase == "Results" and core.endReason == "TimeUp" and core.winnerId == nil, tostring(core.endReason))
+		for _, entry in ipairs(core.standings or {}) do
+			toysWon = toysWon + (entry.toys or 0)
+			catchesSeen = catchesSeen + (entry.catches or 0)
+		end
+		for _, player in ipairs(players) do
+			if record(player).timeoutUntil > 0 then
+				timeoutsSeen = timeoutsSeen + 1
+			end
+		end
+		played = played + 1
+		table.insert(rates, { rate = (health.beats - beatsBefore) / math.max(0.001, health.time - timeBefore), slow = health.slow - slowBefore })
+		if round == 1 then
+			local snap = snapshot(players[2])
+			check("round 1: the screen says \"Time's up!\" and was warned beforehand", snap ~= nil and snap.modalTitle ~= nil and string.find(snap.modalTitle, "Time's up", 1, true) ~= nil and (snap.notes.TimeWarning or 0) == 1, snap and tostring(snap.modalTitle))
+		end
+	end
+
+	-- the race after the last one: the final clean start to measure, and nobody plays it
+	config.RACE_TIME_LIMIT_SECONDS = 600
+	config.RACE_IDLE_RESTART_SECONDS = 14
+	config.RACE_IDLE_WARNING_SECONDS = 7
+	local idleRound = firstRound + played
+	waitFor(function()
+		return core.phase == "Racing" and core.roundId == idleRound
+	end, 40)
+	check("idle: the next race starts", core.phase == "Racing" and core.roundId == idleRound, core.phase)
+	for _, player in ipairs(players) do
+		settled(player)
+		stop(player)
+	end
+	local idleStart = os.clock()
+	task.wait(0.6)
+	measure()
+
+	info(string.format("in %d races: %d toys won, %d catches, %d resets while carrying, %d player(s) in time-out when a race ended", played, toysWon, catchesSeen, resets, timeoutsSeen))
+	check("soak: the races really exercised the game (toys won, players caught, characters reset)", toysWon >= played and catchesSeen >= played and (count < 4 or resets >= played), string.format("%d toys, %d catches, %d resets", toysWon, catchesSeen, resets))
+	if #serverSamples >= 3 then
+		info("server objects at the start of each later race: " .. series(serverSamples, "instances", "%d"))
+		info("server script memory at the start of each later race (KB): " .. series(serverSamples, "luaKb", "%d"))
+		info("server total memory at the start of each later race (MB): " .. series(serverSamples, "totalMb", "%.0f"))
+		info("server updates per second in each race: " .. series(rates, "rate", "%.0f") .. "; updates slower than 100 ms: " .. series(rates, "slow", "%d"))
+		local growing, growth = keepsGrowing(serverSamples, "instances", 0)
+		check("leaks: the number of objects on the server does not grow from race to race", not growing and math.abs(growth) <= 20, growth)
+		growing, growth = keepsGrowing(serverSamples, "luaKb", 400)
+		check("leaks: script memory on the server does not keep growing from race to race", not growing, growth)
+		growing, growth = keepsGrowing(serverSamples, "totalMb", 60)
+		check("leaks: total server memory does not keep growing from race to race", not growing, growth)
+		local slowest = math.huge
+		for _, entry in ipairs(rates) do
+			slowest = math.min(slowest, entry.rate)
+		end
+		check("performance: the server keeps up in every race (at least 50 updates per second on average)", slowest >= 50, slowest)
+	else
+		check("soak: enough races were played to compare", false, #serverSamples)
+	end
+	if #clientSamples >= 3 then
+		info("client world objects at the start of each later race: " .. series(clientSamples, "world", "%d"))
+		info("client screen objects at the start of each later race: " .. series(clientSamples, "gui", "%d"))
+		info("client script memory at the start of each later race (KB): " .. series(clientSamples, "luaKb", "%d"))
+		info("client total memory at the start of each later race (MB): " .. series(clientSamples, "totalMb", "%.0f"))
+		info("client frames per second over each race: " .. series(clientSamples, "fps", "%d"))
+		local growing, growth = keepsGrowing(clientSamples, "gui", 0)
+		check("leaks: the number of screen objects on a client does not grow from race to race", not growing and math.abs(growth) <= 10, growth)
+		growing, growth = keepsGrowing(clientSamples, "world", 0)
+		check("leaks: the number of world objects on a client does not grow from race to race", not growing and math.abs(growth) <= 20, growth)
+		growing, growth = keepsGrowing(clientSamples, "luaKb", 600)
+		check("leaks: script memory on a client does not keep growing", not growing, growth)
+		local slowest = math.huge
+		for _, sample in ipairs(clientSamples) do
+			slowest = math.min(slowest, sample.fps)
+		end
+		check("performance: a client stays above 30 frames per second in every race (this PC, several windows at once)", slowest >= 30, slowest)
+	else
+		check("soak: the client reported its measurements", false, #clientSamples)
+	end
+
+	-- A race nobody plays: warning, then a restart ------------------------------------------------------
+	waitFor(function()
+		return core.phase ~= "Racing" or core.roundId ~= idleRound
+	end, 25)
+	local quietFor = os.clock() - idleStart
+	check("idle: when nobody plays, the race is restarted after the set time (14 s in this test)", core.phase == "Countdown" and quietFor >= 9 and quietFor <= 20, string.format("phase %s after %.0fs", tostring(core.phase), quietFor))
+	do
+		local snap = snapshot(players[1])
+		check("idle: players were warned first, then told about the restart", snap ~= nil and (snap.notes.IdleWarning or 0) == 1 and (snap.notes.IdleRestart or 0) == 1, snap and HttpService:JSONEncode(snap.notes))
+	end
+	waitFor(function()
+		return core.phase == "Racing" and core.roundId == idleRound + 1
+	end, 30)
+	for _, player in ipairs(players) do
+		settled(player)
+	end
+	task.wait(0.6)
+	fresh, why = roundIsFresh(players)
+	check("idle: everybody gets a fresh race afterwards", core.phase == "Racing" and core.roundId == idleRound + 1 and fresh, why)
+	-- one player walking about is enough to keep a race alive
+	local walker = players[1]
+	local base = layout.bases[record(walker).slot]
+	local walkStart = os.clock()
+	while os.clock() - walkStart < 19 and core.roundId == idleRound + 1 and core.phase == "Racing" do
+		walkTo(walker, { x = base.gate.x, z = base.gate.z }, { radius = 3, timeout = 6 })
+		walkTo(walker, { x = base.home.x, z = base.home.z }, { radius = 3, timeout = 6 })
+	end
+	check("idle: one player walking about keeps the race going past that time", core.phase == "Racing" and core.roundId == idleRound + 1 and os.clock() - walkStart >= 18, string.format("phase %s after %.0fs", tostring(core.phase), os.clock() - walkStart))
+
+	finishUp(players, watch, health)
+end
+
+return CrowdSession
