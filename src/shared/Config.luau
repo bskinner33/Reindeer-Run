@@ -60,8 +60,15 @@ Config.STUDIO_SELF_TEST = true
 
 -- Lifetime statistics / toy collection book. Cosmetic only: nothing stored
 -- here is ever read by the race rules.
-Config.SAVE_LIFETIME_STATS = true
+-- Saving between visits is OFF until it has been checked in the published
+-- private experience (see TESTING.md, "Turning saving on"). While it is off
+-- the Toy Book simply lasts for the visit.
+Config.SAVE_LIFETIME_STATS = false
 Config.DATASTORE_NAME = "ReindeerRunLifetimeV1"
+Config.SAVE_INTERVAL_SECONDS = 120 -- regular save while playing
+Config.SAVE_RETRIES = 3 -- tries for loading, and for the last save when leaving
+Config.SAVE_RETRY_SECONDS = 2 -- pause before the 2nd try; doubled before the 3rd
+Config.SHUTDOWN_SAVE_SECONDS = 20 -- how long a closing server waits for saves (Roblox allows 30)
 
 -- Levels ---------------------------------------------------------------------
 -- speed      : chase speed in studs/second (approved range 10 - 13.5)

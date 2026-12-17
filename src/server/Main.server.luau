@@ -51,7 +51,7 @@ local rng = Random.new()
 local core = RaceCore.new(Config, layout, function()
 	return rng:NextNumber()
 end)
-PlayerData.init(Config)
+local playerData = PlayerData.new(Config)
 
 local remotes = Instance.new("Folder")
 remotes.Name = "ReindeerRunRemotes"
@@ -61,7 +61,7 @@ notifyEvent.Parent = remotes
 remotes:SetAttribute("Version", Config.VERSION)
 remotes:SetAttribute("LevelCount", #Config.LEVELS)
 remotes:SetAttribute("Phase", "Waiting")
-remotes:SetAttribute("Saving", PlayerData.isSaving())
+remotes:SetAttribute("Saving", playerData:isSaving())
 remotes:SetAttribute("TestMode", testArgs ~= nil)
 remotes.Parent = ReplicatedStorage
 
@@ -135,7 +135,7 @@ local function applyEvents()
 			end
 		elseif e.type == "stat" then
 			if session then
-				PlayerData.apply(session.player, e.key, e.amount, e.mode)
+				playerData:apply(session.player, e.key, e.amount, e.mode)
 			end
 		end
 	end
@@ -301,7 +301,7 @@ local function onPlayerAdded(player)
 	local session = { player = player, id = player.UserId, alive = false, attrs = {} }
 	sessions[player] = session
 	byId[session.id] = session
-	PlayerData.start(player)
+	playerData:start(player)
 	core:addPlayer(session.id, player.DisplayName, now())
 	player.CharacterAdded:Connect(function(character)
 		onCharacter(session, character)
@@ -323,7 +323,7 @@ local function onPlayerRemoving(player)
 	if byId[session.id] == session then
 		byId[session.id] = nil
 	end
-	task.spawn(PlayerData.release, player)
+	task.spawn(playerData.release, playerData, player)
 end
 
 -- Mirroring engine state into the world ------------------------------------------------
@@ -546,15 +546,18 @@ for _, player in ipairs(Players:GetPlayers()) do
 end
 
 -- Save lifetime stats now and then, and when the server closes.
-task.spawn(function()
-	while true do
-		task.wait(120)
-		PlayerData.saveAll()
-	end
-end)
-game:BindToClose(function()
-	PlayerData.saveAll()
-end)
+if playerData:isSaving() then
+	task.spawn(function()
+		while true do
+			task.wait(Config.SAVE_INTERVAL_SECONDS)
+			playerData:saveAll()
+		end
+	end)
+	game:BindToClose(function()
+		-- saves everybody at once and waits for the writes (bounded)
+		playerData:shutdown(Config.SHUTDOWN_SAVE_SECONDS)
+	end)
+end
 
 -- Test access ---------------------------------------------------------------------------
 
@@ -566,7 +569,7 @@ Hooks.sessions = sessions
 Hooks.actions = actions
 Hooks.notifyEvent = notifyEvent
 
-print(string.format("[ReindeerRun] v%s ready: %d reindeer levels, %d bases, lifetime stats %s.", Config.VERSION, #Config.LEVELS, #world.bases, PlayerData.isSaving() and "saving" or "this session only"))
+print(string.format("[ReindeerRun] v%s ready: %d reindeer levels, %d bases, lifetime stats %s.", Config.VERSION, #Config.LEVELS, #world.bases, playerData:isSaving() and "saved between visits" or ("this visit only - saving " .. playerData.reason)))
 
 if testArgs then
 	local okTest, err = pcall(function()
