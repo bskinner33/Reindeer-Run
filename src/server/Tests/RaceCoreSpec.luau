@@ -3,15 +3,25 @@
 
 	These exercise the pure rule engine with a fake clock and fake positions.
 	They prove the RULES; they do not prove Roblox-side behaviour (prompts,
-	physics, replication, GUI) - that is covered by Tests/PlaySession.luau.
+	physics, replication, GUI) - that is covered by Tests/PlaySession.luau -
+	and they do not show that the game is fun.
 
-	Grouped by the acceptance checklist in CLAUDE.md.
+	Grouped by the acceptance checklist in CLAUDE.md, then the v0.6 additions
+	(open world, presents, toys and powers, reindeer tricks, hiding).
 ]]
 
+local shared = game:GetService("ReplicatedStorage"):WaitForChild("ReindeerRun")
+local Nav = require(shared:WaitForChild("Nav"))
+local ToyModels = require(shared:WaitForChild("ToyModels"))
 local TestKit = require(script.Parent:WaitForChild("TestKit"))
+local BotSim = require(script.Parent:WaitForChild("BotSim"))
 local expect, eq, near = TestKit.expect, TestKit.eq, TestKit.near
 
 local A, B, C = 1, 2, 3
+
+local function hypot(x, z)
+	return math.sqrt(x * x + z * z)
+end
 
 local function twoPlayerRace(options)
 	local sim = TestKit.newSim(options or { tame = true })
@@ -21,24 +31,56 @@ local function twoPlayerRace(options)
 	return sim
 end
 
+local function levelOf(sim, name)
+	for index, level in ipairs(sim.config.LEVELS) do
+		if level.name == name then
+			return index
+		end
+	end
+	error("no level called " .. name)
+end
+
 -- Get player `id` caught by parking the reindeer on top of them.
 local function forceCatch(sim, id)
 	local p = sim:player(id)
 	local level = p.level
-	sim:goToGift(id, 1)
-	expect(sim:grab(id, 1))
+	local index = sim:outGift(level)
+	sim:goToGift(id, index)
+	expect(sim:grab(id, index))
 	local deer = sim.core.deer[level]
-	local arena = sim.layout.arenas[level]
+	local region = sim.layout.regions[level]
 	local before = sim.teleports[id] or 0
-	for _ = 1, 200 do
+	local lives = p.lives
+	local shield = p.shield
+	for _ = 1, 300 do
 		local pos = sim.pos[id]
-		deer.x, deer.z = pos.x - arena.cx, pos.z - arena.cz - 1
+		local lx, lz = region.toLocal(pos.x, pos.z)
+		deer.x, deer.z = lx, lz - 1
 		sim:step()
-		if (sim.teleports[id] or 0) ~= before then
+		if (sim.teleports[id] or 0) ~= before or p.lives ~= lives or p.shield ~= shield then
 			break
 		end
 	end
 	sim:advance(0.6)
+	return index
+end
+
+-- Grab a present and stand still beside it, holding it.
+local function carry(sim, id, tier)
+	local p = sim:player(id)
+	local index = sim:outGift(p.level, tier) or sim:outGift(p.level)
+	sim:goToGift(id, index)
+	expect(sim:grab(id, index))
+	return index
+end
+
+-- Put a carrier somewhere else without tripping the anti-teleport check
+-- (a test moving its own player about is not what that check is for).
+local function move(sim, id, world)
+	local p = sim:player(id)
+	sim:put(id, world)
+	p.budget = sim.config.MOVE_BUDGET_STUDS
+	p.lastX, p.lastZ = world.x, world.z
 end
 
 local cases = {}
@@ -54,11 +96,13 @@ test("two players start at separate bases with equal stats", function()
 	expect(a.racing and b.racing, "both should be racing")
 	expect(a.slot ~= b.slot, "bases must differ")
 	eq(sim.core.practice, false, "two players is a real race")
-	for _, key in ipairs({ "level", "lives", "speed", "grace", "completed" }) do
+	for _, key in ipairs({ "level", "lives", "speed", "grace", "completed", "shield" }) do
 		eq(a[key], b[key], "equal " .. key)
 	end
 	eq(a.speed, sim.config.BASE_SPEED, "base speed")
 	eq(a.lives, 3, "three lives")
+	eq(next(a.powers), nil, "no powers at the start")
+	eq(sim.core:desiredSpeed(A, sim.now), sim.core:desiredSpeed(B, sim.now), "same walking speed")
 	local ha, hb = sim.layout.bases[a.slot].home, sim.layout.bases[b.slot].home
 	near(sim.pos[A].x, ha.x, "A at own base x", 0.01)
 	near(sim.pos[B].z, hb.z, "B at own base z", 0.01)
@@ -121,13 +165,13 @@ test("a racer who drops out and comes back carries on where they were; no penalt
 	sim:startRace()
 	expect(sim:completeLevel(A), "A reaches level two with one toy")
 	local slot = sim:player(A).slot
+	local powersBefore = TestKit.deepCopy(sim:player(A).powers)
 	forceCatch(sim, A)
 	eq(sim:player(A).lives, 2, "caught once")
 	-- leaves while carrying an unsecured present: that costs the same as a catch
-	sim:goToGift(A, 1)
-	expect(sim:grab(A, 1))
+	local index = carry(sim, A)
 	sim:leave(A)
-	eq(sim.core.gifts[2][1].owner, nil, "the present went back")
+	eq(sim.core.gifts[2][index].owner, nil, "the present went back")
 	sim:advance(3)
 	sim:join(A, "Ann")
 	sim:advance(1)
@@ -136,12 +180,14 @@ test("a racer who drops out and comes back carries on where they were; no penalt
 	eq(a.slot, slot, "same workshop")
 	eq(a.level, 2, "same level")
 	eq(#a.toys, 1, "same toys")
+	for name, points in pairs(powersBefore) do
+		eq(a.powers[name], points, "same " .. name .. " power")
+	end
 	eq(a.lives, 1, "leaving with a present cost a life")
 	eq(a.gift, nil, "and the present")
 	eq(sim:countNotes(B, "RacerJoined"), 1, "the others are told")
 	-- third strike by leaving: the time-out is still running when they return
-	sim:goToGift(A, 1)
-	expect(sim:grab(A, 1))
+	carry(sim, A)
 	sim:leave(A)
 	sim:advance(2)
 	sim:join(A, "Ann")
@@ -168,6 +214,7 @@ test("coming back after the race has ended is a fresh start like everyone else",
 	eq(sim.core.phase, "Racing", "next race")
 	eq(sim:player(B).level, 1, "level one")
 	eq(#sim:player(B).toys, 0, "no toys carried over")
+	eq(next(sim:player(B).powers), nil, "no powers carried over")
 end)
 
 test("with late joining switched off, a late joiner waits for the next race, then races", function()
@@ -178,10 +225,11 @@ test("with late joining switched off, a late joiner waits for the next race, the
 	eq(c.racing, false, "late joiner is not racing")
 	eq(sim.core.phase, "Racing", "race continues")
 	eq(sim.core:objective(C), "Spectate", "late joiner spectates")
-	local ok, why = sim:enter(C, 1)
-	eq(ok, false, "late joiner cannot use gates")
+	local index = sim:outGift(1)
+	sim:put(C, sim:giftWorld(1, index))
+	local ok, why = sim:grab(C, index, 1)
+	eq(ok, false, "somebody who is not racing cannot take presents")
 	eq(why, "NotARacer", "reason")
-	-- finish the race quickly with A
 	for _ = 1, #sim.config.LEVELS do
 		expect(sim:completeLevel(A), "A completes a level")
 	end
@@ -205,6 +253,7 @@ test("solo practice works and a challenger starts a real race", function()
 	eq(sim.core.phase, "Countdown", "challenger interrupts practice")
 	eq(sim:player(A).level, 1, "practice progress is reset for the real race")
 	eq(#sim:player(A).toys, 0, "practice toys are reset")
+	eq(next(sim:player(A).powers), nil, "practice powers are reset")
 	sim:advance(sim.config.CHALLENGER_COUNTDOWN_SECONDS + 0.5)
 	eq(sim.core.phase, "Racing", "real race")
 	eq(sim.core.practice, false, "not practice any more")
@@ -212,40 +261,45 @@ test("solo practice works and a challenger starts a real race", function()
 end)
 
 test("more players than bases: whoever sat out goes first next time", function()
-	local sim = TestKit.newSim({ tame = true })
-	for id = 1, 5 do
+	local sim = TestKit.newSim({ tame = true, override = noLateJoin })
+	local n = sim.config.MAX_RACERS
+	for id = 1, n + 1 do
 		sim:join(id, "P" .. id)
 	end
 	sim:startRace()
 	local racing = 0
-	for id = 1, 5 do
+	for id = 1, n + 1 do
 		if sim:player(id).racing then
 			racing = racing + 1
 		end
 	end
-	eq(racing, 4, "four racers")
-	eq(sim:player(5).racing, false, "fifth waits")
+	eq(racing, n, "one racer per workshop")
+	eq(sim:player(n + 1).racing, false, "the last one waits")
 	for _ = 1, #sim.config.LEVELS do
 		expect(sim:completeLevel(1))
 	end
 	sim:advance(sim.config.RESULTS_SECONDS + sim.config.COUNTDOWN_SECONDS + 1)
 	eq(sim.core.phase, "Racing", "next race")
-	expect(sim:player(5).racing, "the player who sat out now races")
-	eq(sim:player(5).slot, 1, "and was seated first")
+	expect(sim:player(n + 1).racing, "the player who sat out now races")
+	eq(sim:player(n + 1).slot, 1, "and was seated first")
 end)
 
 -- Presents ---------------------------------------------------------------------
 
-test("picking up a present wakes the reindeer after the grace period", function()
+test("picking up a present wakes the reindeer after the head start", function()
 	local sim = twoPlayerRace({})
 	local deer = sim.core.deer[1]
-	sim:goToGift(A, 3)
-	eq(deer.mode, "sleep", "reindeer sleeps until a present is taken")
-	expect(sim:grab(A, 3))
+	local index = sim:outGift(1, "gold")
+	sim:goToGift(A, index)
+	sim:advance(2)
+	eq(deer.mode, "sleep", "reindeer sleeps until a present is taken, even with somebody beside it")
+	expect(sim:grab(A, index))
 	sim:step()
 	eq(deer.mode, "waking", "reindeer wakes on pickup")
-	sim:advance(sim.config.BASE_GRACE + 0.1)
-	eq(deer.mode, "chase", "reindeer chases after the grace period")
+	sim:advance(sim.config.BASE_GRACE * 0.8)
+	eq(deer.mode, "waking", "still waking during the head start")
+	sim:advance(sim.config.BASE_GRACE * 0.2 + sim.config.LEVELS[1].yawn + 0.1)
+	eq(deer.mode, "chase", "reindeer chases after the head start")
 	local hx, hz = deer.x, deer.z
 	sim:advance(0.5)
 	expect(math.abs(deer.x - hx) + math.abs(deer.z - hz) > 1, "reindeer is moving")
@@ -253,77 +307,83 @@ end)
 
 test("a present cannot be duplicated by competing pickups", function()
 	local sim = twoPlayerRace()
-	sim:goToGift(A, 3)
-	sim:goToGift(B, 3)
-	local okA = sim:grab(A, 3)
-	local okB, whyB = sim:grab(B, 3)
+	local index = sim:outGift(1)
+	local other = sim:outGift(1, nil, index)
+	sim:goToGift(A, index)
+	sim:goToGift(B, index)
+	local okA = sim:grab(A, index)
+	local okB, whyB = sim:grab(B, index)
 	eq(okA, true, "first grab wins")
 	eq(okB, false, "second grab is refused")
 	eq(whyB, "AlreadyTaken", "reason")
-	eq(sim.core.gifts[1][3].owner, A, "owner is the first player")
-	local okAgain, whyAgain = sim:grab(A, 4)
+	eq(sim.core.gifts[1][index].owner, A, "owner is the first player")
+	move(sim, A, sim:giftWorld(1, other))
+	local okAgain, whyAgain = sim:grab(A, other)
 	eq(okAgain, false, "one present at a time")
 	eq(whyAgain, "AlreadyCarrying", "reason")
 	sim:checkInvariants()
 end)
 
-test("a catch removes the present and exactly one life", function()
+test("a catch removes the present and exactly one life, and pops you back to the village edge", function()
 	local sim = twoPlayerRace()
-	forceCatch(sim, A)
+	local index = forceCatch(sim, A)
 	local a = sim:player(A)
 	eq(a.lives, 2, "one life lost")
 	eq(a.gift, nil, "present removed")
-	eq(sim.core.gifts[1][1].owner, nil, "present is back in the paddock")
-	eq(a.inArena, false, "returned to base")
+	eq(sim.core.gifts[1][index].owner, nil, "present is back where it was")
+	eq(sim.core.gifts[1][index].out, true, "and can be taken again")
 	eq(a.level, 1, "level unchanged")
-	near(sim.pos[A].x, sim.layout.bases[a.slot].home.x, "at base", 0.01)
+	local camp = sim.layout.regions[1].camp(a.slot)
+	near(sim.pos[A].x, camp.x, "put down at the region's camp", 0.01)
+	near(sim.pos[A].z, camp.z, "put down at the region's camp", 0.01)
+	expect(sim.layout.inVillage(camp.x, camp.z, 2), "which is inside the village")
 	eq(sim:countNotes(A, "Caught"), 1, "one caught message")
 	eq(sim:player(B).lives, 3, "other player unaffected")
 	sim:checkInvariants()
 end)
 
-test("crossing the safe line secures the present and stops catches", function()
+test("reaching the village secures the present and stops catches; reindeer never enter the village", function()
 	local sim = twoPlayerRace({})
-	sim:goToGift(A, 3)
-	expect(sim:grabAndRun(A, 3), "careful present escapes Comet on a straight run")
+	local index = sim:outGift(1, "green")
+	sim:goToGift(A, index)
+	expect(sim:grabAndRun(A, index), "a green present escapes Comet on a straight run")
 	local a = sim:player(A)
 	eq(a.secured, true, "secured")
-	eq(a.inArena, false, "out of the paddock")
 	eq(sim.core:carryState(A), "Secured", "carry state")
-	-- park the reindeer right on the player's old position: nothing may happen
+	eq(sim:countNotes(A, "Escaped"), 1, "told once")
+	eq(sim.core:objective(A), "OpenPresent", "next: open it")
 	local deer = sim.core.deer[1]
-	deer.mode = "chase"
-	sim:advance(3)
-	eq(a.lives, 3, "no life lost after crossing")
+	local region = sim.layout.regions[1]
+	for _ = 1, 150 do
+		sim:step()
+		local world = region.toWorld(deer.x, 0, deer.z)
+		expect(not sim.layout.inVillage(world.x, world.z, -1), "reindeer stays out of the village")
+	end
+	eq(a.lives, 3, "no life lost after reaching the village")
 	expect(a.gift ~= nil, "still has the present")
-	local arena = sim.layout.arenas[1]
-	expect(deer.z <= arena.safeZ - sim.config.DEER_SAFE_MARGIN + 1e-6, "reindeer never enters the safe zone")
 end)
 
 test("only your own base opens your own secured present", function()
 	local sim = twoPlayerRace()
 	local a, b = sim:player(A), sim:player(B)
-	sim:goToGift(A, 3)
-	expect(sim:grabAndRun(A, 3))
+	local index = sim:outGift(1)
+	sim:goToGift(A, index)
+	expect(sim:grabAndRun(A, index))
 	sim:advance(0.6)
-	-- at the other player's chest
 	sim:put(A, sim.layout.bases[b.slot].chest)
 	local ok, why = sim:open(A, b.slot)
 	eq(ok, false, "cannot open at another base")
 	eq(why, "NotYourBase", "reason")
-	-- the other player cannot open it either
 	sim:put(B, sim.layout.bases[a.slot].chest)
 	ok, why = sim:open(B, a.slot)
 	eq(ok, false, "other player cannot open at my base")
 	ok, why = sim:open(B, b.slot)
 	eq(ok, false, "other player has nothing to open")
 	eq(why, "NoSecuredPresent", "reason")
-	-- too far from my own chest
 	sim:put(A, { x = sim.layout.bases[a.slot].chest.x + 40, z = sim.layout.bases[a.slot].chest.z })
 	ok, why = sim:open(A, a.slot)
 	eq(ok, false, "too far")
 	eq(why, "TooFar", "reason")
-	-- correct
 	sim:put(A, sim.layout.bases[a.slot].chest)
 	ok = sim:open(A, a.slot)
 	eq(ok, true, "opens at own base")
@@ -337,21 +397,66 @@ end)
 
 test("a carried (unsecured) present cannot be opened", function()
 	local sim = twoPlayerRace()
-	sim:goToGift(A, 3)
-	expect(sim:grab(A, 3))
+	carry(sim, A)
 	local a = sim:player(A)
 	local ok, why = sim.core:requestOpen(A, a.slot, sim.layout.bases[a.slot].chest, sim.now)
-	eq(ok, false, "must cross the safe line first")
+	eq(ok, false, "must reach the village first")
 	eq(why, "NoSecuredPresent", "reason")
+end)
+
+test("presents: nine out per region, a new one appears after one is opened, a different mix every race and server", function()
+	local sim = twoPlayerRace()
+	local config = sim.config
+	local function outSet(core)
+		local parts = {}
+		for level in ipairs(core.gifts) do
+			for index, gift in ipairs(core.gifts[level]) do
+				if gift.out then
+					table.insert(parts, level .. ":" .. index)
+				end
+			end
+		end
+		return table.concat(parts, ",")
+	end
+	for level, region in ipairs(sim.layout.regions) do
+		expect(#region.gifts >= 12, "at least twelve places for presents on level " .. level)
+		for _, tier in ipairs(config.GIFT_TIERS) do
+			eq(sim:countOut(level, tier), config.GIFTS_OUT[tier], tier .. " presents out on level " .. level)
+		end
+		expect(sim:countOut(level) >= 9, "plenty of presents out on level " .. level)
+	end
+	local first = outSet(sim.core)
+	local a = sim:player(A)
+	local index = sim:outGift(1, "red")
+	sim:goToGift(A, index)
+	expect(sim:grabAndRun(A, index))
+	eq(sim:countOut(1, "red"), config.GIFTS_OUT.red, "a carried present still counts as out")
+	sim:put(A, sim.layout.bases[a.slot].chest)
+	sim:advance(0.1)
+	expect(sim:open(A))
+	eq(sim.core.gifts[1][index].out, false, "the opened present is gone")
+	eq(sim:countOut(1, "red"), config.GIFTS_OUT.red - 1, "one fewer for a moment")
+	sim:advance(config.GIFT_RETURN_SECONDS + 0.2)
+	eq(sim:countOut(1, "red"), config.GIFTS_OUT.red, "a new one appeared")
+	eq(sim.core.gifts[1][index].out, false, "somewhere else")
+	local other = TestKit.newSim({ tame = true, seed = 2 })
+	other:join(A, "Ann")
+	other:startRace()
+	expect(outSet(other.core) ~= first, "another server has a different mix")
+	local fresh = twoPlayerRace()
+	eq(outSet(fresh.core), first, "the same server and race number give the same mix")
+	sim:checkInvariants()
 end)
 
 -- Lives / time-out -----------------------------------------------------------------
 
-test("third catch gives a ten second time-out, then three lives; progress kept", function()
-	local sim = twoPlayerRace({ tame = true, rolls = { 0.99, 0 } }) -- first toy is Epic
+test("third catch gives a ten second time-out at the workshop, then three lives; progress kept", function()
+	local sim = twoPlayerRace({ tame = true, rolls = { 0.9, 0 } }) -- first toy is Epic
 	expect(sim:completeLevel(A), "level one done")
 	local a = sim:player(A)
-	local speed, grace, toys = a.speed, a.grace, #a.toys
+	local toys = #a.toys
+	local zoom = sim.core:powerLevel(a, "Zoom")
+	expect(zoom > 0, "has a power")
 	eq(a.level, 2, "on level two")
 	forceCatch(sim, A)
 	forceCatch(sim, A)
@@ -361,13 +466,16 @@ test("third catch gives a ten second time-out, then three lives; progress kept",
 	eq(a.lives, 0, "no lives")
 	expect(a.timeoutUntil > 0, "time-out started")
 	near(a.timeoutUntil - sim.now, sim.config.TIMEOUT_SECONDS - 0.6, "about ten seconds", 0.2)
-	local frozenSpeed, frozen = sim.core:desiredSpeed(A)
+	near(sim.pos[A].x, sim.layout.bases[a.slot].home.x, "sits it out at the workshop", 0.01)
+	local frozenSpeed, frozen = sim.core:desiredSpeed(A, sim.now)
 	eq(frozenSpeed, 0, "cannot move in time-out")
 	eq(frozen, true, "frozen flag")
-	sim:put(A, sim.layout.bases[a.slot].gate)
-	local ok, why = sim:enter(A)
-	eq(ok, false, "gate refused during time-out")
+	local index = sim:outGift(2)
+	local ok, why = sim.core:requestGrab(A, 2, index, sim:giftWorld(2, index), sim.now)
+	eq(ok, false, "no presents during time-out")
 	eq(why, "TimedOut", "reason")
+	ok, why = sim:power(A, "Zoom")
+	eq(ok, false, "no powers during time-out")
 	sim:advance(sim.config.TIMEOUT_SECONDS - 2)
 	expect(a.timeoutUntil > 0, "still timed out after eight seconds")
 	sim:advance(2)
@@ -375,28 +483,24 @@ test("third catch gives a ten second time-out, then three lives; progress kept",
 	eq(a.lives, 3, "three lives restored")
 	eq(a.level, 2, "level kept")
 	eq(#a.toys, toys, "toys kept")
-	eq(a.speed, speed, "speed kept")
-	eq(a.grace, grace, "grace kept")
+	eq(sim.core:powerLevel(a, "Zoom"), zoom, "powers kept")
 	eq(sim:countNotes(A, "Timeout"), 1, "one time-out message")
-	ok = sim:enter(A)
-	eq(ok, true, "can play again")
+	expect(sim:completeLevel(A), "can play again")
 end)
 
 test("resetting while carrying counts as a catch (no penalty bypass)", function()
 	local sim = twoPlayerRace({})
-	sim:goToGift(A, 1)
-	expect(sim:grab(A, 1))
+	local index = carry(sim, A)
 	sim:advance(0.2)
 	sim:die(A)
 	local a = sim:player(A)
 	eq(a.lives, 2, "life lost on reset")
 	eq(a.gift, nil, "present returned")
-	eq(sim.core.gifts[1][1].owner, nil, "present available again")
+	eq(sim.core.gifts[1][index].owner, nil, "present available again")
 	sim:advance(1)
 	sim:respawn(A)
 	sim:advance(0.6)
 	near(sim.pos[A].x, sim.layout.bases[a.slot].home.x, "respawns at base", 0.01)
-	eq(a.inArena, false, "not in paddock")
 	sim:checkInvariants()
 end)
 
@@ -411,196 +515,466 @@ test("resetting cannot shorten a time-out; a secured present survives a reset", 
 	sim:advance(1)
 	sim:respawn(A)
 	eq(a.timeoutUntil, untilTime, "time-out unchanged by reset")
-	eq(sim.core:desiredSpeed(A), 0, "still frozen after respawn")
+	eq(sim.core:desiredSpeed(A, sim.now), 0, "still frozen after respawn")
 	sim:advance(sim.config.TIMEOUT_SECONDS)
 	eq(a.lives, 3, "lives back after the full time-out")
-	-- secured present survives a reset
-	sim:goToGift(A, 3)
-	expect(sim:grabAndRun(A, 3))
+	local index = sim:outGift(1)
+	sim:goToGift(A, index)
+	expect(sim:grabAndRun(A, index))
 	sim:advance(0.6)
 	sim:die(A)
 	sim:advance(0.5)
 	sim:respawn(A)
 	sim:advance(0.6)
 	eq(sim.core:carryState(A), "Secured", "secured present kept")
-	eq(a.lives, 3, "no penalty for dying at base")
+	eq(a.lives, 3, "no penalty for dying in the village")
 	sim:put(A, sim.layout.bases[a.slot].chest)
+	sim:advance(0.1)
 	expect(sim:open(A), "can still open it")
 	sim:checkInvariants()
 end)
 
 test("disconnecting returns the present and frees the base", function()
 	local sim = twoPlayerRace()
-	sim:goToGift(A, 2)
-	expect(sim:grab(A, 2))
+	local index = carry(sim, A)
 	sim:leave(A)
-	eq(sim.core.gifts[1][2].owner, nil, "present returned on disconnect")
+	eq(sim.core.gifts[1][index].owner, nil, "present returned on disconnect")
 	sim:step()
 	eq(sim.core.phase, "Racing", "the other player keeps playing")
 	eq(sim.core.practice, true, "as practice, because they are alone")
 	eq(sim:countNotes(B, "NowPractice"), 1, "told once")
-	sim:goToGift(B, 2)
-	expect(sim:grab(B, 2), "the returned present can be taken by someone else")
+	sim:goToGift(B, index)
+	expect(sim:grab(B, index), "the returned present can be taken by someone else")
 	sim:checkInvariants()
 	sim:leave(B)
 	sim:step()
 	eq(sim.core.phase, "Waiting", "empty server waits")
-	eq(sim.core.gifts[1][2].owner, nil, "all presents reset")
+	eq(sim.core.gifts[1][index].owner, nil, "all presents reset")
 end)
 
 -- Abuse -----------------------------------------------------------------------------
 
-test("gate, grab and open distance checks", function()
-	local sim = twoPlayerRace()
-	local a, b = sim:player(A), sim:player(B)
-	sim:put(A, { x = sim.layout.bases[a.slot].gate.x + 60, z = sim.layout.bases[a.slot].gate.z })
-	local ok, why = sim:enter(A)
-	eq(ok, false, "gate refused from far away")
-	eq(why, "TooFar", "reason")
-	sim:put(A, sim.layout.bases[b.slot].gate)
-	ok, why = sim:enter(A, b.slot)
-	eq(ok, false, "cannot use another player's gate")
-	eq(why, "NotYourBase", "reason")
-	-- grab while not in a paddock
-	ok, why = sim:grab(A, 1)
-	eq(ok, false, "cannot grab from the village")
-	eq(why, "WrongPaddock", "reason")
-	-- enter properly, then try to grab from the entrance (far away)
-	sim:put(A, sim.layout.bases[a.slot].gate)
-	expect(sim:enter(A))
-	ok, why = sim:grab(A, 1)
-	eq(ok, false, "cannot act while travelling")
-	eq(why, "Travelling", "reason")
-	sim:advance(0.6)
-	ok, why = sim:grab(A, 1)
-	eq(ok, false, "present too far")
-	eq(why, "TooFar", "reason")
-	-- a present from a different level
-	ok, why = sim:grab(A, 1, 2)
-	eq(ok, false, "wrong level refused")
-	eq(why, "WrongPaddock", "reason")
-	ok, why = sim:grab(A, 99)
-	eq(ok, false, "unknown present refused")
-	-- cannot re-enter while inside
-	ok, why = sim:enter(A)
-	eq(ok, false, "already inside")
-end)
-
-test("teleporting to the safe line is rejected and penalised", function()
+test("grab distance and region checks", function()
 	local sim = twoPlayerRace()
 	local a = sim:player(A)
-	sim:goToGift(A, 3)
-	expect(sim:grab(A, 3))
+	local index = sim:outGift(1)
+	-- from the workshop: far too far
+	local ok, why = sim:grab(A, index)
+	eq(ok, false, "cannot grab from the village")
+	eq(why, "TooFar", "reason")
+	-- a present from a different level, standing right on it
+	local later = sim:outGift(2)
+	sim:put(A, sim:giftWorld(2, later))
+	sim:advance(0.1)
+	ok, why = sim:grab(A, later, 2)
+	eq(ok, false, "wrong level refused")
+	eq(why, "WrongRegion", "reason")
+	-- a place where no present is out
+	local hidden = nil
+	for i, gift in ipairs(sim.core.gifts[1]) do
+		if not gift.out then
+			hidden = i
+			break
+		end
+	end
+	sim:put(A, sim:giftWorld(1, hidden))
+	sim:advance(0.1)
+	ok, why = sim:grab(A, hidden)
+	eq(ok, false, "no present there right now")
+	eq(why, "NoSuchPresent", "reason")
+	ok, why = sim:grab(A, 99)
+	eq(ok, false, "unknown present refused")
+	eq(why, "NoSuchPresent", "reason")
+	-- while the game is moving you
+	sim.core:_teleport(a, sim.layout.bases[a.slot].home, sim.now)
+	ok, why = sim.core:requestGrab(A, 1, index, sim:giftWorld(1, index), sim.now)
+	eq(ok, false, "cannot act while being moved")
+	eq(why, "Travelling", "reason")
+	eq(a.gift, nil, "nothing taken")
+	sim:checkInvariants()
+end)
+
+test("teleporting to the village is rejected and penalised", function()
+	local sim = twoPlayerRace()
+	local a = sim:player(A)
+	local index = sim:outGift(1, "red")
+	sim:goToGift(A, index)
+	expect(sim:grab(A, index))
 	sim:step()
-	local arena = sim.layout.arenas[1]
-	-- a cheater moves ~60 studs in one frame
-	sim:put(A, { x = sim.pos[A].x, z = arena.cz + arena.safeZ + 2 })
+	-- a cheater moves ~100 studs in one frame, into the village
+	sim:put(A, sim.layout.regions[1].camp(a.slot))
 	sim:step()
 	eq(a.secured, false, "teleport did not secure the present")
 	eq(a.gift, nil, "present taken away")
 	eq(a.lives, 2, "counts as a catch")
-	eq(sim.core.gifts[1][3].owner, nil, "present back in the paddock")
-	sim:advance(0.6)
-	near(sim.pos[A].x, sim.layout.bases[a.slot].home.x, "sent home", 0.01)
+	eq(sim.core.gifts[1][index].owner, nil, "present back in the region")
+	eq(a.lastCatchCause, "MovedTooFast", "cause")
+	sim:checkInvariants()
 end)
 
-test("leaving the paddock sideways returns you; with a present it is a catch", function()
+test("roaming is free without a present; leaving the region with one is a catch", function()
 	local sim = twoPlayerRace()
 	local a = sim:player(A)
-	sim:put(A, sim.layout.bases[a.slot].gate)
-	expect(sim:enter(A))
-	sim:advance(0.6)
-	local arena = sim.layout.arenas[1]
-	local result = sim:walk(A, { x = arena.cx + arena.halfW + 20, z = sim.pos[A].z }, a.speed, 30)
-	eq(result, "teleported", "returned when leaving the paddock")
-	eq(a.lives, 3, "no penalty without a present")
-	eq(a.inArena, false, "not in paddock")
-	sim:advance(0.6)
-	sim:goToGift(A, 3)
-	expect(sim:grab(A, 3))
-	result = sim:walk(A, { x = arena.cx - arena.halfW - 20, z = sim.pos[A].z }, a.speed, 30)
+	-- wander through somebody else's region with nothing in hand
+	local far = sim.layout.regions[4].toWorld(0, 0, -60)
+	local before = sim.teleports[A]
+	sim:put(A, { x = far.x, z = far.z })
+	sim:advance(1)
+	eq(a.lives, 3, "no penalty for exploring")
+	eq(sim.teleports[A], before, "and nobody moves you")
+	eq(sim.core:objective(A), "GoToRegion", "the hint still points at your own region")
+	-- take a present and carry it out over the side of the region
+	local index = carry(sim, A)
+	local region = sim.layout.regions[1]
+	local pos = sim.pos[A]
+	local lx, lz = region.toLocal(pos.x, pos.z)
+	local outside = region.toWorld(region.halfWidth(lz) + 40, 0, lz)
+	local result = sim:walk(A, outside, a.speed, 60)
 	eq(result, "teleported", "returned")
 	eq(a.lives, 2, "penalty when leaving with a present")
+	eq(a.lastCatchCause, "LeftRegion", "cause")
+	eq(sim.core.gifts[1][index].owner, nil, "the present went back")
 	sim:checkInvariants()
 end)
 
-test("normal running and a lag spike do not trip the movement check", function()
+test("normal running, a Zoom and a lag spike do not trip the movement check", function()
 	local sim = twoPlayerRace()
 	local a = sim:player(A)
-	sim:put(A, sim.layout.bases[a.slot].gate)
-	expect(sim:enter(A))
-	sim:advance(0.6)
-	local arena = sim.layout.arenas[1]
-	-- run at full speed with a bumpy frame rate
-	for i = 1, 120 do
+	a.powers.Zoom = 3
+	a.powers.Dash = 3
+	local index = sim:outGift(1, "red")
+	sim:goToGift(A, index)
+	expect(sim:grab(A, index))
+	expect(sim:power(A, "Zoom"))
+	expect(sim:power(A, "Dash"))
+	local region = sim.layout.regions[1]
+	for i = 1, 60 do
 		local dt = (i % 7 == 0) and 0.12 or 1 / 60
+		local speed = sim.core:desiredSpeed(A, sim.now)
 		local pos = sim.pos[A]
-		sim.pos[A] = { x = pos.x, y = pos.y, z = pos.z - a.speed * dt }
+		local lx, lz = region.toLocal(pos.x, pos.z)
+		local world = region.toWorld(lx, 0, lz + speed * dt) -- towards the village
+		sim.pos[A] = { x = world.x, y = pos.y, z = world.z }
 		sim:step(dt)
 	end
-	eq(a.inArena, true, "still in the paddock after running normally")
-	-- 1.5 second freeze followed by a catch-up jump
-	sim:advance(1.5)
-	local pos = sim.pos[A]
-	sim.pos[A] = { x = pos.x + a.speed * 1.5, y = pos.y, z = pos.z }
-	sim:step()
-	eq(a.inArena, true, "lag catch-up is tolerated")
-	eq(arena ~= nil, true, "sanity")
+	expect(a.gift ~= nil, "still carrying after running normally with powers")
+	eq(a.lives, 3, "no penalty")
+	if not a.secured then
+		-- 1.5 second freeze followed by a catch-up jump sideways
+		sim:advance(1.5)
+		local pos = sim.pos[A]
+		local lx, lz = region.toLocal(pos.x, pos.z)
+		local world = region.toWorld(lx + (lx > 0 and -1 or 1) * a.speed * 1.5, 0, lz)
+		sim.pos[A] = { x = world.x, y = pos.y, z = world.z }
+		sim:step()
+		expect(a.gift ~= nil, "lag catch-up is tolerated")
+		eq(a.lives, 3, "no penalty")
+	end
 end)
 
--- Toys ------------------------------------------------------------------------------
+-- Toys and powers ------------------------------------------------------------------------
 
-test("common, rare and epic toys have distinct, capped effects", function()
-	local function openWith(roll)
+test("toy list: thirty or more toys, every rarity filled, chances add up, every toy has a picture", function()
+	local sim = TestKit.newSim({})
+	local config = sim.config
+	expect(#config.TOYS >= 30, "at least thirty toys")
+	eq(#config.RARITY_ORDER, 5, "five rarities")
+	local total = 0
+	local perRarity = {}
+	local keys = {}
+	for _, toy in ipairs(config.TOYS) do
+		expect(not keys[toy.key], "toy keys are unique: " .. toy.key)
+		keys[toy.key] = true
+		expect(config.RARITIES[toy.rarity] ~= nil, toy.key .. " has a known rarity")
+		perRarity[toy.rarity] = (perRarity[toy.rarity] or 0) + 1
+		expect(#toy.gives >= 1, toy.key .. " gives something")
+		for _, give in ipairs(toy.gives) do
+			expect(config.POWERS[give[1]] ~= nil, toy.key .. " gives a known power")
+			expect(give[2] >= 1, toy.key .. " gives at least one point")
+		end
+		expect(ToyModels.has(toy.key), toy.key .. " has its own picture")
+	end
+	for _, name in ipairs(config.RARITY_ORDER) do
+		total = total + config.RARITIES[name].chance
+		expect((perRarity[name] or 0) >= 1, "rarity " .. name .. " has at least one toy")
+	end
+	near(total, 1, "chances add up to one")
+	for tier, chances in pairs(config.TIER_CHANCES) do
+		local sum = 0
+		for _, name in ipairs(config.RARITY_ORDER) do
+			sum = sum + (chances[name] or 0)
+		end
+		near(sum, 1, tier .. " present chances add up to one")
+	end
+	for _, name in ipairs(config.RARITY_ORDER) do
+		near(config.TIER_CHANCES.green[name], config.RARITIES[name].chance, "ordinary presents use the listed chance for " .. name)
+	end
+	for _, name in ipairs(config.POWER_ORDER) do
+		expect(config.POWERS[name] ~= nil and #config.POWERS[name].levels >= 1, "power " .. name .. " is defined")
+	end
+end)
+
+test("every toy model can be built", function()
+	local sim = TestKit.newSim({})
+	local holder = Instance.new("Folder")
+	for _, toy in ipairs(sim.config.TOYS) do
+		local ok, model = pcall(ToyModels.build, holder, toy.key, CFrame.new(0, 0, 0), 1)
+		expect(ok, toy.key .. " builds: " .. tostring(model))
+		expect(#model:GetChildren() >= 3, toy.key .. " is more than a block")
+	end
+	holder:Destroy()
+end)
+
+test("rarity rolls pick the listed rarities; red and gold presents are luckier", function()
+	local function openWith(roll, tier)
 		local sim = twoPlayerRace({ tame = true, rolls = { roll, 0 } })
-		expect(sim:completeLevel(A))
-		return sim, sim:player(A)
+		local a = sim:player(A)
+		local index = sim:outGift(1, tier or "green")
+		expect(sim:completeLevel(A, index))
+		return sim, a, sim:lastNote(A, "ToyFound")
 	end
-	local config
-	local sim, a = openWith(0.10)
-	config = sim.config
-	near(a.speed, config.BASE_SPEED + 0.4, "common speed")
-	near(a.grace, config.BASE_GRACE, "common grace")
+	local sim, a, note = openWith(0.10)
+	eq(note.rarity, "Common", "common")
 	eq(a.toys[1], "Train", "first common toy")
-	sim, a = openWith(0.80)
-	near(a.speed, config.BASE_SPEED + 0.8, "rare speed")
-	near(a.grace, config.BASE_GRACE + 0.2, "rare grace")
+	eq(note.isNew, true, "new to this player")
+	eq(note.gains[1].power, "Zoom", "the screen is told what it gives")
+	eq(note.gains[1].level, 1, "and the new level")
+	eq(sim.stats[A .. ":Toy:Train"], 1, "collection stat")
+	_, a, note = openWith(0.60)
+	eq(note.rarity, "Rare", "rare")
 	eq(a.toys[1], "SnowGlobe", "first rare toy")
-	sim, a = openWith(0.97)
-	near(a.speed, config.BASE_SPEED + 1.2, "epic speed")
-	near(a.grace, config.BASE_GRACE + 0.5, "epic grace")
+	_, a, note = openWith(0.90)
+	eq(note.rarity, "Epic", "epic")
 	eq(a.toys[1], "Sleigh", "first epic toy")
-	eq(sim:countNotes(A, "ToyFound"), 1, "toy announcement")
-	eq(sim.stats[A .. ":Toy:Sleigh"], 1, "collection stat")
-	-- caps: six epics in a row
-	local rolls = {}
-	for _ = 1, 20 do
-		table.insert(rolls, 0.99)
-	end
-	sim = twoPlayerRace({ tame = true, rolls = rolls })
-	for _ = 1, 6 do
+	_, _, note = openWith(0.97)
+	eq(note.rarity, "Legendary", "legendary")
+	_, _, note = openWith(0.995)
+	eq(note.rarity, "Mythic", "mythic")
+	-- the same roll in a gold present is a better toy
+	_, _, note = openWith(0.30, "gold")
+	eq(note.rarity, "Rare", "gold: 0.30 is already Rare")
+	eq(note.tier, "gold", "tier reported")
+	_, _, note = openWith(0.50, "red")
+	eq(note.rarity, "Rare", "red: 0.50 is already Rare")
+end)
+
+test("duplicate protection: toys you have not found this visit come first, across races", function()
+	local sim = twoPlayerRace({ tame = true }) -- every roll is 0: always Common, always the first fresh one
+	local seen = {}
+	local levels = #sim.config.LEVELS
+	for _ = 1, levels do
 		expect(sim:completeLevel(A))
+		local note = sim:lastNote(A, "ToyFound")
+		expect(not seen[note.toy], "no repeat while there are new toys: " .. note.toy)
+		eq(note.isNew, true, "marked as new")
+		seen[note.toy] = true
 	end
-	a = sim:player(A)
-	near(a.speed, config.MAX_SPEED, "speed is capped")
-	near(a.grace, config.MAX_GRACE, "grace is capped")
+	eq(sim.core.phase, "Results", "race over")
+	sim:advance(sim.config.RESULTS_SECONDS + sim.config.COUNTDOWN_SECONDS + 1)
+	eq(sim.core.phase, "Racing", "second race")
+	eq(#sim:player(A).toys, 0, "the toys themselves do not carry over")
+	local commons = 0
+	for _, toy in ipairs(sim.config.TOYS) do
+		if toy.rarity == "Common" then
+			commons = commons + 1
+		end
+	end
+	local fresh, repeats = 0, 0
+	for _ = 1, levels do
+		expect(sim:completeLevel(A))
+		local note = sim:lastNote(A, "ToyFound")
+		if seen[note.toy] then
+			repeats = repeats + 1
+			eq(note.isNew, false, "a repeat is marked as one")
+		else
+			fresh = fresh + 1
+			seen[note.toy] = true
+		end
+	end
+	eq(fresh, math.min(levels, commons - levels), "the second race still brings new toys first")
+	eq(repeats, levels - fresh, "repeats only when every toy of that rarity has been found")
+end)
+
+test("duplicate protection is per player", function()
+	local sim = twoPlayerRace({ tame = true })
+	expect(sim:completeLevel(A))
+	expect(sim:completeLevel(A))
+	expect(sim:completeLevel(B))
+	eq(sim:player(A).toys[2], "Teddy", "A's second toy is a new one")
+	eq(sim:lastNote(B, "ToyFound").toy, "Train", "B starts from the beginning")
+end)
+
+test("a toy that cannot make anything stronger gives back a heart instead", function()
+	local sim = twoPlayerRace({ tame = true })
+	local a = sim:player(A)
+	a.powers.Zoom = 99 -- already as strong as it gets
+	forceCatch(sim, A)
+	eq(a.lives, 2, "one heart lost")
+	expect(sim:completeLevel(A)) -- roll 0 -> Train -> Zoom
+	local note = sim:lastNote(A, "ToyFound")
+	eq(note.toy, "Train", "the toy")
+	eq(#note.gains, 0, "nothing got stronger")
+	eq(note.heart, true, "so it gives a heart")
+	eq(a.lives, 3, "heart restored")
+	expect(sim:completeLevel(A)) -- Teddy: improves the head start, lives already full
+	eq(a.lives, 3, "never more than three hearts")
 	sim:checkInvariants()
 end)
 
-test("toy chances add up and every rarity has a toy", function()
-	local sim = TestKit.newSim({})
-	local total = 0
-	for _, name in ipairs(sim.config.RARITY_ORDER) do
-		total = total + sim.config.RARITIES[name].chance
-		local found = false
-		for _, toy in ipairs(sim.config.TOYS) do
-			if toy.rarity == name then
-				found = true
-			end
+test("passive powers: Swift and Head Start are capped, Trail Boots only help when not carrying", function()
+	local sim = twoPlayerRace({ tame = true })
+	local a = sim:player(A)
+	local config = sim.config
+	local core = sim.core
+	eq(core:desiredSpeed(A, sim.now), config.TRAVEL_SPEED, "racers travel quickly with nothing in hand")
+	a.powers.Swift = 2
+	a.powers.HeadStart = 1
+	a.powers.Trail = 1
+	core:_applyStats(a)
+	near(a.speed, config.BASE_SPEED + 0.6, "swift two")
+	near(a.grace, config.BASE_GRACE + 0.25, "head start one")
+	near(core:desiredSpeed(A, sim.now), config.TRAVEL_SPEED + 2, "trail boots while not carrying")
+	carry(sim, A, "green")
+	sim:step()
+	near(core:desiredSpeed(A, sim.now), a.speed * a.ground, "carrying: running speed only")
+	a.powers.Swift = 50
+	a.powers.HeadStart = 50
+	a.powers.Trail = 50
+	core:_applyStats(a)
+	near(a.speed, config.MAX_SPEED, "speed is capped")
+	near(a.grace, config.MAX_GRACE, "head start is capped")
+	sim:checkInvariants()
+end)
+
+test("button powers: Zoom and Dash speed you up briefly, then need a rest; unknown or missing powers are refused", function()
+	local sim = twoPlayerRace({ tame = true })
+	local a = sim:player(A)
+	local core = sim.core
+	local ok, why = sim:power(A, "Zoom")
+	eq(ok, false, "no toy, no power")
+	eq(why, "PowerNotFound", "reason")
+	ok, why = sim:power(A, "Swift")
+	eq(why, "NoSuchPower", "passive powers have no button")
+	ok, why = sim:power(A, "Nonsense")
+	eq(why, "NoSuchPower", "unknown power")
+	ok, why = sim:power(A, { 1, 2 })
+	eq(why, "NoSuchPower", "rubbish from a client is refused")
+	a.powers.Zoom = 1
+	a.powers.Dash = 1
+	local base = core:desiredSpeed(A, sim.now)
+	local zoom = sim.config.POWERS.Zoom.levels[1]
+	expect(sim:power(A, "Zoom"), "zoom works")
+	near(core:desiredSpeed(A, sim.now), base + zoom.speed, "faster")
+	eq(sim:countNotes(A, "PowerUsed"), 1, "the screen is told")
+	ok, why = sim:power(A, "Zoom")
+	eq(ok, false, "not twice in a row")
+	eq(why, "PowerResting", "reason")
+	sim:advance(zoom.seconds + 0.1)
+	near(core:desiredSpeed(A, sim.now), base, "back to normal")
+	sim:advance(zoom.cooldown - zoom.seconds)
+	expect(sim:power(A, "Zoom"), "works again after its rest")
+	local dash = sim.config.POWERS.Dash.levels[1]
+	expect(sim:power(A, "Dash"), "dash works")
+	near(core:desiredSpeed(A, sim.now), base + zoom.speed + dash.speed, "both at once add up")
+	sim:advance(dash.seconds + 0.05)
+	near(core:desiredSpeed(A, sim.now), base + zoom.speed, "the dash is short")
+	eq(sim:player(B).speed, sim.config.BASE_SPEED, "nobody else is affected")
+	eq(core:desiredSpeed(B, sim.now), base, "nobody else is affected")
+end)
+
+test("Decoy: the reindeer goes for the decoy and is confused; Snow Flurry slows only your reindeer", function()
+	local sim = twoPlayerRace({})
+	local a = sim:player(A)
+	local core = sim.core
+	a.powers.Decoy = 3
+	a.powers.Freeze = 1
+	local ok, why = sim:power(A, "Decoy")
+	eq(ok, false, "a decoy needs something chasing you")
+	eq(why, "NothingChasing", "reason")
+	ok, why = sim:power(A, "Freeze")
+	eq(ok, false, "no flurry at a sleeping reindeer")
+	eq(why, "ReindeerAsleep", "reason")
+	eq(a.cooldowns.Decoy, nil, "a refused power does not start its rest")
+	local index = sim:outGift(1, "gold")
+	sim:goToGift(A, index)
+	expect(sim:grab(A, index))
+	local deer = core.deer[1]
+	local region = sim.layout.regions[1]
+	sim:advance(a.grace + sim.config.LEVELS[1].yawn + 0.2)
+	eq(deer.mode, "chase", "chasing")
+	expect(sim:power(A, "Decoy"), "decoy dropped")
+	expect(a.decoy ~= nil, "there is a decoy")
+	local decoyX, decoyZ = a.decoy.x, a.decoy.z
+	-- step well aside; the reindeer goes to the decoy, not to the player
+	local pos = sim.pos[A]
+	local lx, lz = region.toLocal(pos.x, pos.z)
+	local aside = region.toWorld(lx + 16, 0, lz + 8)
+	local closest = math.huge
+	sim:walk(A, aside, a.speed, 8, function()
+		closest = math.min(closest, hypot(deer.x - decoyX, deer.z - decoyZ))
+		return sim:countNotes(A, "DecoyPopped") > 0
+	end)
+	eq(sim:countNotes(A, "DecoyPopped"), 1, "the reindeer reached the decoy and popped it (closest " .. math.floor(closest) .. ")")
+	eq(deer.mode, "recover", "and stands confused")
+	eq(a.lives, 3, "the player was not caught meanwhile")
+	expect(sim:power(A, "Freeze"), "flurry thrown")
+	expect(deer.slowUntil > sim.now, "the reindeer is slowed")
+	eq(deer.slowFactor, sim.config.POWERS.Freeze.levels[1].factor, "by the listed amount")
+	eq(core.deer[2].slowUntil, 0, "other reindeer are not touched")
+	eq(sim:player(B).lives, 3, "other players are not touched")
+end)
+
+test("Lucky Shield blocks one catch by itself and comes back when a present is opened", function()
+	local sim = twoPlayerRace({ tame = true })
+	local a = sim:player(A)
+	a.powers.Shield = 1
+	a.shield = 1
+	forceCatch(sim, A)
+	eq(a.lives, 3, "the shield took the hit")
+	expect(a.gift ~= nil, "still carrying")
+	eq(a.shield, 0, "shield used up")
+	eq(sim:countNotes(A, "ShieldSaved"), 1, "told")
+	-- get the present home and open it: the shield is back
+	sim:walk(A, { x = 0, z = 0 }, a.speed, 90, function()
+		return a.secured
+	end)
+	expect(a.secured, "home")
+	sim:put(A, sim.layout.bases[a.slot].chest)
+	sim:advance(0.1)
+	expect(sim:open(A))
+	eq(a.shield, 1, "shield restored by opening a present")
+	-- without a shield left, the next catch counts
+	a.shield = 0
+	forceCatch(sim, A)
+	eq(a.lives, 2, "caught")
+	sim:checkInvariants()
+end)
+
+test("deep snow slows players and smooth ice speeds them up", function()
+	local sim = twoPlayerRace({ tame = true })
+	local a = sim:player(A)
+	local config = sim.config
+	local drift, slide = nil, nil
+	for level, region in ipairs(sim.layout.regions) do
+		if not drift and region.drifts[1] then
+			drift = { level = level, spot = region.drifts[1] }
 		end
-		expect(found, "rarity " .. name .. " has at least one toy")
+		if not slide and region.slides[1] then
+			slide = { level = level, spot = region.slides[1] }
+		end
 	end
-	near(total, 1, "chances add up to one")
+	expect(drift ~= nil and slide ~= nil, "the world has both")
+	local world = sim.layout.regions[drift.level].toWorld(drift.spot.x, 0, drift.spot.z)
+	sim:put(A, world)
+	sim:advance(0.1)
+	near(sim.core:desiredSpeed(A, sim.now), config.TRAVEL_SPEED * config.DRIFT_FACTOR, "slower in deep snow")
+	world = sim.layout.regions[slide.level].toWorld(slide.spot.x, 0, slide.spot.z)
+	sim:put(A, world)
+	sim:advance(0.1)
+	near(sim.core:desiredSpeed(A, sim.now), config.TRAVEL_SPEED * config.SLIDE_FACTOR, "faster on ice")
+	sim:put(A, sim.layout.bases[a.slot].home)
+	sim:advance(0.1)
+	near(sim.core:desiredSpeed(A, sim.now), config.TRAVEL_SPEED, "normal in the village")
 end)
 
 -- Progression / winning ---------------------------------------------------------------
@@ -609,6 +983,7 @@ test("first player to finish the final level wins exactly once; rematch resets e
 	local sim = twoPlayerRace({ tame = true })
 	local a, b = sim:player(A), sim:player(B)
 	local levels = #sim.config.LEVELS
+	eq(levels, 7, "seven levels")
 	expect(sim:completeLevel(B), "B gets one level")
 	forceCatch(sim, B)
 	for i = 1, levels do
@@ -626,15 +1001,13 @@ test("first player to finish the final level wins exactly once; rematch resets e
 	eq(sim.core.standings[1].id, A, "standings: winner first")
 	eq(sim.core.standings[2].id, B, "standings: second")
 	eq(sim.core.standings[2].completed, 1, "standings: progress shown")
-	-- nothing can be done during results
-	sim:put(B, sim.layout.bases[b.slot].gate)
-	local ok = sim:enter(B)
+	local index = sim:outGift(2)
+	sim:put(B, sim:giftWorld(2, index))
+	local ok = sim:grab(B, index)
 	eq(ok, false, "no actions during results")
-	-- the winner cannot win again
 	ok = sim:open(A)
 	eq(ok, false, "cannot open again")
 	eq(sim.stats[A .. ":Wins"], 1, "still one win")
-	-- rematch
 	sim:advance(sim.config.RESULTS_SECONDS + 0.2)
 	eq(sim.core.phase, "Countdown", "countdown to rematch")
 	for _, p in ipairs({ a, b }) do
@@ -643,6 +1016,8 @@ test("first player to finish the final level wins exactly once; rematch resets e
 		eq(p.speed, sim.config.BASE_SPEED, "speed reset")
 		eq(p.grace, sim.config.BASE_GRACE, "grace reset")
 		eq(#p.toys, 0, "toys reset")
+		eq(next(p.powers), nil, "powers reset")
+		eq(p.shield, 0, "shield reset")
 		eq(p.completed, 0, "completed reset")
 		eq(p.gift, nil, "no present")
 	end
@@ -672,13 +1047,12 @@ test("the reindeer catches a carrier who stands still, then walks home and sleep
 	local sim = twoPlayerRace({})
 	local a = sim:player(A)
 	local deer = sim.core.deer[1]
-	sim:goToGift(A, 1)
-	expect(sim:grab(A, 1))
-	sim:advance(4)
+	carry(sim, A, "gold")
+	sim:advance(6)
 	eq(a.lives, 2, "caught while standing next to the reindeer")
-	sim:advance(20)
+	sim:advance(40)
 	eq(deer.mode, "sleep", "reindeer went back to sleep")
-	local home = sim.layout.arenas[1].deerHome
+	local home = sim.layout.regions[1].deerHome
 	near(deer.x, home.x, "home x", 0.01)
 	near(deer.z, home.z, "home z", 0.01)
 end)
@@ -686,174 +1060,390 @@ end)
 test("the reindeer chases the nearest carrier and ignores players without presents", function()
 	local sim = twoPlayerRace({})
 	local deer = sim.core.deer[1]
-	sim:goToGift(B, 1) -- B stands beside the reindeer without grabbing
-	sim:goToGift(A, 4)
-	expect(sim:grab(A, 4))
-	sim:advance(sim.config.BASE_GRACE + 0.3)
+	local gold = sim:outGift(1, "gold")
+	sim:goToGift(B, gold) -- B stands beside the reindeer without grabbing
+	local green = sim:outGift(1, "green")
+	sim:goToGift(A, green)
+	expect(sim:grab(A, green))
+	sim:advance(sim.config.BASE_GRACE + sim.config.LEVELS[1].yawn + 0.3)
 	eq(deer.targetId, A, "targets the carrier")
 	sim:advance(1)
 	eq(sim:player(B).lives, 3, "bystander is never caught")
 end)
 
-test("later reindeer charge; charges end at the safe zone edge", function()
+test("every reindeer finds its way round walls to a player who stands still, and never walks through anything", function()
 	local sim = twoPlayerRace({})
 	local a = sim:player(A)
-	local donner = 3
-	for index, level in ipairs(sim.config.LEVELS) do
-		if level.name == "Donner" then
-			donner = index
-		end
-	end
-	a.level = donner -- white-box: skip ahead to the first charging reindeer
-	local deer = sim.core.deer[donner]
-	sim:goToGift(A, 1)
-	expect(sim:grab(A, 1))
-	local sawWindup, sawCharge = false, false
-	local arena = sim.layout.arenas[donner]
-	for _ = 1, 300 do
-		local pos = sim.pos[A]
-		if not pos or not a.inArena then
-			break
-		end
-		sim.pos[A] = { x = pos.x, y = pos.y, z = pos.z + a.speed * sim.dt }
-		sim:step()
-		sawWindup = sawWindup or deer.mode == "windup"
-		sawCharge = sawCharge or deer.mode == "charge"
-		expect(deer.z <= arena.safeZ - sim.config.DEER_SAFE_MARGIN + 1e-6, "reindeer stays out of the safe zone")
-		expect(math.abs(deer.x) <= arena.halfW, "reindeer stays inside the fence")
-	end
-	expect(sawWindup, "Donner telegraphs a charge")
-	expect(sawCharge, "Donner charges")
-end)
-
-test("reindeer never ends up inside a prop", function()
-	local sim = twoPlayerRace({})
-	local a = sim:player(A)
-	for level = 1, #sim.config.LEVELS do
-		local arena = sim.layout.arenas[level]
+	for level, region in ipairs(sim.layout.regions) do
+		a.level = level
 		local deer = sim.core.deer[level]
-		for _, o in ipairs(arena.obstacles) do
-			-- aim straight through the middle of every prop
-			deer.x, deer.z = o.x, o.z - o.r - sim.config.DEER_RADIUS - 2
-			for _ = 1, 60 do
-				sim.core:_moveDeer(level, deer, 0, 1, 0.3, o.x, o.z + 30)
-				local d = math.sqrt((deer.x - o.x) ^ 2 + (deer.z - o.z) ^ 2)
-				expect(d >= o.r + sim.config.DEER_RADIUS - 0.35, "inside a prop on level " .. level)
-			end
-			expect(deer.z > o.z, "reindeer got around the prop on level " .. level)
+		local index = sim:outGift(level, "green")
+		sim:goToGift(A, index)
+		expect(sim:grab(A, index))
+		a.shield = 0
+		local gift = sim.core.gifts[level][index]
+		local startDistance = hypot(gift.lx - deer.x, gift.lz - deer.z)
+		local lives = a.lives
+		local limit = sim.now + 60
+		while a.lives == lives and sim.now < limit do
+			sim:step()
+			expect(deer.mode == "leap" or not Nav.blocked(region.nav, "deer", deer.x, deer.z), "reindeer inside something on level " .. level)
 		end
+		expect(a.lives < lives, string.format("the reindeer of level %d reached a player %d studs away who stood still", level, startDistance))
+		a.lives = 3
+		a.timeoutUntil = 0
+		sim:advance(0.6)
 		sim.core:_resetDeer(level)
 	end
-	eq(a.lives, 3, "sanity")
 end)
 
-test("layout sanity: presents and props are inside every paddock", function()
-	local sim = TestKit.newSim({})
-	eq(#sim.layout.arenas, #sim.config.LEVELS, "one paddock per level")
-	for level, arena in ipairs(sim.layout.arenas) do
-		expect(#arena.gifts >= sim.config.MAX_RACERS, "enough presents for every racer on level " .. level)
-		for _, g in ipairs(arena.gifts) do
-			expect(math.abs(g.x) < arena.halfW - 3, "present x inside")
-			expect(g.z > -arena.halfD + 3 and g.z < arena.safeZ - 10, "present z inside")
-		end
-		eq(#arena.obstacles, sim.config.LEVELS[level].obstacles, "all props placed on level " .. level)
-		for _, o in ipairs(arena.obstacles) do
-			expect(math.abs(o.x) < arena.halfW and o.z < arena.safeZ - 6, "prop inside and clear of the safe strip")
-		end
-	end
-	for i, base in ipairs(sim.layout.bases) do
-		for j, other in ipairs(sim.layout.bases) do
-			if i ~= j then
-				local d = math.sqrt((base.x - other.x) ^ 2 + (base.z - other.z) ^ 2)
-				expect(d > sim.config.BASE_SIZE + 6, "bases do not overlap")
+test("climbing onto a piece of scenery with a present is no escape, on any level", function()
+	local sim = twoPlayerRace({})
+	local a = sim:player(A)
+	for level, region in ipairs(sim.layout.regions) do
+		local perch = nil
+		for _, o in ipairs(region.obstacles) do
+			if not o.mark and (perch == nil or o.r > perch.r) then
+				perch = o
 			end
 		end
-		local gateToHome = math.sqrt((base.gate.x - base.home.x) ^ 2 + (base.gate.z - base.home.z) ^ 2)
-		expect(gateToHome < 20, "gate is close to the base spawn")
+		expect(perch ~= nil, "level " .. level .. " has scenery to climb on")
+		a.level = level
+		carry(sim, A, "green")
+		a.shield = 0
+		local top = region.toWorld(perch.x, 0, perch.z)
+		move(sim, A, { x = top.x, z = top.z })
+		local lives = a.lives
+		local limit = sim.now + 60
+		while a.lives == lives and sim.now < limit do
+			sim:step()
+		end
+		expect(a.lives < lives, string.format("level %d: a carrier standing on a %s (radius %.1f) was caught", level, tostring(perch.kind), perch.r))
+		a.lives = 3
+		a.timeoutUntil = 0
+		sim:advance(0.6)
+		sim.core:_resetDeer(level)
+	end
+end)
+
+test("Cupid telegraphs a pounce: staying in the ring is a catch, leaving it is not", function()
+	local function pounce(dodge)
+		local sim = twoPlayerRace({})
+		local a = sim:player(A)
+		local level = levelOf(sim, "Cupid")
+		local leap = sim.config.LEVELS[level].leap
+		a.level = level
+		local region = sim.layout.regions[level]
+		local deer = sim.core.deer[level]
+		carry(sim, A, "green")
+		local lx, lz = region.toLocal(sim.pos[A].x, sim.pos[A].z)
+		-- put the reindeer within pouncing distance
+		local dx, dz = Nav.nearestFree(region.nav, "deer", lx, lz - 11, 6)
+		deer.x, deer.z = dx, dz
+		local sawWindup, landed = false, false
+		local limit = sim.now + 12
+		local lives = a.lives
+		while sim.now < limit and a.lives == lives and not landed do
+			if deer.mode == "leapwind" and not sawWindup then
+				sawWindup = true
+				near(hypot(deer.leapX - lx, deer.leapZ - lz), 0, "the ring is where a player who stands still is", 3.1)
+			end
+			if dodge and (deer.mode == "leapwind" or deer.mode == "leap") then
+				local px, pz = region.toLocal(sim.pos[A].x, sim.pos[A].z)
+				if hypot(px - deer.leapX, pz - deer.leapZ) < leap.radius + 3 then
+					local world = region.toWorld(px + a.speed * sim.dt, 0, pz)
+					move(sim, A, { x = world.x, z = world.z })
+				end
+			end
+			local was = deer.mode
+			sim:step()
+			if was == "leap" and deer.mode ~= "leap" then
+				landed = true
+			end
+		end
+		expect(sawWindup, "the pounce is announced first")
+		return a.lives, landed
+	end
+	local lives, landed = pounce(false)
+	eq(lives, 2, "standing in the ring: caught")
+	lives, landed = pounce(true)
+	expect(landed, "it landed")
+	eq(lives, 3, "out of the ring: safe")
+end)
+
+test("Donner telegraphs a charge along a lane; stepping aside dodges it; Blitzen charges twice", function()
+	local function charge(name, dodge, want)
+		local sim = twoPlayerRace({})
+		local a = sim:player(A)
+		local level = levelOf(sim, name)
+		a.level = level
+		local region = sim.layout.regions[level]
+		local deer = sim.core.deer[level]
+		carry(sim, A, "green")
+		local lx, lz = region.toLocal(sim.pos[A].x, sim.pos[A].z)
+		local dx, dz = Nav.nearestFree(region.nav, "deer", lx, lz - 12, 6)
+		deer.x, deer.z = dx, dz
+		local windups, charges = 0, 0
+		local lives = a.lives
+		local limit = sim.now + 14
+		local last = deer.mode
+		while sim.now < limit and a.lives == lives do
+			if dodge and (deer.mode == "windup" or deer.mode == "charge") then
+				-- step out of the lane, sideways
+				local px, pz = region.toLocal(sim.pos[A].x, sim.pos[A].z)
+				local offset = -(px - deer.laneX) * deer.dirZ + (pz - deer.laneZ) * deer.dirX
+				local side = offset >= 0 and 1 or -1
+				if math.abs(offset) < 9 then
+					local world = region.toWorld(px - deer.dirZ * side * a.speed * sim.dt, 0, pz + deer.dirX * side * a.speed * sim.dt)
+					move(sim, A, { x = world.x, z = world.z })
+				end
+			end
+			sim:step()
+			if deer.mode ~= last then
+				if deer.mode == "windup" then
+					windups = windups + 1
+					expect(deer.laneLength >= 2, "the lane has a length")
+				elseif deer.mode == "charge" then
+					charges = charges + 1
+				end
+				last = deer.mode
+			end
+			expect(not Nav.blocked(region.nav, "deer", deer.x, deer.z), "a charge never ends inside something")
+			if want and charges >= want and deer.mode == "recover" and not deer.again then
+				break -- the charge is over; what happens next is another test's business
+			end
+		end
+		return a.lives, windups, charges
+	end
+	local lives, windups, charges = charge("Donner", false)
+	expect(windups >= 1 and charges >= 1, "Donner stomps, then charges")
+	eq(lives, 2, "standing in the lane: caught")
+	lives, windups, charges = charge("Donner", true, 1)
+	expect(charges >= 1, "charged")
+	eq(lives, 3, "stepping aside: safe")
+	lives, windups, charges = charge("Blitzen", true, 2)
+	expect(charges >= 2, "Blitzen charges twice in a row")
+	eq(lives, 3, "and both can be dodged")
+end)
+
+test("hiding places: the reindeer loses you, looks about and goes home", function()
+	local sim = twoPlayerRace({})
+	local a = sim:player(A)
+	local region = sim.layout.regions[1]
+	local deer = sim.core.deer[1]
+	local hide = region.hides[1]
+	carry(sim, A, "green")
+	sim:advance(a.grace + sim.config.LEVELS[1].yawn + 0.3)
+	eq(deer.mode, "chase", "chasing")
+	-- far enough from the reindeer: duck into the hiding place
+	local dx, dz = Nav.nearestFree(region.nav, "deer", hide.x, hide.z - 40, 8)
+	deer.x, deer.z = dx, dz
+	move(sim, A, region.toWorld(hide.x, 0, hide.z))
+	sim:step()
+	eq(a.hidden, true, "hidden")
+	eq(sim.core:objective(A), "Hiding", "the hint says so")
+	eq(sim:countNotes(A, "Hidden"), 1, "told")
+	local sawSearch = false
+	for _ = 1, 30 * 50 do
+		sim:step()
+		sawSearch = sawSearch or deer.mode == "search"
+		if deer.mode == "sleep" then
+			break
+		end
+	end
+	expect(sawSearch, "the reindeer came looking")
+	eq(deer.mode, "sleep", "then gave up and went home")
+	eq(a.lives, 3, "not caught")
+	expect(a.gift ~= nil, "still has the present")
+end)
+
+test("hiding places: a keen nose finds you sooner, and ducking in right in front of the reindeer does not work", function()
+	local sim = twoPlayerRace({})
+	local rudolph = levelOf(sim, "Rudolph")
+	local a = sim:player(A)
+	a.level = rudolph
+	local region = sim.layout.regions[rudolph]
+	local deer = sim.core.deer[rudolph]
+	carry(sim, A, "green")
+	local hide = region.hides[1]
+	move(sim, A, region.toWorld(hide.x, 0, hide.z))
+	local fx, fz = Nav.nearestFree(region.nav, "deer", hide.x, hide.z - 45, 8)
+	deer.x, deer.z = fx, fz
+	sim:step()
+	eq(a.hidden, true, "hidden from Rudolph")
+	sim:advance(sim.config.LEVELS[rudolph].hide + 0.3)
+	eq(a.hidden, false, "but not for long")
+	eq(sim:lastNote(A, "HideOver").reason, "Sniffed", "sniffed out")
+
+	local sim2 = twoPlayerRace({})
+	local b = sim2:player(A)
+	local region2 = sim2.layout.regions[1]
+	local deer2 = sim2.core.deer[1]
+	carry(sim2, A, "green")
+	sim2:advance(b.grace + sim2.config.LEVELS[1].yawn + 0.3)
+	local hide2 = region2.hides[1]
+	move(sim2, A, region2.toWorld(hide2.x, 0, hide2.z))
+	local nx, nz = Nav.nearestFree(region2.nav, "deer", hide2.x, hide2.z - 7, 6)
+	deer2.x, deer2.z = nx, nz
+	sim2:step()
+	eq(b.hidden, false, "it saw you duck in")
+	eq(sim2:countNotes(A, "HideSeen"), 1, "told")
+end)
+
+-- The world ---------------------------------------------------------------------------------
+
+test("world: seven regions all the way round the village, workshops inside it, nothing overlapping", function()
+	local sim = TestKit.newSim({})
+	local layout, config = sim.layout, sim.config
+	eq(#layout.regions, #config.LEVELS, "one region per level")
+	eq(#layout.bases, config.MAX_RACERS, "one workshop per racer")
+	for i, base in ipairs(layout.bases) do
+		for j, other in ipairs(layout.bases) do
+			if i ~= j then
+				expect(hypot(base.x - other.x, base.z - other.z) > config.BASE_SIZE + 6, "workshops do not overlap")
+			end
+		end
+		expect(layout.inVillage(base.home.x, base.home.z, 6), "workshop " .. i .. " is in the village")
+		expect(layout.inVillage(base.chest.x, base.chest.z, 6), "toy chest " .. i .. " is in the village")
+		expect(hypot(base.chest.x - base.home.x, base.chest.z - base.home.z) < 20, "the chest is beside where you start")
+	end
+	-- every direction belongs to exactly one region, and regionAt agrees with the region's own coordinates
+	local seen = {}
+	for step = 0, 359 do
+		local a = math.rad(step + 0.5)
+		local x, z = math.sin(a) * 150, math.cos(a) * 150
+		local index = layout.regionAt(x, z)
+		seen[index] = true
+		local lx, lz = layout.regions[index].toLocal(x, z)
+		if lz > -layout.regions[index].depth then
+			expect(layout.regions[index].inside(lx, lz, 0.01), "regionAt and inside agree at " .. step .. " degrees")
+		end
+	end
+	for index in ipairs(layout.regions) do
+		expect(seen[index], "region " .. index .. " has its share of the circle")
+	end
+	-- the play area is much bigger than v0.5 (seven paddocks of 130 x 150 studs = 136,500)
+	local area = math.pi * config.VILLAGE_RADIUS ^ 2
+	for _, region in ipairs(layout.regions) do
+		area = area + region.depth * (region.halfWidth(0) + region.halfWidth(-region.depth))
+	end
+	expect(area > 136500, "bigger than the old world: " .. math.floor(area))
+	for level, region in ipairs(layout.regions) do
+		local camp = region.camp(1)
+		expect(layout.inVillage(camp.x, camp.z, 2), "the camp of level " .. level .. " is in the village")
+		local inside = region.toWorld(7, 0, -33)
+		eq(layout.regionAt(inside.x, inside.z), level, "the region is where regionAt says")
+		local lx, lz = region.toLocal(inside.x, inside.z)
+		near(lx, 7, "toLocal undoes toWorld", 1e-6)
+		near(lz, -33, "toLocal undoes toWorld", 1e-6)
+	end
+end)
+
+test("world: every present, hiding place and den can be reached, by players and by the reindeer", function()
+	local sim = TestKit.newSim({})
+	local config = sim.config
+	for level, region in ipairs(sim.layout.regions) do
+		local nav = region.nav
+		local name = config.LEVELS[level].name
+		local home = region.deerHome
+		expect(not Nav.blocked(nav, "deer", home.x, home.z), name .. "'s den is clear")
+		expect(region.inside(home.x, home.z, -6), name .. "'s den is inside the region")
+		local tiers = {}
+		for index, gift in ipairs(region.gifts) do
+			tiers[gift.tier] = (tiers[gift.tier] or 0) + 1
+			expect(region.inside(gift.x, gift.z, -3), string.format("%s present %d is inside the region", name, index))
+			expect(gift.z < -8, string.format("%s present %d is outside the village", name, index))
+			local px, pz = Nav.nearestFree(nav, "player", gift.x, gift.z, 2)
+			expect(px ~= nil and hypot(px - gift.x, pz - gift.z) <= config.PROMPT_DISTANCE - 4, string.format("%s present %d has room beside it", name, index))
+			local path, length = Nav.path(nav, "player", 0, 4, px, pz, 20000)
+			expect(path ~= nil, string.format("a player can walk to %s present %d", name, index))
+			expect(length < region.depth * 3, string.format("%s present %d is not absurdly far to walk (%d)", name, index, length or 0))
+			-- the reindeer can get to somebody standing there
+			local dx, dz = Nav.nearestFree(nav, "deer", gift.x, gift.z, 3)
+			expect(dx ~= nil and hypot(dx - gift.x, dz - gift.z) < 8, string.format("%s can get near present %d", name, index))
+			expect(Nav.path(nav, "deer", home.x, home.z, dx, dz, 20000) ~= nil, string.format("%s can walk to present %d", name, index))
+			for other = 1, index - 1 do
+				local o = region.gifts[other]
+				expect(hypot(o.x - gift.x, o.z - gift.z) > 8, string.format("%s presents %d and %d are apart", name, other, index))
+			end
+		end
+		for _, tier in ipairs(config.GIFT_TIERS) do
+			expect((tiers[tier] or 0) > config.GIFTS_OUT[tier], string.format("%s has spare %s places, so presents move about", name, tier))
+		end
+		expect(#region.hides >= 2, name .. " has hiding places")
+		for index, hide in ipairs(region.hides) do
+			expect(region.inside(hide.x, hide.z, -config.HIDE_RADIUS), string.format("%s hiding place %d is inside", name, index))
+			local hx, hz = Nav.nearestFree(nav, "player", hide.x, hide.z, 1)
+			expect(hx ~= nil and Nav.path(nav, "player", 0, 4, hx, hz, 20000) ~= nil, string.format("a player can reach %s hiding place %d", name, index))
+		end
+		local crawls = 0
+		for _, gap in ipairs(region.gaps) do
+			if gap.crawl then
+				crawls = crawls + 1
+				expect(not Nav.blocked(nav, "player", gap.x, gap.z), name .. ": a player fits through a crawl gap")
+				expect(Nav.blocked(nav, "deer", gap.x, gap.z), name .. ": a reindeer does not")
+			else
+				expect(not Nav.blocked(nav, "deer", gap.x, gap.z), name .. ": a reindeer fits through an open gap")
+			end
+		end
+		expect(crawls >= 1, name .. " has a short cut only players can take")
+		for _, o in ipairs(region.obstacles) do
+			expect(region.inside(o.x, o.z, -o.r), name .. ": scenery is inside the region")
+		end
 	end
 end)
 
 -- Whole race ---------------------------------------------------------------------------------
 
-test("two bots race a full game against the real reindeer", function()
+test("four bots race a full game against the real reindeer, every rule checked on every step", function()
 	local rolls = {}
 	local seed = 12345
 	for _ = 1, 400 do
 		seed = (seed * 16807) % 2147483647
 		table.insert(rolls, (seed - 1) / 2147483646)
 	end
-	local sim = TestKit.newSim({ rolls = rolls })
-	sim:join(A, "Ann")
-	sim:join(B, "Ben")
+	local sim = TestKit.newSim({ rolls = rolls, seed = 5 })
+	local bots = {}
+	local kinds = {
+		{ reaction = 0.3, hesitation = 0.3, tier = "green", powers = true },
+		{ reaction = 0.4, hesitation = 0.4, tier = "red", powers = true },
+		{ reaction = 0.5, hesitation = 0.5, tier = "green", powers = false, hides = true },
+		{ reaction = 0.35, hesitation = 0.3, tier = "gold", powers = true },
+	}
+	for id, kind in ipairs(kinds) do
+		sim:join(id, "Bot" .. id)
+		bots[id] = BotSim.bot(sim, id, kind)
+	end
 	sim:startRace()
-	-- Simple state-machine bots, stepped together, invariants checked every frame.
-	local function botStep(id, preferred)
-		local p = sim:player(id)
-		local pos = sim.pos[id]
-		if not p or not p.racing or not pos or p.pending or p.timeoutUntil > 0 then
-			return
-		end
-		local base = sim.layout.bases[p.slot]
-		local function moveTo(target, speed)
-			local dx, dz = target.x - pos.x, target.z - pos.z
-			local d = math.sqrt(dx * dx + dz * dz)
-			if d < 0.5 then
-				return true
-			end
-			local stepLength = math.min(d, speed * sim.dt)
-			sim.pos[id] = { x = pos.x + dx / d * stepLength, y = pos.y, z = pos.z + dz / d * stepLength }
-			return false
-		end
-		if p.gift and p.secured then
-			if moveTo(base.chest, p.speed) then
-				sim:open(id)
-			end
-		elseif p.gift then
-			-- run for the safe line, but step out of the danger lane when the
-			-- reindeer telegraphs a charge (what a player is expected to learn)
-			local arena = sim.layout.arenas[p.level]
-			local deer = sim.core.deer[p.level]
-			local target = { x = pos.x, z = arena.cz + arena.safeZ + 3 }
-			if deer.mode == "windup" or deer.mode == "charge" then
-				local lx, lz = pos.x - arena.cx, pos.z - arena.cz
-				local perpX, perpZ = -deer.dirZ, deer.dirX
-				local offset = (lx - deer.x) * perpX + (lz - deer.z) * perpZ
-				if math.abs(offset) < 6.5 then
-					local side = offset >= 0 and 1 or -1
-					if math.abs(lx + perpX * side * 8) > arena.halfW - 2 then
-						side = -side
-					end
-					target = { x = pos.x + perpX * side * 10, z = pos.z + perpZ * side * 10 }
-				end
-			end
-			moveTo(target, p.speed)
-		elseif p.inArena then
-			local index = preferred
-			if sim.core.gifts[p.level][index].owner ~= nil then
-				index = preferred == 3 and 4 or 3
-			end
-			local gift = sim:giftWorld(p.level, index)
-			if moveTo({ x = gift.x, z = gift.z + 3 }, p.speed) then
-				sim:grab(id, index)
-			end
-		else
-			if moveTo(base.gate, p.speed) then
-				sim:enter(id)
-			end
-		end
-	end
-	local limit = sim.now + 45 * 60
+	local limit = sim.now + (sim.config.RACE_TIME_LIMIT_SECONDS - 5)
+	local steps = 0
 	while sim.core.phase == "Racing" and sim.now < limit do
-		botStep(A, 3)
-		botStep(B, 4)
+		for _, bot in ipairs(bots) do
+			bot:step()
+		end
 		sim:step()
+		steps = steps + 1
 		sim:checkInvariants()
+		if steps % 15 == 0 then
+			for level, region in ipairs(sim.layout.regions) do
+				local deer = sim.core.deer[level]
+				expect(deer.mode == "leap" or not Nav.blocked(region.nav, "deer", deer.x, deer.z), "reindeer inside something on level " .. level)
+			end
+		end
 	end
-	eq(sim.core.phase, "Results", "a full race finishes (took " .. math.floor(sim.now - 100) .. " simulated seconds)")
-	expect(sim.core.winnerId == A or sim.core.winnerId == B, "somebody won")
+	local progress = {}
+	for id = 1, #kinds do
+		table.insert(progress, sim:player(id).completed .. "/" .. sim:player(id).catches)
+	end
+	eq(sim.core.phase, "Results", "a full race finishes before the time limit (levels/catches: " .. table.concat(progress, " ") .. ")")
+	eq(sim.core.endReason, "Won", "by somebody winning")
 	local winner = sim:player(sim.core.winnerId)
 	eq(winner.completed, #sim.config.LEVELS, "winner completed every level")
-	eq((sim.stats[A .. ":Wins"] or 0) + (sim.stats[B .. ":Wins"] or 0), 1, "exactly one win recorded")
+	local wins = 0
+	for id = 1, #kinds do
+		wins = wins + (sim.stats[id .. ":Wins"] or 0)
+	end
+	eq(wins, 1, "exactly one win recorded")
 end)
 
 -- Races that never finish ----------------------------------------------------------
@@ -870,8 +1460,9 @@ test("time limit: the race ends when time runs out, nobody wins, and the rematch
 	local core = sim.core
 	local started = core.raceStartedAt
 	near(core.raceEndsAt, started + 120, "the end time is known from the start", 1e-6)
-	expect(sim:completeLevel(A, 3), "A completes level 1")
-	sim:goToGift(B, 4)
+	expect(sim:completeLevel(A), "A completes level 1")
+	local index = sim:outGift(1)
+	sim:goToGift(B, index)
 	sim:advance(started + 55 - sim.now)
 	eq(sim:countNotes(nil, "TimeWarning"), 0, "no warning with more than a minute left")
 	sim:advance(10)
@@ -879,7 +1470,7 @@ test("time limit: the race ends when time runs out, nobody wins, and the rematch
 	eq(sim:countNotes(B, "TimeWarning"), 1, "B is warned once")
 	sim:advance(started + 118 - sim.now)
 	eq(sim:countNotes(A, "TimeWarning"), 1, "the warning is not repeated")
-	expect(sim:grab(B, 4), "B grabs a present two seconds before the end")
+	expect(sim:grab(B, index), "B grabs a present two seconds before the end")
 	eq(core.phase, "Racing", "still racing just before the limit")
 	sim:advance(3)
 	eq(core.phase, "Results", "time is up")
@@ -891,7 +1482,6 @@ test("time limit: the race ends when time runs out, nobody wins, and the rematch
 	eq(core.standings[2].id, B, "B second")
 	local b = sim:player(B)
 	eq(b.gift, nil, "the carried present went back")
-	eq(b.inArena, false, "nobody is left in a paddock")
 	sim:checkInvariants()
 	eq(sim.stats[A .. ":Wins"], nil, "no win recorded")
 	eq(sim.stats[B .. ":Wins"], nil, "no win recorded")
@@ -945,7 +1535,7 @@ test("time limit: a win before the limit is a normal win, exactly once", functio
 		end,
 	})
 	for _ = 1, #sim.config.LEVELS do
-		expect(sim:completeLevel(A, 3), "A completes a level")
+		expect(sim:completeLevel(A), "A completes a level")
 	end
 	eq(sim.core.phase, "Results", "A finished")
 	eq(sim.core.endReason, "Won", "reason")
@@ -956,13 +1546,16 @@ test("time limit: a win before the limit is a normal win, exactly once", functio
 	eq(sim:countNotes(B, "RaceOver"), 1, "told once")
 end)
 
-local function idleRace(players)
+local function idleRace(players, more)
 	local sim = TestKit.newSim({
 		tame = true,
 		override = function(config)
 			config.RACE_TIME_LIMIT_SECONDS = 0
 			config.RACE_IDLE_RESTART_SECONDS = 60
 			config.RACE_IDLE_WARNING_SECONDS = 20
+			if more then
+				more(config)
+			end
 		end,
 	})
 	for id = 1, players do
@@ -980,7 +1573,6 @@ test("abandoned race: a warning, then a fresh start; one racer walking keeps it 
 	sim:advance(8)
 	eq(sim:countNotes(A, "IdleWarning"), 1, "A warned")
 	eq(sim:countNotes(B, "IdleWarning"), 1, "B warned")
-	-- A wakes up and walks a few steps; B stays away from the keyboard
 	local pos = sim.pos[A]
 	sim:walk(A, { x = pos.x + 6, z = pos.z }, 12, 5)
 	sim:advance(35)
@@ -1001,14 +1593,13 @@ test("abandoned race: a warning, then a fresh start; one racer walking keeps it 
 	sim:checkInvariants()
 end)
 
-test("abandoned race: using a prompt counts as playing; shuffling on the spot does not", function()
+test("abandoned race: using a power button counts as playing; shuffling on the spot does not", function()
 	local sim = idleRace(2)
 	sim:advance(30)
-	sim:put(A, sim.layout.bases[sim:player(A).slot].gate)
-	expect(sim:enter(A), "A uses the gate")
+	sim:player(A).powers.Zoom = 1
+	expect(sim:power(A, "Zoom"), "A uses a power")
 	sim:advance(45)
-	eq(sim.core.phase, "Racing", "the gate press restarted the clock")
-	-- now both only fidget (less than the distance that counts as walking)
+	eq(sim.core.phase, "Racing", "the button press restarted the clock")
 	local home = { x = sim.pos[B].x, z = sim.pos[B].z }
 	for i = 1, 30 * 30 do
 		sim:put(B, { x = home.x + (i % 2) * 1.5, z = home.z })
@@ -1018,16 +1609,17 @@ test("abandoned race: using a prompt counts as playing; shuffling on the spot do
 end)
 
 test("abandoned race: players who were waiting get the next turn", function()
-	local sim = idleRace(5)
+	local sim = idleRace(7, noLateJoin)
 	local core = sim.core
-	eq(sim:player(5).racing, false, "the fifth player waits")
+	local n = sim.config.MAX_RACERS
+	eq(sim:player(n + 1).racing, false, "the last player waits")
 	sim:advance(61)
 	eq(core.phase, "Countdown", "restart")
 	sim:advance(sim.config.COUNTDOWN_SECONDS + 1)
 	eq(core.phase, "Racing", "new race")
-	eq(sim:player(5).racing, true, "the player who waited now races")
+	eq(sim:player(n + 1).racing, true, "the player who waited now races")
 	local sitting = 0
-	for id = 1, 4 do
+	for id = 1, n do
 		if not sim:player(id).racing then
 			sitting = sitting + 1
 		end
@@ -1039,23 +1631,21 @@ test("abandoned race: every racer leaves; a waiting player gets a fresh race, an
 	local sim = twoPlayerRace({ tame = true, override = noLateJoin })
 	local core = sim.core
 	sim:join(C, "Cat") -- arrives mid-race and waits
-	sim:goToGift(A, 3)
-	expect(sim:grab(A, 3), "A is carrying when they leave")
+	local index = carry(sim, A)
 	sim:leave(A)
 	sim:leave(B)
 	sim:step()
 	eq(core.phase, "Countdown", "the waiting player gets a countdown")
-	eq(core.gifts[1][3].owner, nil, "the present went back")
+	eq(core.gifts[1][index].owner, nil, "the present went back")
 	sim:advance(sim.config.CHALLENGER_COUNTDOWN_SECONDS + 1)
 	eq(core.phase, "Racing", "racing")
 	local c = sim:player(C)
 	expect(c.racing and c.slot == 1 and core.practice, "the remaining player has a practice run")
-	sim:goToGift(C, 1)
-	expect(sim:grab(C, 1), "carrying")
+	index = carry(sim, C)
 	sim:leave(C)
 	sim:step()
 	eq(core.phase, "Waiting", "nobody here")
-	eq(core.gifts[1][1].owner, nil, "nothing left owned")
+	eq(core.gifts[1][index].owner, nil, "nothing left owned")
 	eq(core.deer[1].mode, "sleep", "reindeer asleep")
 	sim:join(A, "Ann")
 	sim:step()

@@ -2,18 +2,26 @@
 	Reindeer Run - rule engine.
 
 	This module is the single authority for every competitive rule: who is
-	racing, lives, time-outs, which present belongs to whom, reindeer movement,
-	catches, safe-line crossings, toy rewards, level progression, the winner
-	and round resets.
+	racing, lives, time-outs, which present belongs to whom, reindeer movement
+	and tricks, catches, reaching the village, toy rewards and powers, level
+	progression, the winner and round resets.
 
 	It is deliberately PURE: it never touches a Roblox API. The server script
 	(Main.server.luau) feeds it the time and the positions it observes, forwards
-	interaction requests, and applies the "teleport" / "notify" / "stat" events
-	it emits. That keeps the rules testable without a running game
-	(see Tests/RaceCoreSpec.luau).
+	requests, and applies the "teleport" / "notify" / "stat" events it emits.
+	That keeps the rules testable without a running game
+	(see Tests/RaceCoreSpec.luau and Tests/BotSim.luau).
 
 	Phases: Waiting (nobody here) -> Countdown -> Racing -> Results -> Countdown ...
+
+	The world (shared/Layout): the village in the middle is the safe zone; each
+	reindeer has a wedge-shaped region around it. There are no gates: a racer
+	walks into the region of their level, takes a present (that wakes the
+	reindeer), and is safe the moment they are back inside the village.
 ]]
+
+local shared = game:GetService("ReplicatedStorage"):WaitForChild("ReindeerRun")
+local Nav = require(shared:WaitForChild("Nav"))
 
 local RaceCore = {}
 RaceCore.__index = RaceCore
@@ -32,16 +40,29 @@ local function clamp(v, lo, hi)
 	return v
 end
 
+local function lcg(seed)
+	local state = seed % 2147483647
+	if state <= 0 then
+		state = state + 2147483646
+	end
+	return function()
+		state = (state * 16807) % 2147483647
+		return (state - 1) / 2147483646
+	end
+end
+
 --[[
 	config : shared/Config
 	layout : result of shared/Layout.build(config)
-	random : function() -> number in [0, 1)   (injectable for tests)
+	random : function() -> number in [0, 1)   (injectable for tests; used for toys)
+	seed   : number that makes this server's present positions differ from another's
 ]]
-function RaceCore.new(config, layout, random)
+function RaceCore.new(config, layout, random, seed)
 	local self = setmetatable({}, RaceCore)
 	self.config = config
 	self.layout = layout
 	self.random = random or math.random
+	self.seed = math.floor(seed or 1)
 	self.phase = "Waiting"
 	self.deadline = 0
 	self.roundId = 0
@@ -56,25 +77,38 @@ function RaceCore.new(config, layout, random)
 	self.idleWarned = false
 	self.standings = {}
 	self.players = {} -- [id] = player record
+	self.found = {} -- [id] = { [toy key] = times found } during this visit (never read by the race rules except to avoid repeats)
 	self.joinCounter = 0
 	self.departed = {} -- [id] = what a racer who left during this race had (so they can come back)
 	self.events = {}
-	self.gifts = {} -- [level][index] = { level, index, owner, x, z (world) }
-	self.deer = {} -- [level] = reindeer state (paddock-local coordinates)
-	for level, arena in ipairs(layout.arenas) do
+	self.gifts = {} -- [level][index] = { level, index, owner, out, tier, x, z (world), lx, lz (region) }
+	self.deer = {} -- [level] = reindeer state (region coordinates)
+	self.returns = {} -- presents waiting to reappear: { level, tier, at }
+	self.toyByKey = {}
+	self.toysByRarity = {}
+	for _, toy in ipairs(config.TOYS) do
+		self.toyByKey[toy.key] = toy
+		self.toysByRarity[toy.rarity] = self.toysByRarity[toy.rarity] or {}
+		table.insert(self.toysByRarity[toy.rarity], toy)
+	end
+	for level, region in ipairs(layout.regions) do
 		self.gifts[level] = {}
-		for index, spot in ipairs(arena.gifts) do
+		for index, spot in ipairs(region.gifts) do
 			self.gifts[level][index] = {
 				level = level,
 				index = index,
 				owner = nil,
-				x = arena.cx + spot.x,
-				z = arena.cz + spot.z,
+				out = false,
+				tier = spot.tier,
+				x = spot.wx,
+				z = spot.wz,
+				lx = spot.x,
+				lz = spot.z,
 			}
 		end
-		self.deer[level] = {}
-		self:_resetDeer(level)
+		self.deer[level] = { known = {} }
 	end
+	self:_resetWorld()
 	return self
 end
 
@@ -92,6 +126,12 @@ end
 
 function RaceCore:_notify(id, kind, data)
 	self:_emit({ type = "notify", id = id, kind = kind, data = data or {} })
+end
+
+function RaceCore:_notifyAll(kind, data)
+	for _, p in ipairs(self:_sortedPlayers()) do
+		self:_notify(p.id, kind, data)
+	end
 end
 
 function RaceCore:_stat(id, key, amount, mode)
@@ -130,15 +170,25 @@ function RaceCore:playerCount()
 end
 
 function RaceCore:_resetDeer(level)
-	local home = self.layout.arenas[level].deerHome
+	local home = self.layout.regions[level].deerHome
 	local deer = self.deer[level]
 	deer.x, deer.z = home.x, home.z
-	deer.hx, deer.hz = 0, 1 -- heading (unit vector), faces the entrance
+	deer.hx, deer.hz = 0, 1 -- heading (unit vector), faces the village
 	deer.mode = "sleep"
 	deer.modeUntil = 0
 	deer.cooldownUntil = 0
 	deer.dirX, deer.dirZ = 0, 1
 	deer.targetId = nil
+	deer.known = {}
+	deer.path = nil
+	deer.slowUntil = 0
+	deer.slowFactor = 1
+	deer.height = 0
+	deer.again = false
+	deer.second = false
+	deer.searchUntil = nil
+	deer.lastX, deer.lastZ = nil, nil
+	deer.lastSpecial = nil
 end
 
 function RaceCore:_releaseGift(p)
@@ -148,6 +198,33 @@ function RaceCore:_releaseGift(p)
 	end
 	p.secured = false
 	p.carryAt = 0
+	p.decoy = nil
+	p.hideSpot = nil
+	p.hideBlocked = nil
+	p.hidden = false
+	p.hideUntil = 0
+end
+
+function RaceCore:powerLevel(p, name)
+	local power = self.config.POWERS[name]
+	if not power or not p then
+		return 0
+	end
+	return math.min(p.powers[name] or 0, #power.levels)
+end
+
+-- Running speed and head start follow from the passive powers.
+function RaceCore:_applyStats(p)
+	local config = self.config
+	local swift = self:powerLevel(p, "Swift")
+	local head = self:powerLevel(p, "HeadStart")
+	p.speed = math.min(config.MAX_SPEED, config.BASE_SPEED + (swift > 0 and config.POWERS.Swift.levels[swift].speed or 0))
+	p.grace = math.min(config.MAX_GRACE, config.BASE_GRACE + (head > 0 and config.POWERS.HeadStart.levels[head].grace or 0))
+end
+
+function RaceCore:_shieldMax(p)
+	local level = self:powerLevel(p, "Shield")
+	return level > 0 and self.config.POWERS.Shield.levels[level].charges or 0
 end
 
 function RaceCore:_resetRoundStats(p)
@@ -157,9 +234,12 @@ function RaceCore:_resetRoundStats(p)
 	p.level = 1
 	p.completed = 0
 	p.lives = self.config.LIVES
-	p.speed = self.config.BASE_SPEED
-	p.grace = self.config.BASE_GRACE
 	p.toys = {}
+	p.powers = {}
+	p.cooldowns = {}
+	p.shield = 0
+	p.zoomUntil, p.zoomSpeed = 0, 0
+	p.dashUntil, p.dashSpeed = 0, 0
 	p.timeoutUntil = 0
 	p.inArena = false
 	p.catches = 0
@@ -168,6 +248,8 @@ function RaceCore:_resetRoundStats(p)
 	p.budget = self.config.MOVE_BUDGET_STUDS
 	p.idleX, p.idleZ = nil, nil
 	p.joinedLate = false
+	p.ground = 1
+	self:_applyStats(p)
 end
 
 -- A racer did something (moved, used a prompt): the race is not abandoned.
@@ -178,7 +260,7 @@ end
 
 -- Ask the server script to move a character. Until the character is observed
 -- near the destination the racer's zone checks are paused, so a stale position
--- report can never be mistaken for leaving a paddock.
+-- report can never be mistaken for anything else.
 function RaceCore:_teleport(p, spot, now, lookAt)
 	if not p.alive then
 		return -- characterSpawned will place them
@@ -204,7 +286,8 @@ end
 function RaceCore:_place(p, now)
 	local tree = self.layout.village.tree
 	if self.phase == "Racing" and p.racing and p.slot then
-		self:_teleport(p, self.layout.bases[p.slot].home, now, tree)
+		local base = self.layout.bases[p.slot]
+		self:_teleport(p, base.home, now, { x = base.home.x * 2, z = base.home.z * 2 })
 	elseif self.phase == "Results" and self.winnerId == p.id then
 		local podium = self.layout.village.podium
 		self:_teleport(p, podium, now, { x = podium.x, z = podium.z + 20 })
@@ -249,6 +332,7 @@ function RaceCore:addPlayer(id, name, now)
 	}
 	self:_resetRoundStats(p)
 	self.players[id] = p
+	self.found[id] = self.found[id] or {}
 	if self.phase == "Waiting" then
 		self.phase = "Countdown"
 		self.deadline = now + self.config.COUNTDOWN_SECONDS
@@ -291,13 +375,15 @@ function RaceCore:_joinRunningRace(p, now)
 		p.level = back.level
 		p.completed = back.completed
 		p.lives = back.lives
-		p.speed = back.speed
-		p.grace = back.grace
 		p.toys = back.toys
+		p.powers = back.powers
+		p.cooldowns = back.cooldowns
+		p.shield = back.shield
 		p.catches = back.catches
 		p.timeoutUntil = back.timeoutUntil
 		p.lastProgressAt = back.lastProgressAt
 		p.joinedLate = back.joinedLate
+		self:_applyStats(p)
 	end
 	if self.practice then
 		self.practice = false -- the race has two racers again
@@ -335,9 +421,10 @@ function RaceCore:removePlayer(id, now)
 			level = p.level,
 			completed = p.completed,
 			lives = lives,
-			speed = p.speed,
-			grace = p.grace,
 			toys = p.toys,
+			powers = p.powers,
+			cooldowns = p.cooldowns,
+			shield = p.shield,
 			catches = catches,
 			timeoutUntil = timeoutUntil,
 			lastProgressAt = p.lastProgressAt,
@@ -346,6 +433,9 @@ function RaceCore:removePlayer(id, now)
 	end
 	self:_releaseGift(p)
 	self.players[id] = nil
+	for _, deer in ipairs(self.deer) do
+		deer.known[id] = nil
+	end
 	if self.winnerId == id then
 		-- keep the winner's name on the results screen, but nothing to place
 		self.winnerId = nil
@@ -375,21 +465,39 @@ function RaceCore:characterDied(id, now)
 	if self.phase == "Racing" and p.racing then
 		if p.gift and not p.secured then
 			self:_catch(p, now, "Reset")
-		elseif p.inArena then
-			p.inArena = false
 		end
+		p.inArena = false
 	end
 end
 
 -- Phase changes ------------------------------------------------------------------
 
+-- Which presents are out. A different mix every race.
 function RaceCore:_resetWorld()
-	for level in ipairs(self.layout.arenas) do
+	local rand = lcg(self.seed * 31 + self.roundId * 7919 + 17)
+	self.returns = {}
+	for level in ipairs(self.layout.regions) do
+		local byTier = {}
 		for _, gift in ipairs(self.gifts[level]) do
 			gift.owner = nil
+			gift.out = false
+			byTier[gift.tier] = byTier[gift.tier] or {}
+			table.insert(byTier[gift.tier], gift)
+		end
+		for tier, list in pairs(byTier) do
+			-- shuffle, then put the first few out
+			for i = #list, 2, -1 do
+				local j = 1 + math.floor(rand() * i)
+				list[i], list[j] = list[j], list[i]
+			end
+			local wanted = self.config.GIFTS_OUT[tier] or #list
+			for i = 1, math.min(wanted, #list) do
+				list[i].out = true
+			end
 		end
 		self:_resetDeer(level)
 	end
+	self.spawnRandom = rand
 end
 
 function RaceCore:_startCountdown(now, seconds)
@@ -499,10 +607,11 @@ function RaceCore:_endRace(now, winner, reason)
 	self.standings = self:_computeStandings()
 	local seconds = now - self.raceStartedAt
 	for _, p in ipairs(self:_racers()) do
-		-- an unopened present does not carry over; everything returns to the paddocks
+		-- an unopened present does not carry over; everything returns to the regions
 		self:_releaseGift(p)
 		p.inArena = false
 		p.timeoutUntil = 0
+		p.zoomUntil, p.dashUntil = 0, 0
 		if self.practice then
 			self:_stat(p.id, "PracticeRuns", 1)
 		else
@@ -536,13 +645,16 @@ end
 -- Catching -------------------------------------------------------------------
 
 function RaceCore:_catch(p, now, cause)
+	local level = p.level
 	self:_releaseGift(p)
 	p.inArena = false
 	p.lives = p.lives - 1
 	p.catches = p.catches + 1
 	p.lastCatchCause = cause
+	p.zoomUntil, p.dashUntil = 0, 0
 	self:_stat(p.id, "TimesCaught", 1)
-	if p.lives <= 0 then
+	local timedOut = p.lives <= 0
+	if timedOut then
 		p.lives = 0
 		p.timeoutUntil = now + self.config.TIMEOUT_SECONDS
 		self:_notify(p.id, "Timeout", { seconds = self.config.TIMEOUT_SECONDS, cause = cause })
@@ -550,24 +662,40 @@ function RaceCore:_catch(p, now, cause)
 		self:_notify(p.id, "Caught", { lives = p.lives, cause = cause })
 	end
 	if p.alive and p.slot then
-		self:_teleport(p, self.layout.bases[p.slot].home, now, self.layout.village.tree)
+		if timedOut then
+			-- sit the time-out out at the workshop
+			local base = self.layout.bases[p.slot]
+			self:_teleport(p, base.home, now, { x = base.home.x * 2, z = base.home.z * 2 })
+		else
+			-- a gentle pop back to the edge of the village, ready to try again
+			local region = self.layout.regions[level]
+			self:_teleport(p, region.camp(p.slot), now, region.toWorld(0, 0, -30))
+		end
 	end
 end
 
--- Leaving a paddock any way other than across the safe line.
-function RaceCore:_eject(p, now, cause)
-	if p.gift and not p.secured then
-		self:_catch(p, now, cause)
-		return
+-- The reindeer reached this player. A Lucky Shield takes the hit instead.
+function RaceCore:_reindeerCatch(p, deer, now, level, how)
+	if p.shield > 0 then
+		p.shield = p.shield - 1
+		deer.mode = "recover"
+		deer.modeUntil = now + self.config.SHIELD_DIZZY_SECONDS
+		deer.cooldownUntil = math.max(deer.cooldownUntil, deer.modeUntil + 1)
+		deer.again = false
+		deer.second = false
+		deer.height = 0
+		self:_notify(p.id, "ShieldSaved", { left = p.shield })
+		return false
 	end
-	p.inArena = false
-	self:_notify(p.id, "Returned", { cause = cause })
-	if p.alive and p.slot then
-		self:_teleport(p, self.layout.bases[p.slot].home, now, self.layout.village.tree)
-	end
+	local region = self.layout.regions[level]
+	local lx, lz = region.toLocal(p.x, p.z)
+	-- kept for tuning and tests: how the catch happened
+	p.lastCatchInfo = { mode = how or deer.mode, after = now - p.carryAt, home = distance(p.x, p.z, 0, 0) - self.config.VILLAGE_RADIUS, x = lx, z = lz }
+	self:_catch(p, now, "Reindeer")
+	return true
 end
 
--- Requests (from ProximityPrompts; every one is validated here) ---------------
+-- Requests (every one is validated here) ------------------------------------------
 
 function RaceCore:_canAct(p)
 	if self.phase ~= "Racing" then
@@ -588,48 +716,20 @@ function RaceCore:_canAct(p)
 	return true
 end
 
-function RaceCore:requestEnter(id, slot, pos, now)
-	local p = self.players[id]
-	local ok, why = self:_canAct(p)
-	if not ok then
-		return false, why
-	end
-	if p.slot ~= slot then
-		return false, "NotYourBase"
-	end
-	if p.inArena then
-		return false, "AlreadyInPaddock"
-	end
-	if p.gift then
-		return false, "OpenPresentFirst"
-	end
-	local gate = self.layout.bases[slot].gate
-	if not pos or distance(pos.x, pos.z, gate.x, gate.z) > self.config.INTERACT_RANGE then
-		return false, "TooFar"
-	end
-	local arena = self.layout.arenas[p.level]
-	p.inArena = true
-	p.budget = self.config.MOVE_BUDGET_STUDS
-	self:_teleport(p, arena.entry(p.slot), now, { x = arena.cx, z = arena.cz })
-	self:_notify(p.id, "Entered", { level = p.level })
-	self:_touch(now)
-	return true
-end
-
 function RaceCore:requestGrab(id, level, index, pos, now)
 	local p = self.players[id]
 	local ok, why = self:_canAct(p)
 	if not ok then
 		return false, why
 	end
-	if not p.inArena or p.level ~= level then
-		return false, "WrongPaddock"
+	if p.level ~= level then
+		return false, "WrongRegion"
 	end
 	if p.gift then
 		return false, "AlreadyCarrying"
 	end
 	local gift = self.gifts[level] and self.gifts[level][index]
-	if not gift then
+	if not gift or not gift.out then
 		return false, "NoSuchPresent"
 	end
 	if gift.owner ~= nil then
@@ -642,31 +742,78 @@ function RaceCore:requestGrab(id, level, index, pos, now)
 	p.gift = gift
 	p.secured = false
 	p.carryAt = now
-	self:_notify(p.id, "Grabbed", { level = level })
+	p.budget = self.config.MOVE_BUDGET_STUDS
+	p.lastX, p.lastZ = pos.x, pos.z
+	-- Taking a present wakes the reindeer. A reindeer that was fast asleep needs a moment longer.
+	local deer = self.deer[level]
+	p.wakeExtra = deer.mode == "sleep" and (self.config.LEVELS[level].yawn or 0) or 0
+	deer.known[id] = true
+	self:_notify(p.id, "Grabbed", { level = level, tier = gift.tier })
 	self:_touch(now)
 	return true
 end
 
-function RaceCore:_rollToy()
+-- Picks a toy for this player. Within the rarity that was rolled, toys the
+-- player has not found yet during this visit come first.
+function RaceCore:_rollToy(p, tier)
 	local config = self.config
+	local chances = config.TIER_CHANCES[tier] or config.TIER_CHANCES.green
 	local roll = self.random()
-	local rarity = config.RARITY_ORDER[#config.RARITY_ORDER]
+	local rarity = nil
 	local acc = 0
 	for _, name in ipairs(config.RARITY_ORDER) do
-		acc = acc + config.RARITIES[name].chance
-		if roll < acc then
+		acc = acc + (chances[name] or 0)
+		if roll < acc and self.toysByRarity[name] then
 			rarity = name
 			break
 		end
 	end
-	local pool = {}
-	for _, toy in ipairs(config.TOYS) do
-		if toy.rarity == rarity then
-			table.insert(pool, toy)
+	rarity = rarity or config.RARITY_ORDER[1]
+	local pool = self.toysByRarity[rarity]
+	local found = self.found[p.id] or {}
+	local fresh = {}
+	for _, toy in ipairs(pool) do
+		if not found[toy.key] then
+			table.insert(fresh, toy)
 		end
 	end
-	local pick = pool[clamp(1 + math.floor(self.random() * #pool), 1, #pool)]
-	return pick, config.RARITIES[rarity]
+	local from = #fresh > 0 and fresh or pool
+	local pick = from[clamp(1 + math.floor(self.random() * #from), 1, #from)]
+	return pick, #fresh > 0
+end
+
+-- Gives the toy's powers to the player. Returns what changed, for the screen.
+function RaceCore:_giveToy(p, toy)
+	local config = self.config
+	local gains = {}
+	local improved = false
+	local heart = false
+	for _, give in ipairs(toy.gives) do
+		local name, points = give[1], give[2]
+		if name == "Heart" then
+			if p.lives < config.LIVES then
+				p.lives = p.lives + 1
+				heart = true
+			end
+		else
+			local before = self:powerLevel(p, name)
+			p.powers[name] = (p.powers[name] or 0) + points
+			local after = self:powerLevel(p, name)
+			if after > before then
+				improved = true
+				table.insert(gains, { power = name, level = after, was = before })
+			end
+		end
+	end
+	-- A repeat that could not make anything stronger is still worth having.
+	local bonus = false
+	if not improved and not heart and p.lives < config.LIVES then
+		p.lives = p.lives + 1
+		bonus = true
+	end
+	self:_applyStats(p)
+	p.shield = self:_shieldMax(p) -- opening a present brings the Lucky Shield back
+	return gains, heart or bonus
 end
 
 function RaceCore:requestOpen(id, slot, pos, now)
@@ -686,12 +833,16 @@ function RaceCore:requestOpen(id, slot, pos, now)
 		return false, "TooFar"
 	end
 
+	local gift = p.gift
+	local tier = gift.tier
 	self:_releaseGift(p)
+	gift.out = false -- this one is used up; another appears somewhere else in a moment
+	table.insert(self.returns, { level = gift.level, tier = tier, at = now + self.config.GIFT_RETURN_SECONDS, skip = gift.index })
 	self:_touch(now)
-	local toy, rarity = self:_rollToy()
-	local speedBefore, graceBefore = p.speed, p.grace
-	p.speed = math.min(self.config.MAX_SPEED, p.speed + rarity.speed)
-	p.grace = math.min(self.config.MAX_GRACE, p.grace + rarity.grace)
+	local toy, isNew = self:_rollToy(p, tier)
+	local found = self.found[id]
+	found[toy.key] = (found[toy.key] or 0) + 1
+	local gains, heart = self:_giveToy(p, toy)
 	table.insert(p.toys, toy.key)
 	p.completed = p.completed + 1
 	p.lastProgressAt = now
@@ -706,16 +857,61 @@ function RaceCore:requestOpen(id, slot, pos, now)
 		toy = toy.key,
 		name = toy.name,
 		rarity = toy.rarity,
-		speedGain = p.speed - speedBefore,
-		graceGain = p.grace - graceBefore,
-		speed = p.speed,
-		grace = p.grace,
+		tier = tier,
+		isNew = isNew,
+		gains = gains,
+		heart = heart,
+		lives = p.lives,
 		level = finishedLevel,
 		finished = finished,
 	})
 	if finished then
 		self:_finish(p, now)
 	end
+	return true
+end
+
+-- A power button was pressed.
+function RaceCore:requestPower(id, name, now)
+	local p = self.players[id]
+	local ok, why = self:_canAct(p)
+	if not ok then
+		return false, why
+	end
+	local power = type(name) == "string" and self.config.POWERS[name] or nil
+	if not power or not power.button then
+		return false, "NoSuchPower"
+	end
+	local level = self:powerLevel(p, name)
+	if level < 1 then
+		return false, "PowerNotFound"
+	end
+	if now < (p.cooldowns[name] or 0) then
+		return false, "PowerResting"
+	end
+	local stats = power.levels[level]
+	if name == "Zoom" then
+		p.zoomUntil, p.zoomSpeed = now + stats.seconds, stats.speed
+	elseif name == "Dash" then
+		p.dashUntil, p.dashSpeed = now + stats.seconds, stats.speed
+	elseif name == "Decoy" then
+		if not (p.gift and not p.secured and p.x) then
+			return false, "NothingChasing"
+		end
+		local region = self.layout.regions[p.level]
+		local lx, lz = region.toLocal(p.x, p.z)
+		p.decoy = { x = lx, z = lz, wx = p.x, wz = p.z, untilAt = now + stats.seconds, level = p.level }
+	elseif name == "Freeze" then
+		local deer = self.deer[p.level]
+		if deer.mode == "sleep" then
+			return false, "ReindeerAsleep"
+		end
+		deer.slowUntil = math.max(deer.slowUntil, now + stats.seconds)
+		deer.slowFactor = stats.factor
+	end
+	p.cooldowns[name] = now + stats.cooldown
+	self:_notify(p.id, "PowerUsed", { power = name, seconds = stats.seconds, cooldown = stats.cooldown })
+	self:_touch(now)
 	return true
 end
 
@@ -753,7 +949,7 @@ function RaceCore:_stepRacer(p, now, dt, pos)
 	local lastX, lastZ = p.lastX or pos.x, p.lastZ or pos.z
 	local moved = distance(pos.x, pos.z, lastX, lastZ)
 	if dt > 0 then
-		local limit = config.MAX_SPEED * 1.5
+		local limit = 40
 		local vx = clamp((pos.x - lastX) / dt, -limit, limit)
 		local vz = clamp((pos.z - lastZ) / dt, -limit, limit)
 		p.vx = p.vx * 0.5 + vx * 0.5
@@ -762,78 +958,79 @@ function RaceCore:_stepRacer(p, now, dt, pos)
 	p.x, p.y, p.z = pos.x, pos.y, pos.z
 	p.lastX, p.lastZ = pos.x, pos.z
 
-	if not p.inArena then
-		return
+	-- Where is this racer?
+	local layout = self.layout
+	local inVillage = layout.inVillage(pos.x, pos.z, 0.5)
+	local region = layout.regions[p.level]
+	local lx, lz = region.toLocal(pos.x, pos.z)
+	local wedge = inVillage and 0 or layout.regionAt(pos.x, pos.z)
+	p.inArena = wedge == p.level
+	local groundRegion = wedge > 0 and layout.regions[wedge] or nil
+	if groundRegion then
+		local gx, gz = groundRegion.toLocal(pos.x, pos.z)
+		p.ground = groundRegion.groundFactor(gx, gz)
+	else
+		p.ground = 1
 	end
 
-	local arena = self.layout.arenas[p.level]
-	local lx, lz = pos.x - arena.cx, pos.z - arena.cz
+	if not (p.gift and not p.secured) then
+		return -- nothing to lose: free to roam anywhere
+	end
 
+	-- Carrying a present that is not safe yet.
 	-- movement budget (anti-teleport / gross speed hacks)
-	local speedLimit = p.speed * config.MOVE_SPEED_TOLERANCE + config.MOVE_SPEED_SLACK
+	local speedLimit = self:desiredSpeed(p.id) * config.MOVE_SPEED_TOLERANCE + config.MOVE_SPEED_SLACK
 	p.budget = math.min(config.MOVE_BUDGET_STUDS, p.budget + speedLimit * dt) - moved
 	if p.budget < 0 then
-		self:_eject(p, now, "MovedTooFast")
+		self:_catch(p, now, "MovedTooFast")
 		return
 	end
 
-	local margin = config.ARENA_BOUNDS_MARGIN
-	if math.abs(lx) > arena.halfW + margin or math.abs(lz) > arena.halfD + margin or pos.y < -25 or pos.y > 80 then
-		self:_eject(p, now, "LeftPaddock")
-		return
-	end
-
-	if p.gift and not p.secured and lz >= arena.safeZ then
+	if inVillage then
+		-- Home safe!
 		p.secured = true
 		p.inArena = false
+		p.decoy = nil
+		p.hidden = false
+		p.hideSpot = nil
+		self.deer[p.level].known[p.id] = nil
 		self:_stat(p.id, "Escapes", 1)
 		self:_notify(p.id, "Escaped", { level = p.level })
-		self:_teleport(p, self.layout.bases[p.slot].home, now, self.layout.bases[p.slot].chest)
+		return
 	end
-end
 
--- Moves the reindeer by one small step. Returns true when something was in
--- the way (paddock edge or a prop), which ends a charge.
-function RaceCore:_moveDeer(level, deer, dirX, dirZ, stepLength, steerX, steerZ)
-	local config = self.config
-	local arena = self.layout.arenas[level]
-	local blocked = false
-	local nx = deer.x + dirX * stepLength
-	local nz = deer.z + dirZ * stepLength
-	local reach = config.DEER_RADIUS
-	for _ = 1, 2 do
-		for _, o in ipairs(arena.obstacles) do
-			local ox, oz = nx - o.x, nz - o.z
-			local d = math.sqrt(ox * ox + oz * oz)
-			local minD = o.r + reach
-			if d < minD then
-				blocked = true
-				if d < 1e-4 then
-					ox, oz, d = 1, 0, 1
-				end
-				ox, oz = ox / d, oz / d
-				nx, nz = o.x + ox * minD, o.z + oz * minD
-				if steerX then
-					-- slide around the prop on the side the target is on
-					local tx, tz = -oz, ox
-					if tx * (steerX - nx) + tz * (steerZ - nz) < 0 then
-						tx, tz = -tx, -tz
-					end
-					nx, nz = nx + tx * stepLength * 0.75, nz + tz * stepLength * 0.75
-				end
-			end
+	if not region.inside(lx, lz, config.REGION_BOUNDS_MARGIN) or pos.y < -25 or pos.y > 90 then
+		self:_catch(p, now, "LeftRegion")
+		return
+	end
+
+	-- Hiding places
+	local deer = self.deer[p.level]
+	local spot = region.hideAt(lx, lz)
+	if spot == nil then
+		if p.hidden then
+			self:_notify(p.id, "HideOver", { reason = "Left" })
 		end
+		p.hideSpot, p.hideBlocked, p.hidden = nil, nil, false
+	elseif p.hideSpot ~= spot and p.hideBlocked ~= spot then
+		local far = deer.mode == "sleep" or not deer.known[p.id] or distance(lx, lz, deer.x, deer.z) > config.HIDE_MIN_DISTANCE
+		if far then
+			local seconds = config.LEVELS[p.level].hide or 8
+			p.hideSpot = spot
+			p.hidden = true
+			p.hideUntil = now + seconds
+			self:_notify(p.id, "Hidden", { seconds = seconds })
+		else
+			p.hideBlocked = spot -- it saw you duck in: this spot will not work until you leave it
+			self:_notify(p.id, "HideSeen", {})
+		end
+	elseif p.hidden and now >= p.hideUntil then
+		p.hidden = false
+		p.hideBlocked = spot
+		p.hideSpot = nil
+		deer.known[p.id] = true -- sniffed out!
+		self:_notify(p.id, "HideOver", { reason = "Sniffed" })
 	end
-	local maxX = arena.halfW - 3
-	local minZ = -arena.halfD + 3
-	local maxZ = arena.safeZ - config.DEER_SAFE_MARGIN
-	if nx < -maxX or nx > maxX or nz < minZ or nz > maxZ then
-		blocked = true
-		nx = clamp(nx, -maxX, maxX)
-		nz = clamp(nz, minZ, maxZ)
-	end
-	deer.x, deer.z = nx, nz
-	return blocked
 end
 
 local function face(deer, tx, tz)
@@ -845,66 +1042,233 @@ local function face(deer, tx, tz)
 	return d
 end
 
+-- Moves the reindeer one small step towards a place, finding its way round
+-- walls and scenery. `turn` (radians) bends the step sideways (the "dance").
+function RaceCore:_deerWalk(level, deer, tx, tz, speed, dt, now, turn)
+	local nav = self.layout.regions[level].nav
+	local aimX, aimZ = tx, tz
+	if Nav.clear(nav, "deer", deer.x, deer.z, tx, tz) then
+		deer.path = nil
+	else
+		local path = deer.path
+		if not path or now >= (deer.pathAt or 0) or distance(tx, tz, deer.goalX or tx, deer.goalZ or tz) > 9 then
+			path = Nav.path(nav, "deer", deer.x, deer.z, tx, tz, 5000)
+			deer.path, deer.pathAt, deer.pathIndex = path, now + 0.4, 1
+			deer.goalX, deer.goalZ = tx, tz
+		end
+		if path and #path > 0 then
+			local index = math.min(deer.pathIndex or 1, #path)
+			index = Nav.furthestVisible(nav, "deer", deer.x, deer.z, path, index, 10)
+			local point = path[index]
+			if index < #path and distance(deer.x, deer.z, point.x, point.z) < 1.2 then
+				index = index + 1
+				point = path[index]
+			end
+			deer.pathIndex = index
+			aimX, aimZ = point.x, point.z
+		end
+	end
+	local dx, dz = aimX - deer.x, aimZ - deer.z
+	local d = math.sqrt(dx * dx + dz * dz)
+	if d < 1e-3 then
+		return
+	end
+	dx, dz = dx / d, dz / d
+	if turn and turn ~= 0 then
+		local c, s = math.cos(turn), math.sin(turn)
+		dx, dz = dx * c - dz * s, dx * s + dz * c
+	end
+	local stepLength = math.min(d, speed * dt)
+	local nx, nz = deer.x + dx * stepLength, deer.z + dz * stepLength
+	if Nav.blocked(nav, "deer", nx, nz) then
+		if not Nav.blocked(nav, "deer", nx, deer.z) then
+			nz = deer.z
+		elseif not Nav.blocked(nav, "deer", deer.x, nz) then
+			nx = deer.x
+		else
+			nx, nz = deer.x, deer.z
+		end
+	end
+	deer.x, deer.z = nx, nz
+	deer.hx, deer.hz = dx, dz
+end
+
+-- Telegraph a charge: stop, stomp and lock the dash direction NOW. The lane it
+-- will dash along is shown to players, so stepping aside dodges it.
+function RaceCore:_startCharge(level, deer, tx, tz, vx, vz, now, windup)
+	local config = self.config
+	local charge = config.LEVELS[level].charge
+	local nav = self.layout.regions[level].nav
+	-- Aim where a player who keeps running the same way will be when the dash
+	-- arrives; changing direction is what saves you.
+	local aimX, aimZ = tx, tz
+	for _ = 1, 2 do
+		local t = windup + distance(aimX, aimZ, deer.x, deer.z) / charge.speed
+		aimX, aimZ = tx + vx * t, tz + vz * t
+	end
+	local aimDist = distance(aimX, aimZ, deer.x, deer.z)
+	if aimDist < 1e-3 then
+		aimX, aimZ = deer.x + deer.hx, deer.z + deer.hz
+		aimDist = 1
+	end
+	deer.mode = "windup"
+	deer.modeUntil = now + windup
+	deer.dirX = (aimX - deer.x) / aimDist
+	deer.dirZ = (aimZ - deer.z) / aimDist
+	deer.hx, deer.hz = deer.dirX, deer.dirZ
+	deer.laneX, deer.laneZ = deer.x, deer.z
+	-- The dash stops a little past the spot it aimed at (so a dodged reindeer
+	-- ends up beside or behind the player), or at the first thing in its way.
+	local length = math.min(charge.speed * charge.duration, aimDist + config.CHARGE_OVERSHOOT)
+	local free = 0
+	while free < length do
+		local probe = free + 1.5
+		if Nav.blocked(nav, "deer", deer.x + deer.dirX * probe, deer.z + deer.dirZ * probe) then
+			break
+		end
+		free = probe
+	end
+	deer.laneLength = math.max(2, math.min(length, free))
+	deer.chargeLeft = deer.laneLength
+	deer.path = nil
+end
+
+-- Telegraph a pounce: a ring shows where it will land.
+function RaceCore:_startLeap(level, deer, tx, tz, vx, vz, now)
+	local leap = self.config.LEVELS[level].leap
+	local nav = self.layout.regions[level].nav
+	local t = (leap.windup + leap.air) * 0.8
+	local lx, lz = Nav.nearestFree(nav, "deer", tx + vx * t, tz + vz * t, 8)
+	if not lx then
+		lx, lz = deer.x, deer.z
+	end
+	deer.mode = "leapwind"
+	deer.modeUntil = now + leap.windup
+	deer.leapX, deer.leapZ = lx, lz
+	face(deer, lx, lz)
+	deer.path = nil
+end
+
 function RaceCore:_stepDeer(level, now, dt)
 	local config = self.config
 	local cfg = config.LEVELS[level]
-	local arena = self.layout.arenas[level]
+	local region = self.layout.regions[level]
 	local deer = self.deer[level]
+	local slow = now < deer.slowUntil and deer.slowFactor or 1
 
-	-- Who is carrying an unsecured present in this paddock?
-	local carriers = 0
-	local anyCarrier = nil
+	-- Who is carrying an unsecured present from this region, and does the reindeer know?
+	local known = 0
+	local anyKnown = nil
 	local eligible = {}
 	local nearest = nil
-	for _, p in pairs(self.players) do
-		if p.racing and p.inArena and p.level == level and p.gift and not p.secured and p.alive and p.timeoutUntil == 0 and p.x and not p.pending then
-			carriers = carriers + 1
-			local entry = { p = p, x = p.x - arena.cx, z = p.z - arena.cz }
-			entry.dist = distance(entry.x, entry.z, deer.x, deer.z)
-			anyCarrier = anyCarrier or entry
-			if now - p.carryAt >= p.grace then
-				table.insert(eligible, entry)
-				if not nearest or entry.dist < nearest.dist or (entry.dist == nearest.dist and p.joinSeq < nearest.p.joinSeq) then
-					nearest = entry
+	local lost = nil
+	for id, p in pairs(self.players) do
+		local carrying = p.racing and p.level == level and p.gift and not p.secured and p.alive and p.timeoutUntil == 0 and p.x and not p.pending
+		if not carrying then
+			deer.known[id] = nil
+		else
+			local lx, lz = region.toLocal(p.x, p.z)
+			local entry = { p = p, x = lx, z = lz, dist = distance(lx, lz, deer.x, deer.z) }
+			if p.hidden then
+				if deer.known[id] then
+					deer.known[id] = nil
+					lost = entry
+				end
+			elseif not deer.known[id] then
+				-- a carrier it had lost: does it spot them again?
+				if (deer.mode ~= "sleep" and entry.dist <= cfg.notice) or entry.dist <= config.CATCH_RADIUS + 2 then
+					deer.known[id] = true
+					self:_notify(id, "Spotted", {})
+				end
+			end
+			if deer.known[id] then
+				known = known + 1
+				anyKnown = anyKnown or entry
+				if now - p.carryAt >= p.grace + (p.wakeExtra or 0) then
+					table.insert(eligible, entry)
+					if not nearest or entry.dist < nearest.dist or (entry.dist == nearest.dist and p.joinSeq < nearest.p.joinSeq) then
+						nearest = entry
+					end
 				end
 			end
 		end
 	end
 
-	local function idleMode()
-		return carriers > 0 and "waking" or "return"
+	if lost and known == 0 then
+		deer.lastX, deer.lastZ = lost.x, lost.z
 	end
 
-	if deer.mode == "sleep" and carriers > 0 then
+	-- What it does when there is nobody to chase right now.
+	local function idleMode()
+		if known > 0 then
+			return "waking"
+		elseif deer.lastX then
+			deer.searchX, deer.searchZ = deer.lastX, deer.lastZ
+			deer.lastX, deer.lastZ = nil, nil
+			deer.searchUntil = nil
+			deer.searchGiveUp = now + 7
+			return "search"
+		end
+		return "return"
+	end
+
+	if deer.mode == "sleep" and known > 0 then
 		deer.mode = "waking"
 	end
 
 	if deer.mode == "waking" then
 		if nearest then
 			deer.mode = "chase"
-		elseif carriers == 0 then
-			deer.mode = "return"
+		elseif known == 0 then
+			deer.mode = idleMode()
 		else
-			face(deer, anyCarrier.x, anyCarrier.z)
+			face(deer, anyKnown.x, anyKnown.z)
+		end
+	end
+
+	if deer.mode == "search" then
+		if nearest then
+			deer.mode = "chase"
+		elseif known > 0 then
+			deer.mode = "waking"
+		else
+			local d = distance(deer.x, deer.z, deer.searchX, deer.searchZ)
+			if not deer.searchUntil and d > 8 and now < deer.searchGiveUp then
+				self:_deerWalk(level, deer, deer.searchX, deer.searchZ, cfg.speed * config.DEER_RETURN_FACTOR * slow, dt, now)
+			else
+				-- stands and looks left and right
+				if not deer.searchUntil then
+					deer.searchUntil = now + config.SEARCH_SECONDS
+					deer.lookX, deer.lookZ = deer.hx, deer.hz
+				end
+				local a = math.sin((deer.searchUntil - now) * 2.4) * 1.1
+				local c, s = math.cos(a), math.sin(a)
+				deer.hx, deer.hz = deer.lookX * c - deer.lookZ * s, deer.lookX * s + deer.lookZ * c
+				if now >= deer.searchUntil then
+					deer.searchUntil = nil
+					deer.mode = "return"
+				end
+			end
 		end
 	end
 
 	if deer.mode == "return" then
 		if nearest then
 			deer.mode = "chase"
-		elseif carriers > 0 then
+		elseif known > 0 then
 			deer.mode = "waking"
 		else
-			local home = arena.deerHome
-			local d = face(deer, home.x, home.z)
-			local stepLength = cfg.speed * config.DEER_RETURN_FACTOR * dt
-			if d <= stepLength + 0.05 then
+			local home = region.deerHome
+			local d = distance(deer.x, deer.z, home.x, home.z)
+			local stepLength = cfg.speed * config.DEER_RETURN_FACTOR * slow * dt
+			if d <= stepLength + 0.3 then
 				deer.x, deer.z = home.x, home.z
 				deer.hx, deer.hz = 0, 1
 				deer.mode = "sleep"
 				deer.cooldownUntil = 0
+				deer.path = nil
 			else
-				self:_moveDeer(level, deer, deer.hx, deer.hz, stepLength, home.x, home.z)
+				self:_deerWalk(level, deer, home.x, home.z, cfg.speed * config.DEER_RETURN_FACTOR * slow, dt, now)
 			end
 		end
 	end
@@ -915,92 +1279,191 @@ function RaceCore:_stepDeer(level, now, dt)
 		else
 			local p = nearest.p
 			deer.targetId = p.id
-			-- aim a little ahead of a running player
-			local leadTime = math.min(1.2, (cfg.lead or 0) * nearest.dist / cfg.speed)
-			local aimX = nearest.x + p.vx * leadTime
-			local aimZ = nearest.z + p.vz * leadTime
-			local dx, dz = aimX - deer.x, aimZ - deer.z
-			local d = math.sqrt(dx * dx + dz * dz)
-			if d > 1e-3 then
-				dx, dz = dx / d, dz / d
-				if cfg.sway then
-					local a = math.sin(now * cfg.sway.freq * 2 * math.pi) * cfg.sway.angle
-					-- dancing only when there is room; close in, go straight
-					a = a * clamp((nearest.dist - 6) / 10, 0, 1)
-					local c, s = math.cos(a), math.sin(a)
-					dx, dz = dx * c - dz * s, dx * s + dz * c
-				end
-				deer.hx, deer.hz = dx, dz
-				self:_moveDeer(level, deer, dx, dz, math.min(d, cfg.speed * dt), aimX, aimZ)
+			deer.lastX, deer.lastZ = nearest.x, nearest.z
+			local tx, tz, vx, vz = nearest.x, nearest.z, p.vx, p.vz
+			local decoy = p.decoy
+			if decoy and decoy.level == level and now < decoy.untilAt then
+				tx, tz, vx, vz = decoy.x, decoy.z, 0, 0
+			else
+				decoy = nil
+				-- region coordinates are turned relative to the world: turn the velocity too
+				local ax, az = region.toLocal(p.x + p.vx, p.z + p.vz)
+				vx, vz = ax - nearest.x, az - nearest.z
 			end
-			if cfg.charge and now >= deer.cooldownUntil and nearest.dist <= cfg.charge.range and nearest.dist > 1e-3 then
-				-- Telegraph: stop, stomp and lock the dash direction NOW. The lane
-				-- it will dash along is shown to players, so stepping aside dodges it.
-				deer.mode = "windup"
-				deer.modeUntil = now + cfg.charge.windup
-				-- Aim where a player who keeps running the same way will be when
-				-- the dash arrives; changing direction is what saves you.
-				local charge = cfg.charge
-				local aimX, aimZ = nearest.x, nearest.z
-				for _ = 1, 2 do
-					local t = charge.windup + distance(aimX, aimZ, deer.x, deer.z) / charge.speed
-					aimX = nearest.x + p.vx * t
-					aimZ = math.min(nearest.z + p.vz * t, arena.safeZ - 1)
+			local dist = distance(tx, tz, deer.x, deer.z)
+			if decoy and dist <= config.DECOY_POP_RADIUS then
+				p.decoy = nil
+				deer.mode = "recover"
+				deer.modeUntil = now + config.DECOY_CONFUSED_SECONDS
+				self:_notify(p.id, "DecoyPopped", {})
+			else
+				-- aim a little ahead of a running player, and (sneaky reindeer) at their way home
+				local aimX, aimZ = tx, tz
+				if not decoy then
+					local leadTime = math.min(1.2, (cfg.lead or 0) * dist / cfg.speed)
+					aimX, aimZ = tx + vx * leadTime, tz + vz * leadTime
+					if cfg.cutoff and dist > 8 then
+						-- the tree is at (0, VILLAGE_RADIUS) in region coordinates
+						local hx, hz = 0 - tx, config.VILLAGE_RADIUS - tz
+						local hd = math.sqrt(hx * hx + hz * hz)
+						local ahead = math.min(dist, 30) * cfg.cutoff
+						aimX, aimZ = aimX + hx / hd * ahead, aimZ + hz / hd * ahead
+					end
+					local fx, fz = Nav.nearestFree(region.nav, "deer", aimX, aimZ, 6)
+					if fx then
+						aimX, aimZ = fx, fz
+					else
+						aimX, aimZ = tx, tz
+					end
 				end
-				local aimDist = distance(aimX, aimZ, deer.x, deer.z)
-				if aimDist < 1e-3 then
-					aimX, aimZ, aimDist = nearest.x, nearest.z, nearest.dist
+				local speed = (dist > config.GALLOP_FROM and cfg.gallop or cfg.speed) * slow
+				local turn = 0
+				if cfg.sway then
+					-- dancing only when there is room; close in, go straight
+					turn = math.sin(now * cfg.sway.freq * 2 * math.pi) * cfg.sway.angle * clamp((dist - 6) / 10, 0, 1)
 				end
-				deer.dirX = (aimX - deer.x) / aimDist
-				deer.dirZ = (aimZ - deer.z) / aimDist
-				deer.hx, deer.hz = deer.dirX, deer.dirZ
-				deer.laneX, deer.laneZ = deer.x, deer.z
-				-- The dash stops a little past the spot it aimed at, so a dodged
-				-- reindeer ends up beside or behind the player, never blocking the exit.
-				deer.laneLength = math.min(charge.speed * charge.duration, aimDist + config.CHARGE_OVERSHOOT)
-				deer.chargeLeft = deer.laneLength
+				self:_deerWalk(level, deer, aimX, aimZ, speed, dt, now, turn)
+				dist = distance(tx, tz, deer.x, deer.z)
+
+				-- special moves, always announced first
+				if now >= deer.cooldownUntil and dist > 1e-3 then
+					local canCharge = cfg.charge and dist <= cfg.charge.range and dist > 3 and Nav.clear(region.nav, "deer", deer.x, deer.z, tx, tz)
+					local canLeap = cfg.leap and dist <= cfg.leap.range and dist >= 7
+					if canCharge and canLeap then
+						-- a reindeer with both takes turns
+						if deer.lastSpecial == "charge" then
+							canCharge = false
+						else
+							canLeap = false
+						end
+					end
+					if canCharge then
+						deer.lastSpecial = "charge"
+						deer.second = false
+						deer.again = false
+						self:_startCharge(level, deer, tx, tz, vx, vz, now, cfg.charge.windup)
+					elseif canLeap then
+						deer.lastSpecial = "leap"
+						self:_startLeap(level, deer, tx, tz, vx, vz, now)
+					end
+				end
 			end
 		end
 	elseif deer.mode == "windup" then
-		if carriers == 0 then
-			deer.mode = "return" -- everyone escaped or was caught: no need to dash
+		if known == 0 then
+			deer.mode = idleMode() -- everyone escaped or was caught: no need to dash
 		elseif now >= deer.modeUntil then
 			deer.mode = "charge"
 			deer.modeUntil = now + cfg.charge.duration
 		end
 	elseif deer.mode == "charge" then
-		local stepLength = math.min(cfg.charge.speed * dt, deer.chargeLeft or 0)
-		local blocked = self:_moveDeer(level, deer, deer.dirX, deer.dirZ, stepLength, nil, nil)
+		local stepLength = math.min(cfg.charge.speed * slow * dt, deer.chargeLeft or 0)
+		local nx, nz = deer.x + deer.dirX * stepLength, deer.z + deer.dirZ * stepLength
+		local blocked = Nav.blocked(region.nav, "deer", nx, nz)
+		if not blocked then
+			deer.x, deer.z = nx, nz
+		end
 		deer.chargeLeft = (deer.chargeLeft or 0) - stepLength
 		deer.hx, deer.hz = deer.dirX, deer.dirZ
 		if blocked or deer.chargeLeft <= 0.01 or now >= deer.modeUntil then
 			deer.mode = "recover"
-			deer.modeUntil = now + cfg.charge.recover
-			deer.cooldownUntil = now + cfg.charge.cooldown
+			local again = cfg.charge.again
+			if again and not deer.second and known > 0 then
+				-- lightning strikes twice
+				deer.again = true
+				deer.modeUntil = now + again.pause
+			else
+				deer.again = false
+				deer.second = false
+				deer.modeUntil = now + cfg.charge.recover
+				deer.cooldownUntil = now + cfg.charge.cooldown
+			end
+		end
+	elseif deer.mode == "leapwind" then
+		if known == 0 then
+			deer.mode = idleMode()
+		elseif now >= deer.modeUntil then
+			deer.mode = "leap"
+			deer.leapFromX, deer.leapFromZ = deer.x, deer.z
+			deer.leapStart = now
+			deer.modeUntil = now + cfg.leap.air
+		end
+	elseif deer.mode == "leap" then
+		local t = clamp((now - deer.leapStart) / cfg.leap.air, 0, 1)
+		deer.x = deer.leapFromX + (deer.leapX - deer.leapFromX) * t
+		deer.z = deer.leapFromZ + (deer.leapZ - deer.leapFromZ) * t
+		deer.height = math.sin(t * math.pi) * 7
+		if t >= 1 then
+			deer.height = 0
+			deer.mode = "recover"
+			deer.modeUntil = now + cfg.leap.recover
+			deer.cooldownUntil = now + cfg.leap.cooldown
+			-- anybody still inside the ring is caught
+			for _, entry in ipairs(eligible) do
+				local p = entry.p
+				if p.gift and not p.secured and not p.decoy and distance(entry.x, entry.z, deer.x, deer.z) <= cfg.leap.radius then
+					self:_reindeerCatch(p, deer, now, level, "leap")
+				end
+			end
 		end
 	elseif deer.mode == "recover" then
 		if now >= deer.modeUntil then
-			deer.mode = nearest and "chase" or idleMode()
+			if deer.again and nearest then
+				deer.again = false
+				deer.second = true
+				local p = nearest.p
+				local ax, az = region.toLocal(p.x + p.vx, p.z + p.vz)
+				self:_startCharge(level, deer, nearest.x, nearest.z, ax - nearest.x, az - nearest.z, now, cfg.charge.again.windup)
+			else
+				if deer.again then
+					deer.again = false
+					deer.cooldownUntil = now + cfg.charge.cooldown
+				end
+				deer.mode = nearest and "chase" or idleMode()
+			end
 		end
 	end
 
-	-- Catch anybody eligible who is within reach (not while the reindeer rests).
+	-- Catch anybody eligible who is within reach (not while it rests or is in the air).
 	if deer.mode == "chase" or deer.mode == "windup" or deer.mode == "charge" then
-		local caught = nil
 		for _, entry in ipairs(eligible) do
-			if distance(entry.x, entry.z, deer.x, deer.z) <= config.CATCH_RADIUS then
-				caught = caught or {}
-				table.insert(caught, entry.p)
+			local p = entry.p
+			local reach = distance(entry.x, entry.z, deer.x, deer.z)
+			if reach > config.CATCH_RADIUS and reach < config.CATCH_RADIUS + 8 then
+				reach = reach - region.perch(entry.x, entry.z) -- climbing on the scenery is no escape
 			end
-		end
-		if caught then
-			for _, p in ipairs(caught) do
-				if p.gift and not p.secured then
-					-- kept for tuning and tests: how the catch happened
-					p.lastCatchInfo = { mode = deer.mode, after = now - p.carryAt, z = p.z - arena.cz }
-					self:_catch(p, now, "Reindeer")
+			if p.gift and not p.secured and not p.decoy and reach <= config.CATCH_RADIUS then
+				self:_reindeerCatch(p, deer, now, level)
+				if deer.mode == "recover" then
+					break -- a shield stopped it
 				end
 			end
+		end
+	end
+end
+
+-- Presents that were opened come back somewhere else.
+function RaceCore:_stepReturns(now)
+	local i = 1
+	while i <= #self.returns do
+		local entry = self.returns[i]
+		if now >= entry.at then
+			table.remove(self.returns, i)
+			local free = {}
+			for _, gift in ipairs(self.gifts[entry.level]) do
+				if gift.tier == entry.tier and not gift.out and gift.owner == nil and gift.index ~= entry.skip then
+					table.insert(free, gift)
+				end
+			end
+			if #free == 0 then
+				free = { self.gifts[entry.level][entry.skip] } -- nowhere else to put it
+			end
+			if #free > 0 then
+				local pick = free[clamp(1 + math.floor(self.spawnRandom() * #free), 1, #free)]
+				pick.out = true
+			end
+		else
+			i = i + 1
 		end
 	end
 end
@@ -1013,6 +1476,7 @@ end
 function RaceCore:step(now, dt, positions)
 	dt = clamp(dt or 0, 0, 0.25)
 	positions = positions or {}
+	self.clock = now
 	local count = self:playerCount()
 
 	if self.phase == "Waiting" then
@@ -1129,12 +1593,34 @@ function RaceCore:step(now, dt, positions)
 		end
 	end
 
+	self:_stepReturns(now)
+
+	-- Decoys run out by themselves.
+	for _, p in ipairs(racers) do
+		if p.decoy and now >= p.decoy.untilAt then
+			p.decoy = nil
+		end
+	end
+
 	-- Reindeer move in small sub-steps so a fast charge can never tunnel past a player.
+	-- A reindeer that is asleep with nobody to chase costs nothing.
 	local steps = math.max(1, math.ceil(dt / (1 / 30)))
 	local h = dt / steps
-	for level in ipairs(self.layout.arenas) do
-		for i = 1, steps do
-			self:_stepDeer(level, now - dt + h * i, h)
+	for level in ipairs(self.layout.regions) do
+		local deer = self.deer[level]
+		local busy = deer.mode ~= "sleep"
+		if not busy then
+			for _, p in ipairs(racers) do
+				if p.level == level and p.gift and not p.secured then
+					busy = true
+					break
+				end
+			end
+		end
+		if busy then
+			for i = 1, steps do
+				self:_stepDeer(level, now - dt + h * i, h)
+			end
 		end
 	end
 end
@@ -1180,18 +1666,33 @@ end
 
 -- Read-only views for the server script ---------------------------------------
 
-function RaceCore:desiredSpeed(id)
+-- How fast should this player's character run right now? Returns speed, frozen.
+function RaceCore:desiredSpeed(id, now)
+	local config = self.config
 	local p = self.players[id]
 	if not p then
-		return self.config.LOBBY_SPEED, false
+		return config.LOBBY_SPEED, false
 	end
-	if self.phase == "Racing" and p.racing then
-		if p.timeoutUntil > 0 then
-			return 0, true -- frozen
-		end
-		return p.speed, false
+	if not (self.phase == "Racing" and p.racing) then
+		return config.LOBBY_SPEED, false
 	end
-	return self.config.LOBBY_SPEED, false
+	if p.timeoutUntil > 0 then
+		return 0, true -- frozen
+	end
+	now = now or self.clock or 0
+	local speed = p.speed
+	if not (p.gift and not p.secured) then
+		-- nothing to lose: travel quickly
+		local trail = self:powerLevel(p, "Trail")
+		speed = math.max(speed, config.TRAVEL_SPEED) + (trail > 0 and config.POWERS.Trail.levels[trail].speed or 0)
+	end
+	if now < p.zoomUntil then
+		speed = speed + p.zoomSpeed
+	end
+	if now < p.dashUntil then
+		speed = speed + p.dashSpeed
+	end
+	return speed * (p.ground or 1), false
 end
 
 function RaceCore:carryState(id)
@@ -1202,7 +1703,7 @@ function RaceCore:carryState(id)
 	return p.secured and "Secured" or "Carrying"
 end
 
--- What should this player do next? (drives the on-screen hint)
+-- What should this player do next? (drives the on-screen hint and the arrow)
 function RaceCore:objective(id)
 	local p = self.players[id]
 	if not p then
@@ -1225,12 +1726,12 @@ function RaceCore:objective(id)
 		return "OpenPresent"
 	end
 	if p.gift then
-		return "Run"
+		return p.hidden and "Hiding" or "Run"
 	end
 	if p.inArena then
 		return "GrabPresent"
 	end
-	return "UseGate"
+	return "GoToRegion"
 end
 
 return RaceCore

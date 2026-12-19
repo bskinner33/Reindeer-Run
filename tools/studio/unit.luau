@@ -14,13 +14,13 @@ for _, line in ipairs(summary.lines) do
 	print("RR_LINE " .. line)
 end
 local okBalance, balance = pcall(function()
-	return require(tests:WaitForChild("BalanceReport")).run()
+	return require(tests:WaitForChild("BotSim")).report()
 end)
 if okBalance then
 	for _, line in ipairs(balance) do
 		print("RR_LINE " .. line)
 	end
 else
-	print("RR_LINE BALANCE report failed: " .. tostring(balance))
+	print("RR_LINE DIFFICULTY report failed: " .. tostring(balance))
 end
 print("RR_RESULT " .. HttpService:JSONEncode({ passed = summary.passed, failed = summary.failed }))

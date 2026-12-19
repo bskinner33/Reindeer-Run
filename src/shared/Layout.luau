@@ -4,21 +4,27 @@
 	Both the rule engine (server/RaceCore) and the world builder use the numbers
 	produced here, so "where things are" has exactly one source of truth.
 
+	The world is round. The village (the safe zone) is a circle round the big
+	tree at (0, 0). Around it, one wedge-shaped region per reindeer, side by
+	side all the way round, each starting at the village edge.
+
 	Conventions
 	  * World Y is up; all ground surfaces are at y = 0.
-	  * Paddocks (arenas) are axis aligned. Paddock-local coordinates are
-	    (lx, lz) relative to the paddock centre: -z is the far (north) end
-	    where the reindeer sleeps, +z is the entrance; the safe line is at
-	    lz = safeZ.
-	  * Bases sit on a ring around the village tree, rotated to face it.
+	  * Every region has its own coordinates (x, z): the origin is the middle of
+	    the region's mouth on the village edge, +z points back at the tree,
+	    -z points out into the region. A region reaches from z = 0 to z = -depth.
+	  * Workshops (bases) stand on a ring inside the village and face outwards.
 	    A base-local offset (lx, lz) maps to the world exactly like
 	    CFrame.new(x, 0, z) * CFrame.Angles(0, yaw, 0) does, with local +z
 	    pointing away from the tree.
 ]]
 
+local Nav = require(script.Parent:WaitForChild("Nav"))
+local Regions = require(script.Parent:WaitForChild("Regions"))
+
 local Layout = {}
 
--- Small deterministic generator so every server builds identical paddocks.
+-- Small deterministic generator so every server builds identical regions.
 local function lcg(seed)
 	local state = seed % 2147483647
 	if state <= 0 then
@@ -40,50 +46,326 @@ local OBSTACLE_RADIUS = {
 	lantern = 1.4,
 	crystal = 2.2,
 	giftbox = 2.6,
+	haybale = 2.8,
+	lollipop = 1.6,
+	boulder = 4.0,
+	mushroom = 2.2,
+	stalagmite = 2.4,
+	icerock = 3.0,
+	starpost = 1.5,
 }
 
-local function buildObstacles(levelIndex, level, config, deerHome, gifts)
-	local rand = lcg(7919 * levelIndex + 104729)
-	local halfW = config.ARENA_HALF_WIDTH
-	local halfD = config.ARENA_HALF_DEPTH
-	local obstacles = {}
+local function hypot(x, z)
+	return math.sqrt(x * x + z * z)
+end
+
+-- Distance from a point to a rectangle { x, z, hl, ht, dx, dz } (0 inside it).
+local function rectDistance(rect, px, pz)
+	local rx, rz = px - rect.x, pz - rect.z
+	local along = math.abs(rx * rect.dx + rz * rect.dz) - rect.hl
+	local across = math.abs(-rx * rect.dz + rz * rect.dx) - rect.ht
+	return hypot(math.max(along, 0), math.max(across, 0))
+end
+Layout.rectDistance = rectDistance
+
+local function buildRegion(config, layout, index, level, count)
+	local theme = Regions.THEMES[level.theme] or Regions.THEMES.meadow
+	local R0 = config.VILLAGE_RADIUS
+	local alpha = math.pi / count
+	local tanA = math.tan(alpha)
+	local border = config.REGION_BORDER
+	local depth = level.depth
+	local theta = (index - 1) * 2 * alpha
+	local yaw = theta + math.pi
+	local exX, exZ = math.cos(yaw), -math.sin(yaw)
+	local ezX, ezZ = math.sin(yaw), math.cos(yaw)
+	local ox, oz = R0 * math.sin(theta), R0 * math.cos(theta)
+
+	local region = {
+		index = index,
+		theme = level.theme,
+		spec = theme,
+		angle = theta,
+		yaw = yaw,
+		depth = depth,
+		ox = ox,
+		oz = oz,
+		tan = tanA,
+		border = border,
+	}
+
+	function region.toWorld(lx, ly, lz)
+		return { x = ox + lx * exX + lz * ezX, y = ly, z = oz + lx * exZ + lz * ezZ }
+	end
+	function region.toLocal(x, z)
+		local rx, rz = x - ox, z - oz
+		return rx * exX + rz * exZ, rx * ezX + rz * ezZ
+	end
+	-- Half the width of the wedge at a given z, measured to the middle of the border.
+	function region.halfWidth(lz)
+		return (R0 - lz) * tanA
+	end
+	-- Is a point (region coordinates) inside the region, give or take `margin`?
+	function region.inside(lx, lz, margin)
+		margin = margin or 0
+		if lz < -depth - margin then
+			return false
+		end
+		if math.abs(lx) > region.halfWidth(lz) + margin then
+			return false
+		end
+		return hypot(lx, R0 - lz) >= R0 - margin
+	end
+	-- (u, v) -> region coordinates. See shared/Regions.
+	local function at(u, v, toBorder)
+		local lz = -v * depth
+		local half = region.halfWidth(lz)
+		if toBorder then
+			return u * (half + 1), lz
+		end
+		return u * (half - border) * 0.9, lz
+	end
+	region.at = at
+
+	local denX, denZ = at(theme.den[1], theme.den[2])
+	region.deerHome = { x = denX, z = denZ }
+	region.mouth = region.toWorld(0, 0, 0)
+	-- where somebody who was caught is put down: just inside the village
+	function region.camp(slot)
+		local offset = ((slot or 1) - (config.MAX_RACERS + 1) / 2) * 4
+		return region.toWorld(offset, layout.spawnHeight, 9)
+	end
+
+	-- Walls ------------------------------------------------------------------
+	region.walls = {} -- rectangles; .solid for everybody, .crawl = reindeer only
+	region.gaps = {} -- for the scenery: bridges, gates, hollow logs
+	local function addRect(x1, z1, x2, z2, half, kind, flags)
+		local dx, dz = x2 - x1, z2 - z1
+		local length = hypot(dx, dz)
+		if length < 0.5 then
+			return nil
+		end
+		local rect = { x = (x1 + x2) / 2, z = (z1 + z2) / 2, hl = length / 2, ht = half, dx = dx / length, dz = dz / length, kind = kind }
+		for key, value in pairs(flags) do
+			rect[key] = value
+		end
+		table.insert(region.walls, rect)
+		return rect
+	end
+	for _, wall in ipairs(theme.walls or {}) do
+		local ax, az = at(wall[1], wall[2], true)
+		local bx, bz = at(wall[3], wall[4], true)
+		local kind = wall[5]
+		local half = Regions.WALL_HALF[kind] or 1.5
+		local length = hypot(bx - ax, bz - az)
+		local dx, dz = (bx - ax) / length, (bz - az) / length
+		local gaps = {}
+		for _, gap in ipairs(wall[6] or {}) do
+			local width = gap[2] == "crawl" and Regions.CRAWL_GAP or Regions.OPEN_GAP
+			table.insert(gaps, { from = gap[1] * length - width / 2, to = gap[1] * length + width / 2, crawl = gap[2] == "crawl" })
+		end
+		table.sort(gaps, function(a, b)
+			return a.from < b.from
+		end)
+		local cursor = 0
+		for _, gap in ipairs(gaps) do
+			if gap.from > cursor then
+				addRect(ax + dx * cursor, az + dz * cursor, ax + dx * gap.from, az + dz * gap.from, half, kind, { solid = true })
+			end
+			local mid = (gap.from + gap.to) / 2
+			local info = { x = ax + dx * mid, z = az + dz * mid, dx = dx, dz = dz, width = gap.to - gap.from, crawl = gap.crawl, kind = kind, half = half }
+			table.insert(region.gaps, info)
+			if gap.crawl then
+				addRect(ax + dx * gap.from, az + dz * gap.from, ax + dx * gap.to, az + dz * gap.to, half, kind, { crawl = true })
+			end
+			cursor = gap.to
+		end
+		if cursor < length then
+			addRect(ax + dx * cursor, az + dz * cursor, bx, bz, half, kind, { solid = true })
+		end
+	end
+	for _, block in ipairs(theme.blocks or {}) do
+		local bx, bz = at(block[1], block[2])
+		local turn = math.rad(block[5] or 0)
+		local dx, dz = math.cos(turn), math.sin(turn)
+		local half = block[3] / 2
+		addRect(bx - dx * half, bz - dz * half, bx + dx * half, bz + dz * half, block[4] / 2, block[6] or "house", { solid = true, block = true })
+	end
+
+	-- Places ------------------------------------------------------------------
+	region.hides = {}
+	for _, hide in ipairs(theme.hides or {}) do
+		local hx, hz = at(hide[1], hide[2])
+		table.insert(region.hides, { x = hx, z = hz })
+	end
+	region.drifts = {}
+	for _, drift in ipairs(theme.drifts or {}) do
+		local x, z = at(drift[1], drift[2])
+		table.insert(region.drifts, { x = x, z = z, r = drift[3] })
+	end
+	region.slides = {}
+	for _, slide in ipairs(theme.slides or {}) do
+		local x, z = at(slide[1], slide[2])
+		table.insert(region.slides, { x = x, z = z, r = slide[3] })
+	end
+	region.gifts = {}
+	for _, gift in ipairs(theme.gifts or {}) do
+		local x, z = at(gift[1], gift[2])
+		local world = region.toWorld(x, 0, z)
+		table.insert(region.gifts, { x = x, z = z, wx = world.x, wz = world.z, tier = gift[3] or "green" })
+	end
+
+	-- Solid scenery: landmarks first, then loose props wherever there is room.
+	region.obstacles = {}
+	for _, mark in ipairs(theme.marks or {}) do
+		local x, z = at(mark[1], mark[2])
+		table.insert(region.obstacles, { x = x, z = z, r = mark[4] or 5, kind = mark[3], mark = true, spin = 0 })
+	end
+	local scatter = theme.scatter or { count = 0, kinds = {} }
+	local rand = lcg(7919 * index + 104729)
 	local attempts = 0
-	while #obstacles < level.obstacles and attempts < 600 do
+	local placed = 0
+	while placed < scatter.count and attempts < 2500 do
 		attempts = attempts + 1
-		local kind = level.kinds[1 + math.floor(rand() * #level.kinds)]
+		local kind = scatter.kinds[1 + math.floor(rand() * #scatter.kinds)]
 		local r = OBSTACLE_RADIUS[kind] or 2.5
-		local x = (rand() * 2 - 1) * (halfW - 10)
-		-- keep the safe strip and the paddock entrance completely clear
-		local z = -halfD + 8 + rand() * (config.ARENA_SAFE_Z - 10 - (-halfD + 8))
-		local ok = true
-		local dx, dz = x - deerHome.x, z - deerHome.z
-		if math.sqrt(dx * dx + dz * dz) < r + 9 then
+		local x, z = at(rand() * 2 - 1, 0.07 + rand() * 0.9)
+		local ok = math.abs(x) < region.halfWidth(z) - border - r - 3
+		if ok and hypot(x - denX, z - denZ) < r + 10 then
 			ok = false
 		end
 		if ok then
-			for _, g in ipairs(gifts) do
-				local gx, gz = x - g.x, z - g.z
-				if math.sqrt(gx * gx + gz * gz) < r + 7 then
+			for _, g in ipairs(region.gifts) do
+				if hypot(x - g.x, z - g.z) < r + 6.5 then
 					ok = false
 					break
 				end
 			end
 		end
 		if ok then
-			for _, o in ipairs(obstacles) do
-				local ox, oz = x - o.x, z - o.z
+			for _, h in ipairs(region.hides) do
+				if hypot(x - h.x, z - h.z) < r + config.HIDE_RADIUS + 3 then
+					ok = false
+					break
+				end
+			end
+		end
+		if ok then
+			for _, gap in ipairs(region.gaps) do
+				if hypot(x - gap.x, z - gap.z) < r + gap.width / 2 + 7 then
+					ok = false
+					break
+				end
+			end
+		end
+		if ok then
+			for _, rect in ipairs(region.walls) do
+				if rectDistance(rect, x, z) < r + 5.5 then
+					ok = false
+					break
+				end
+			end
+		end
+		if ok then
+			for _, o in ipairs(region.obstacles) do
 				-- wide gaps: players and the reindeer must always fit between props
-				if math.sqrt(ox * ox + oz * oz) < r + o.r + 9 then
+				if hypot(x - o.x, z - o.z) < r + o.r + 8 then
 					ok = false
 					break
 				end
 			end
 		end
 		if ok then
-			table.insert(obstacles, { x = x, z = z, r = r, kind = kind, spin = rand() * 6.283 })
+			placed = placed + 1
+			table.insert(region.obstacles, { x = x, z = z, r = r, kind = kind, spin = rand() * 6.283 })
 		end
 	end
-	return obstacles
+
+	-- The map of squares the reindeer (and test players) find their way on.
+	local cell = config.NAV_CELL
+	local widest = region.halfWidth(-depth) + 2
+	local nav = Nav.new(-widest, -depth - 2, widest, 15, cell) -- reaches a little way into the village
+	local deerPad, playerPad = config.DEER_RADIUS, 1.1
+	for iz = 0, nav.nz - 1 do
+		for ix = 0, nav.nx - 1 do
+			local i = iz * nav.nx + ix + 1
+			local cx, cz = nav.minX + (ix + 0.5) * cell, nav.minZ + (iz + 0.5) * cell
+			local half = region.halfWidth(cz) - border
+			local fromTree = hypot(cx, R0 - cz)
+			nav.deer[i] = cz < -depth + deerPad + 1 or math.abs(cx) > half - deerPad or fromTree < R0 + config.DEER_SAFE_MARGIN
+			nav.player[i] = cz < -depth + playerPad + 1 or math.abs(cx) > half - playerPad
+		end
+	end
+	local function mark(layer, minX, maxX, minZ, maxZ, test)
+		local ix0 = math.max(0, math.floor((minX - nav.minX) / cell))
+		local ix1 = math.min(nav.nx - 1, math.floor((maxX - nav.minX) / cell))
+		local iz0 = math.max(0, math.floor((minZ - nav.minZ) / cell))
+		local iz1 = math.min(nav.nz - 1, math.floor((maxZ - nav.minZ) / cell))
+		for iz = iz0, iz1 do
+			for ix = ix0, ix1 do
+				if test(nav.minX + (ix + 0.5) * cell, nav.minZ + (iz + 0.5) * cell) then
+					layer[iz * nav.nx + ix + 1] = true
+				end
+			end
+		end
+	end
+	for _, o in ipairs(region.obstacles) do
+		for layerName, pad in pairs({ deer = deerPad, player = playerPad }) do
+			local reach = o.r + pad
+			mark(nav[layerName], o.x - reach, o.x + reach, o.z - reach, o.z + reach, function(px, pz)
+				return hypot(px - o.x, pz - o.z) < reach
+			end)
+		end
+	end
+	for _, rect in ipairs(region.walls) do
+		local reachX = math.abs(rect.dx) * rect.hl + math.abs(rect.dz) * rect.ht
+		local reachZ = math.abs(rect.dz) * rect.hl + math.abs(rect.dx) * rect.ht
+		for layerName, pad in pairs({ deer = deerPad, player = playerPad }) do
+			if rect.solid or layerName == "deer" then
+				mark(nav[layerName], rect.x - reachX - pad, rect.x + reachX + pad, rect.z - reachZ - pad, rect.z + reachZ + pad, function(px, pz)
+					return rectDistance(rect, px, pz) < pad
+				end)
+			end
+		end
+	end
+	region.nav = nav
+
+	-- How fast the ground lets a PLAYER run here (deep snow, smooth ice).
+	function region.groundFactor(lx, lz)
+		for _, drift in ipairs(region.drifts) do
+			if hypot(lx - drift.x, lz - drift.z) <= drift.r then
+				return config.DRIFT_FACTOR
+			end
+		end
+		for _, slide in ipairs(region.slides) do
+			if hypot(lx - slide.x, lz - slide.z) <= slide.r then
+				return config.SLIDE_FACTOR
+			end
+		end
+		return 1
+	end
+	-- Standing on top of a piece of scenery would put you where a reindeer
+	-- cannot walk. How much further it may reach to catch somebody there.
+	function region.perch(lx, lz)
+		for _, o in ipairs(region.obstacles) do
+			local d = hypot(lx - o.x, lz - o.z)
+			if d < o.r + 0.5 then
+				return o.r + config.DEER_RADIUS + 1 - d
+			end
+		end
+		return 0
+	end
+	-- Index of the hiding place a point is in, or nil.
+	function region.hideAt(lx, lz)
+		for i, hide in ipairs(region.hides) do
+			if hypot(lx - hide.x, lz - hide.z) <= config.HIDE_RADIUS then
+				return i
+			end
+		end
+		return nil
+	end
+
+	return region
 end
 
 function Layout.build(config)
@@ -91,88 +373,88 @@ function Layout.build(config)
 
 	layout.groundY = 0
 	layout.spawnHeight = 3.2 -- HumanoidRootPart height above the ground when placed
+	local R0 = config.VILLAGE_RADIUS
 
 	-- Village ------------------------------------------------------------
 	layout.village = {
-		radius = config.VILLAGE_RADIUS,
+		radius = R0,
 		tree = { x = 0, z = 0 },
-		podium = { x = 0, y = 4.2 + layout.spawnHeight, z = 18 },
+		podium = { x = 0, y = 4.2 + layout.spawnHeight, z = 21 },
 	}
 
 	-- Lobby standing spots: a ring around the tree so players never stack.
 	function layout.lobbySpot(index)
-		local n = 8
+		local n = 10
 		local a = (((index - 1) % n) + 0.5) / n * math.pi * 2
-		return { x = math.sin(a) * 29, y = layout.spawnHeight + 0.2, z = math.cos(a) * 29 }
+		return { x = math.sin(a) * 31, y = layout.spawnHeight + 0.2, z = math.cos(a) * 31 }
+	end
+
+	function layout.inVillage(x, z, margin)
+		local r = R0 - (margin or 0)
+		return x * x + z * z <= r * r
 	end
 
 	-- Bases --------------------------------------------------------------
 	layout.bases = {}
 	local n = config.MAX_RACERS
 	for i = 1, n do
-		local angle = math.pi / 4 + (i - 1) * (2 * math.pi / n)
+		local angle = (i - 0.5) * (2 * math.pi / n)
 		local bx = math.sin(angle) * config.BASE_RING_RADIUS
 		local bz = math.cos(angle) * config.BASE_RING_RADIUS
 		local yaw = math.atan2(bx, bz)
 		local cosY, sinY = math.cos(yaw), math.sin(yaw)
-		local base = { index = i, x = bx, z = bz, yaw = yaw, size = config.BASE_SIZE }
+		local base = { index = i, x = bx, z = bz, yaw = yaw, angle = angle, size = config.BASE_SIZE }
 		local function toWorld(lx, ly, lz)
 			return { x = bx + lx * cosY + lz * sinY, y = ly, z = bz - lx * sinY + lz * cosY }
 		end
 		base.toWorld = toWorld
-		base.home = toWorld(0, layout.spawnHeight, -5) -- where the owner is placed
-		base.gate = toWorld(-8, 3, 3) -- travel gate (left of the workshop)
-		base.chest = toWorld(8, 2, 3) -- toy chest (right of the workshop)
+		base.home = toWorld(-3, layout.spawnHeight, 12) -- where the owner is placed (outer side)
+		base.chest = toWorld(5.5, 2, 6) -- toy chest, on the outer side so it is on the way home
 		base.color = config.BASE_COLORS[((i - 1) % #config.BASE_COLORS) + 1]
 		base.colorName = config.BASE_COLOR_NAMES[((i - 1) % #config.BASE_COLOR_NAMES) + 1]
 		layout.bases[i] = base
 	end
 
-	-- Paddocks -------------------------------------------------------------
-	layout.arenas = {}
-	local levelCount = #config.LEVELS
+	-- Regions ---------------------------------------------------------------
+	layout.regions = {}
+	local count = #config.LEVELS
+	local alpha = math.pi / count
 	for i, level in ipairs(config.LEVELS) do
-		local arena = {
-			index = i,
-			cx = (i - (levelCount + 1) / 2) * config.ARENA_SPACING,
-			cz = config.ARENA_ROW_Z,
-			halfW = config.ARENA_HALF_WIDTH,
-			halfD = config.ARENA_HALF_DEPTH,
-			safeZ = config.ARENA_SAFE_Z,
-			entryZ = config.ARENA_ENTRY_Z,
-		}
-		arena.deerHome = { x = 0, z = level.deerZ }
+		layout.regions[i] = buildRegion(config, layout, i, level, count)
+	end
+	layout.arenas = layout.regions -- the old name, still used here and there
 
-		-- Presents: two "daring" ones right beside the sleeping reindeer (short
-		-- trip, risky) and two "careful" ones far behind it (long trip, safer).
-		-- Extra spots are only used if MAX_RACERS is raised above four.
-		local dz = level.deerZ
-		local spots = {
-			{ x = -7, z = dz + 1, daring = true },
-			{ x = 7, z = dz + 1, daring = true },
-			{ x = -25, z = dz - 20 },
-			{ x = 25, z = dz - 20 },
-			{ x = -32, z = dz - 6 },
-			{ x = 32, z = dz - 6 },
-			{ x = -12, z = dz - 24 },
-			{ x = 12, z = dz - 24 },
-		}
-		arena.gifts = {}
-		for j = 1, math.min(#spots, math.max(4, config.MAX_RACERS)) do
-			arena.gifts[j] = spots[j]
+	-- Which region's wedge is this world point in? (only the direction counts)
+	function layout.regionAt(x, z)
+		local angle = math.atan2(x, z)
+		return math.floor((angle + alpha) / (2 * alpha)) % count + 1
+	end
+
+	-- A walking route between two places that keeps to the ring road instead
+	-- of cutting through the workshops and the big tree. Returns a list of
+	-- { x, z } points ending at the destination.
+	function layout.route(fromX, fromZ, toX, toZ)
+		local ring = config.RING_ROAD_RADIUS
+		local dx, dz = toX - fromX, toZ - fromZ
+		local lengthSq = dx * dx + dz * dz
+		local closest = math.huge
+		if lengthSq > 1e-6 then
+			local t = math.clamp(-(fromX * dx + fromZ * dz) / lengthSq, 0, 1)
+			closest = hypot(fromX + dx * t, fromZ + dz * t)
 		end
-
-		arena.obstacles = buildObstacles(i, level, config, arena.deerHome, arena.gifts)
-
-		function arena.toWorld(lx, ly, lz)
-			return { x = arena.cx + lx, y = ly, z = arena.cz + lz }
+		local points = {}
+		local a1, a2 = math.atan2(fromX, fromZ), math.atan2(toX, toZ)
+		local turn = (a2 - a1 + math.pi) % (2 * math.pi) - math.pi
+		-- (a place that is nearly straight out from here, or in from here, is walked to directly)
+		if closest < ring - 8 and math.abs(turn) > math.rad(24) then
+			local steps = math.max(1, math.ceil(math.abs(turn) / math.rad(18)))
+			for s = 0, steps do
+				local a = a1 + turn * s / steps
+				table.insert(points, { x = math.sin(a) * ring, z = math.cos(a) * ring })
+			end
 		end
-		function arena.entry(slot)
-			local offset = ((slot or 1) - (config.MAX_RACERS + 1) / 2) * 7
-			return { x = arena.cx + offset, y = layout.spawnHeight, z = arena.cz + arena.entryZ }
-		end
-
-		layout.arenas[i] = arena
+		table.insert(points, { x = toX, z = toZ })
+		return points
 	end
 
 	return layout
