@@ -151,7 +151,7 @@ local BOARD_WIDTH = 258
 -- Pop-up messages ("Got it! RUN!") use the middle of the screen, between the
 -- space kept for chat on the left and the standings on the right.
 local TOAST_HEIGHT = 132
-local toastWidth = 760
+local toastWidth, toastHeight = 760, TOAST_HEIGHT
 local toast = nil
 task.spawn(function()
 	local ok = pcall(function()
@@ -179,16 +179,23 @@ local function updateScale()
 	-- (19) stays about 11 pixels tall; the tallest panel (470) still fits a
 	-- 360-pixel-high phone.
 	local scale = math.clamp((usable.Y + 58) / 760, 0.6, 1.35)
+	-- a phone only 338 pixels high leaves 280 under Roblox's top bar: a touch
+	-- smaller there, so that the tallest panel is not cut off (text stays above 11)
+	scale = math.min(scale, math.max(0.585, (usable.Y - 2) / 470))
 	-- narrow screens: the banner must stay clear of the chat window on its left
 	-- (40% of the width, narrowed as above) and of the standings on its right
 	local roomForBanner = usable.X * (0.5 - 0.4 * CHAT_WIDTH_SCALE) - 14
 	scale = math.min(scale, math.max(0.45, roomForBanner / (BANNER_WIDTH / 2)))
 	uiScale.Scale = scale
 	toastWidth = math.clamp(usable.X / scale - 2 * (BOARD_WIDTH + 26), 360, 760)
+	-- on a very short phone the message is squeezed between the warning line
+	-- (ends at 196) and the hearts-and-powers strip (starts 160 above the bottom)
+	local rootHeight = usable.Y / scale
+	toastHeight = math.clamp(rootHeight - 160 - 204 - 6, 64, TOAST_HEIGHT)
 	if toast then
-		toast.Size = UDim2.fromOffset(toastWidth, TOAST_HEIGHT)
+		toast.Size = UDim2.fromOffset(toastWidth, toastHeight)
 		-- in the middle of a tall screen; on a short one, just below the warning line
-		toast.Position = UDim2.new(0.5, 0, 0, math.max(0.42 * usable.Y / scale, 204 + TOAST_HEIGHT / 2))
+		toast.Position = UDim2.new(0.5, 0, 0, math.max(0.42 * rootHeight, 204 + toastHeight / 2))
 	end
 	-- a scaled frame needs to be larger so that it still covers the screen
 	if box then
@@ -382,8 +389,8 @@ local function showToast(message, color, seconds)
 	toast.TextColor3 = color or SNOW
 	toast.TextTransparency = 0
 	toast.TextStrokeTransparency = 0.1
-	toast.Size = UDim2.fromOffset(toastWidth * 0.8, TOAST_HEIGHT * 0.8)
-	TweenService:Create(toast, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(toastWidth, TOAST_HEIGHT) }):Play()
+	toast.Size = UDim2.fromOffset(toastWidth * 0.8, toastHeight * 0.8)
+	TweenService:Create(toast, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(toastWidth, toastHeight) }):Play()
 	task.delay(seconds or 2.2, function()
 		if token == toastToken then
 			TweenService:Create(toast, TweenInfo.new(0.4), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()

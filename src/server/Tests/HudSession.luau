@@ -33,6 +33,7 @@ local TOP_BAR = 58 -- measured: Roblox's top bar on PC and in the Device Simulat
 
 -- landscape sizes as Roblox reports them (the game cannot be played in portrait)
 local SCREENS = {
+	{ "short phone 705x338 (the size the simulated Galaxy A06 reports)", 705, 338 },
 	{ "small phone 640x360", 640, 360 },
 	{ "Samsung Galaxy S22 772x360", 772, 360 },
 	{ "iPhone 13 inside its notches 750x390", 750, 390 },
