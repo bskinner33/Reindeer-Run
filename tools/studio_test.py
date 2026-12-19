@@ -159,13 +159,13 @@ class SimulatedDevice:
 # name -> (script in tools/studio/, default timeout in seconds, place file)
 SUITES = {
     "unit": ("unit.luau", 180, TEST_PLACE),
-    "play": ("play.luau", 600, TEST_PLACE),
-    "levels": ("levels.luau", 600, TEST_PLACE),
+    "play": ("play.luau", 1080, TEST_PLACE),
+    "levels": ("levels.luau", 1080, TEST_PLACE),
     "release": ("release.luau", 360, PLAY_PLACE),
     "hud": ("hud.luau", 420, TEST_PLACE),
-    "crowd4": ("crowd4.luau", 840, TEST_PLACE),
-    "crowd3": ("crowd3.luau", 840, TEST_PLACE),
-    "soak": ("soak.luau", 620, TEST_PLACE),
+    "crowd4": ("crowd4.luau", 1440, TEST_PLACE),
+    "crowd3": ("crowd3.luau", 1440, TEST_PLACE),
+    "soak": ("soak.luau", 960, TEST_PLACE),
 }
 # `all` = everything except the solo balance probe (`levels`), about half an hour
 ALL = ["unit", "release", "play", "hud", "crowd4", "crowd3", "soak"]

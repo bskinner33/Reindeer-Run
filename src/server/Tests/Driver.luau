@@ -15,6 +15,8 @@ local RunService = game:GetService("RunService")
 local StudioTestService = game:GetService("StudioTestService")
 
 local Hooks = require(script.Parent:WaitForChild("Hooks"))
+local BotSim = require(script.Parent:WaitForChild("BotSim"))
+local Nav = require(ReplicatedStorage:WaitForChild("ReindeerRun"):WaitForChild("Nav"))
 
 local core, world, layout, config, actions
 local remote
@@ -108,14 +110,38 @@ local function stop(player)
 	end
 end
 
--- Walk a real character to a spot, steering around paddock props and (when
--- asked) stepping out of the reindeer's charge lane like a player would.
--- Returns "arrived", "teleported", "gone" or "timeout".
+--[[
+	Walk a real character somewhere, the way a player has to: round the ring
+	road in the village (not through the workshops), and round walls and
+	scenery in a region, using the same map of squares as the rule-engine bots.
+
+	  goal    : { x, z } in the world (not needed with options.home)
+	  options : level    - the region whose map to use (the player's level)
+	            home     - run for the nearest bit of the village instead
+	            dodge    - step out of telegraphed charge lanes and pounce rings
+	            radius, timeout, untilTrue
+
+	Returns "arrived", "teleported", "gone", "stuck" or "timeout".
+]]
+local REACTION = 0.3 -- seconds before a puppet reacts to a telegraphed move
+
+-- The first point of a route that is not already underfoot (the last one at the latest).
+local function nextOnRoute(route, px, pz)
+	for index, point in ipairs(route) do
+		if index == #route or math.sqrt((point.x - px) ^ 2 + (point.z - pz) ^ 2) >= 4 then
+			return point
+		end
+	end
+	return route[#route]
+end
 local function walkTo(player, goal, options)
 	options = options or {}
-	local deadline = os.clock() + (options.timeout or 30)
+	local deadline = os.clock() + (options.timeout or 40)
 	local p = record(player)
 	local startRound = core.roundId
+	local state = {}
+	local dangerKey, dangerAt = nil, 0
+	local lastSpot, lastMovedAt, jumps = nil, os.clock(), 0
 	while os.clock() < deadline do
 		local root, humanoid = rootOf(player)
 		if not root or not p or core.players[player.UserId] ~= p then
@@ -130,54 +156,96 @@ local function walkTo(player, goal, options)
 			return "arrived"
 		end
 		local position = root.Position
-		if options.straight then
-			goal.x = position.X -- "run straight for the line from wherever I am now"
+		local px, pz = position.X, position.Z
+		local region = options.level and layout.regions[options.level] or nil
+		local lx, lz = 0, 0
+		if region then
+			lx, lz = region.toLocal(px, pz)
 		end
-		local dx, dz = goal.x - position.X, goal.z - position.Z
-		local distance = math.sqrt(dx * dx + dz * dz)
+		local goalX, goalZ
+		local homeX, homeZ = 0, 0
+		if region then
+			homeX, homeZ = BotSim.homePoint(region, config.VILLAGE_RADIUS, lx, lz)
+		end
+		if options.home then
+			local world = region.toWorld(homeX, 0, homeZ)
+			goalX, goalZ = world.x, world.z
+		else
+			goalX, goalZ = goal.x, goal.z
+		end
+		local distance = math.sqrt((goalX - px) ^ 2 + (goalZ - pz) ^ 2)
 		if distance < (options.radius or 2.5) then
 			stop(player)
 			return "arrived"
 		end
-		dx, dz = dx / distance, dz / distance
-		if p.inArena then
-			local arena = layout.arenas[p.level]
-			local lx, lz = position.X - arena.cx, position.Z - arena.cz
-			for _, o in ipairs(arena.obstacles) do
-				local ox, oz = lx - o.x, lz - o.z
-				local od = math.sqrt(ox * ox + oz * oz)
-				local reach = o.r + 4
-				-- only props that are in front of us matter
-				if od < reach and od > 0.01 and (-ox * dx - oz * dz) > 0 then
-					local nx, nz = ox / od, oz / od
-					local tx, tz = -nz, nx
-					if tx * dx + tz * dz < 0 then
-						tx, tz = -tx, -tz
-					end
-					local weight = (reach - od) / reach
-					dx, dz = dx + (nx * 0.6 + tx) * weight * 2.5, dz + (nz * 0.6 + tz) * weight * 2.5
-				end
+
+		local inVillage = layout.inVillage(px, pz, 1)
+		local goalInVillage = layout.inVillage(goalX, goalZ, 0)
+		local onMap = region ~= nil and Nav.index(region.nav, lx, lz) ~= nil and not Nav.blocked(region.nav, "player", lx, lz)
+		local aimX, aimZ = goalX, goalZ
+		if region and not goalInVillage then
+			if onMap then
+				local glx, glz = region.toLocal(goalX, goalZ)
+				local ax, az = BotSim.aim(state, region, lx, lz, glx, glz, os.clock())
+				local world = region.toWorld(ax, 0, az)
+				aimX, aimZ = world.x, world.z
+			else
+				-- round the village to the way in
+				local door = region.toWorld(0, 0, 7)
+				local point = nextOnRoute(layout.route(px, pz, door.x, door.z), px, pz)
+				aimX, aimZ = point.x, point.z
 			end
-			if options.dodge then
-				local deer = core.deer[p.level]
-				if deer.mode == "windup" or deer.mode == "charge" then
-					local perpX, perpZ = -deer.dirZ, deer.dirX
-					local offset = (lx - (deer.laneX or deer.x)) * perpX + (lz - (deer.laneZ or deer.z)) * perpZ
-					if math.abs(offset) < 7.5 then
-						local side = offset >= 0 and 1 or -1
-						if math.abs(lx + perpX * side * 9) > arena.halfW - 2 then
-							side = -side
-						end
-						dx, dz = perpX * side, perpZ * side
-					end
+		elseif region and not inVillage and onMap then
+			-- out in a region, heading for the village: round whatever is in the way
+			local ax, az = BotSim.aim(state, region, lx, lz, homeX, homeZ, os.clock())
+			local world = region.toWorld(ax, 0, az)
+			aimX, aimZ = world.x, world.z
+		else
+			local point = nextOnRoute(layout.route(px, pz, goalX, goalZ), px, pz)
+			aimX, aimZ = point.x, point.z
+		end
+
+		local dx, dz = aimX - px, aimZ - pz
+		local length = math.sqrt(dx * dx + dz * dz)
+		if length > 0.001 then
+			dx, dz = dx / length, dz / length
+		end
+		if options.dodge and region and p.gift and not p.secured then
+			local danger = BotSim.danger(config, p.level, core.deer[p.level], lx, lz, homeX, homeZ)
+			if not danger then
+				dangerKey = nil
+			else
+				if dangerKey ~= danger.key then
+					dangerKey, dangerAt = danger.key, os.clock()
 				end
-			end
-			local length = math.sqrt(dx * dx + dz * dz)
-			if length > 0.001 then
-				dx, dz = dx / length, dz / length
+				if os.clock() - dangerAt >= REACTION then
+					local sx, sz = danger.x, danger.z
+					if Nav.blocked(region.nav, "player", lx + sx * 2.5, lz + sz * 2.5) and danger.either and not Nav.blocked(region.nav, "player", lx - sx * 2.5, lz - sz * 2.5) then
+						sx, sz = -sx, -sz
+					end
+					local a = region.toWorld(lx, 0, lz)
+					local b = region.toWorld(lx + sx, 0, lz + sz)
+					dx, dz = b.x - a.x, b.z - a.z
+					length = 8
+				end
 			end
 		end
-		humanoid:MoveTo(Vector3.new(position.X + dx * 8, position.Y, position.Z + dz * 8))
+		local stride = math.max(math.min(length, 8), 3)
+		humanoid:MoveTo(Vector3.new(px + dx * stride, position.Y, pz + dz * stride))
+
+		-- a real character can get hung up on a corner: hop, as a player would
+		if lastSpot == nil or (position - lastSpot).Magnitude > 1.2 then
+			lastSpot, lastMovedAt = position, os.clock()
+		elseif os.clock() - lastMovedAt > 1.2 and humanoid.WalkSpeed > 0 then
+			humanoid.Jump = true
+			jumps = jumps + 1
+			lastMovedAt = os.clock()
+			state.path = nil
+			if jumps >= 8 then
+				stop(player)
+				return "stuck"
+			end
+		end
 		task.wait(0.1)
 	end
 	stop(player)
@@ -191,6 +259,12 @@ local function press(player, query)
 	return reply ~= nil and reply.found == true, reply ~= nil and reply.shown == true
 end
 
+-- Presses a power button as the player's own client (the real remote).
+-- Returns what that client's screen showed for the button.
+local function pressPower(player, name)
+	return ask(player, "power", { name = name }, 6) or {}
+end
+
 local function settled(player)
 	return waitFor(function()
 		local p = record(player)
@@ -198,62 +272,72 @@ local function settled(player)
 	end, 8)
 end
 
--- Gate -> paddock. Returns true when the player is standing in the paddock.
-local function enterPaddock(player)
+-- Walk out of the village into the region of the player's level (there is no
+-- gate: you just walk). Returns true when the rules say they are in it.
+local function goToRegion(player)
 	local p = record(player)
 	settled(player)
-	local base = layout.bases[p.slot]
-	local walked = walkTo(player, { x = base.gate.x, z = base.gate.z }, { radius = 5, timeout = 15 })
-	local pressed = 0
-	-- (every helper gives up at once when the race is over, so that a puppet
-	-- never carries on into the results or the next race)
-	for _ = 1, 3 do
-		if core.phase ~= "Racing" then
-			break
-		end
-		local _, wasShown = press(player, { kind = "Gate", slot = p.slot })
-		if wasShown then
-			pressed = pressed + 1
-		end
-		if waitFor(function()
-			return p.inArena or core.phase ~= "Racing"
-		end, 2.5) then
-			break
-		end
-	end
-	waitFor(function()
-		return (p.inArena and not p.pending) or core.phase ~= "Racing"
-	end, 6)
-	local ok = p.inArena == true and not p.pending
-	if ok ~= true and core.phase == "Racing" then
+	local region = layout.regions[p.level]
+	local inside = region.toWorld(0, 0, -14)
+	local result = walkTo(player, inside, {
+		level = p.level,
+		radius = 3,
+		timeout = 60,
+		untilTrue = function()
+			return p.inArena == true or core.phase ~= "Racing"
+		end,
+	})
+	if p.inArena ~= true and core.phase == "Racing" then
 		local position = here(player)
-		local denied = Hooks.lastDenied[player]
-		info(string.format(
-			"%s could not enter: walk=%s, %.0f studs from the gate, %d/3 presses while the prompt was on screen, last refusal=%s (%.1fs ago), alive=%s pending=%s timeout=%s objective=%s",
-			player.Name,
-			tostring(walked),
-			position and flat(position, base.gate) or -1,
-			pressed,
-			denied and (denied.action .. ":" .. tostring(denied.reason)) or "none",
-			denied and (os.clock() - denied.at) or -1,
-			tostring(p.alive),
-			tostring(p.pending ~= nil),
-			tostring(p.timeoutUntil),
-			tostring(player:GetAttribute("RRObjective"))
-		))
+		info(string.format("%s did not reach region %d: walk=%s, %.0f studs from its way in, alive=%s pending=%s timeout=%s objective=%s", player.Name, p.level, tostring(result), position and flat(position, region.mouth) or -1, tostring(p.alive), tostring(p.pending ~= nil), tostring(p.timeoutUntil), tostring(player:GetAttribute("RRObjective"))))
 	end
-	return ok == true
+	return p.inArena == true
 end
 
+-- A place to stand beside a present (on the village side of it).
 local function giftSpot(level, index)
+	local region = layout.regions[level]
 	local gift = core.gifts[level][index]
-	return { x = gift.x, z = gift.z + 3.5 }
+	local gx, gz = Nav.nearestFree(region.nav, "player", gift.lx, gift.lz + 2.5, 4)
+	local world = region.toWorld(gx or gift.lx, 0, gz or (gift.lz + 2.5))
+	return { x = world.x, z = world.z }
+end
+
+-- The nearest present of a tier that is out and free (any tier if none), or nil.
+local function pickGift(player, tier, skip)
+	local p = record(player)
+	local position = here(player) or { x = 0, z = 0 }
+	local best, bestScore = nil, math.huge
+	for index, gift in ipairs(core.gifts[p.level]) do
+		if gift.out and gift.owner == nil and index ~= skip then
+			local score = flat(position, gift)
+			if tier and gift.tier ~= tier then
+				score = score + 10000
+			end
+			if score < bestScore then
+				best, bestScore = index, score
+			end
+		end
+	end
+	return best
 end
 
 -- Walk to a present and grab it. Returns true when carrying.
 local function fetchGift(player, index)
 	local p = record(player)
-	local result = walkTo(player, giftSpot(p.level, index), { radius = 2.5, timeout = 30 })
+	local level = p.level
+	local gift = core.gifts[level][index]
+	local result = walkTo(player, giftSpot(level, index), {
+		level = level,
+		radius = 2.5,
+		timeout = 75,
+		untilTrue = function()
+			return gift.owner ~= nil or not gift.out or core.phase ~= "Racing"
+		end,
+	})
+	if gift.owner ~= nil or not gift.out then
+		return false, "taken"
+	end
 	if result ~= "arrived" then
 		return false, "walk: " .. result
 	end
@@ -261,30 +345,29 @@ local function fetchGift(player, index)
 		if core.phase ~= "Racing" then
 			break
 		end
-		press(player, { kind = "Gift", level = p.level, index = index })
+		press(player, { kind = "Gift", level = level, index = index })
 		waitFor(function()
 			return p.gift ~= nil or core.phase ~= "Racing"
 		end, 2)
 		if p.gift ~= nil then
 			return true, "grab"
 		end
-		if core.gifts[p.level][index].owner ~= nil then
+		if gift.owner ~= nil then
 			break -- somebody else has it
 		end
 	end
 	return p.gift ~= nil, "grab"
 end
 
--- Run for the safe line. Returns true when the present is secured.
+-- Run for the village. Returns true when the present is secured.
 local function runHome(player)
 	local p = record(player)
-	local arena = layout.arenas[p.level]
-	local position = here(player)
-	walkTo(player, { x = position and position.x or arena.cx, z = arena.cz + arena.safeZ + 6 }, {
+	walkTo(player, nil, {
+		level = p.level,
+		home = true,
 		dodge = true,
-		straight = true,
-		timeout = 30,
-		radius = 1.5,
+		timeout = 75,
+		radius = 0.5,
 		untilTrue = function()
 			return p.secured or not p.gift
 		end,
@@ -297,13 +380,14 @@ local function openPresent(player)
 	local p = record(player)
 	local base = layout.bases[p.slot]
 	settled(player)
-	walkTo(player, { x = base.chest.x, z = base.chest.z }, { radius = 6, timeout = 15 })
+	local walked = walkTo(player, { x = base.chest.x, z = base.chest.z }, { level = p.level, radius = 6, timeout = 60 })
 	local before = p.completed
+	local found, shown = nil, nil
 	for _ = 1, 3 do
 		if core.phase ~= "Racing" then
 			break
 		end
-		press(player, { kind = "Chest", slot = p.slot })
+		found, shown = press(player, { kind = "Chest", slot = p.slot })
 		waitFor(function()
 			return p.completed > before or core.phase ~= "Racing"
 		end, 2.5)
@@ -311,13 +395,19 @@ local function openPresent(player)
 			return true
 		end
 	end
+	if p.completed <= before and core.phase == "Racing" then
+		local position = here(player)
+		info(string.format("%s could not open at their chest: walk=%s, %.1f studs from it, prompt found=%s shown=%s, carrying=%s secured=%s", player.Name, tostring(walked), position and flat(position, base.chest) or -1, tostring(found), tostring(shown), tostring(p.gift ~= nil), tostring(p.secured)))
+	end
 	return p.completed > before
 end
 
--- Play one whole level with the careful strategy, retrying after catches.
-local function playLevel(player, preferred, holdFinalOpen)
+-- Play one whole level, retrying after catches. `tier` is the kind of
+-- present to go for ("green" by default).
+local function playLevel(player, tier, holdFinalOpen)
 	local p = record(player)
-	for attempt = 1, 6 do
+	tier = tier or "green"
+	for attempt = 1, 9 do
 		if core.phase ~= "Racing" or not p.racing then
 			return false, "race ended"
 		end
@@ -326,22 +416,22 @@ local function playLevel(player, preferred, holdFinalOpen)
 				return p.timeoutUntil == 0
 			end, config.TIMEOUT_SECONDS + 3)
 		end
-		if not (p.gift and p.secured) then
-			if not p.inArena and not enterPaddock(player) then
-				return false, "could not enter (attempt " .. attempt .. ")"
-			end
-			local index = preferred
-			if core.gifts[p.level][index].owner ~= nil then
-				index = preferred == 3 and 4 or 3
-			end
-			local got, why = fetchGift(player, index)
-			if got then
-				if not runHome(player) then
-					local c = p.lastCatchInfo or {}
-					info(string.format("%s lost a present on level %d (attempt %d): %s; reindeer was in '%s' mode, %.1fs after the grab, %.0f studs from the safe line", player.Name, p.level, attempt, tostring(p.lastCatchCause), tostring(c.mode), c.after or -1, (layout.arenas[p.level].safeZ - (c.z or 0))))
-				end
+		settled(player)
+		if not p.gift then
+			local index = pickGift(player, tier)
+			if not index then
+				info(string.format("%s found no present out on level %d (attempt %d)", player.Name, p.level, attempt))
 			else
-				info(string.format("%s could not fetch a present on level %d (attempt %d): %s", player.Name, p.level, attempt, tostring(why)))
+				local got, why = fetchGift(player, index)
+				if not got and why ~= "taken" then
+					info(string.format("%s could not fetch a present on level %d (attempt %d): %s", player.Name, p.level, attempt, tostring(why)))
+				end
+			end
+		end
+		if p.gift and not p.secured then
+			if not runHome(player) then
+				local c = p.lastCatchInfo or {}
+				info(string.format("%s lost a present on level %d (attempt %d): %s; reindeer was in '%s' mode, %.1fs after the grab", player.Name, p.level, attempt, tostring(p.lastCatchCause), tostring(c.mode), c.after or -1))
 			end
 		end
 		if p.gift and p.secured then
@@ -408,8 +498,13 @@ local function invariantProblem()
 		if p.lives < 0 or p.lives > config.LIVES then
 			return "lives out of range"
 		end
-		if p.speed > config.MAX_SPEED + 1e-6 or p.grace > config.MAX_GRACE + 1e-6 then
+		if p.speed > config.MAX_SPEED + 1e-6 or (p.grace or 0) > config.MAX_GRACE + 1e-6 then
 			return "a toy power went over its cap"
+		end
+		for name, power in pairs(config.POWERS) do
+			if core:powerLevel(p, name) > #power.levels then
+				return "the power " .. name .. " went over its top level"
+			end
 		end
 		if p.racing and p.slot then
 			if slots[p.slot] then
@@ -420,6 +515,21 @@ local function invariantProblem()
 	end
 	if owned ~= holding then
 		return string.format("%d presents are owned but %d are held", owned, holding)
+	end
+	local most = 0
+	for _, count in pairs(config.GIFTS_OUT) do
+		most = most + count
+	end
+	for level, gifts in ipairs(core.gifts) do
+		local out = 0
+		for _, gift in ipairs(gifts) do
+			if gift.out then
+				out = out + 1
+			end
+		end
+		if out > most then
+			return string.format("region %d has %d presents out (at most %d)", level, out, most)
+		end
 	end
 	return nil
 end
@@ -468,7 +578,9 @@ local Driver = {
 	pressTogether = pressTogether,
 	pressEach = pressEach,
 	settled = settled,
-	enterPaddock = enterPaddock,
+	pressPower = pressPower,
+	goToRegion = goToRegion,
+	pickGift = pickGift,
 	giftSpot = giftSpot,
 	fetchGift = fetchGift,
 	runHome = runHome,
@@ -510,6 +622,8 @@ function Driver.plainAvatars()
 		Color3.fromRGB(46, 160, 90),
 		Color3.fromRGB(66, 135, 245),
 		Color3.fromRGB(240, 180, 40),
+		Color3.fromRGB(170, 100, 220),
+		Color3.fromRGB(240, 130, 60),
 	}
 	local function dress(player, character)
 		local humanoid = character:WaitForChild("Humanoid", 10)

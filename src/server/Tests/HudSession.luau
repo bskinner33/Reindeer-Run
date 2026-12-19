@@ -1,8 +1,9 @@
 --[[
 	Reindeer Run - screen layout check (real session).
 
-	One client's HUD is walked through every state it can be in (racing, a long
-	message, toy reveal, time-out, Help, Toy Book, welcome card, results) and
+	One client's HUD is walked through every state it can be in (racing with
+	four power buttons, a warning, a long message, toy reveals, time-out, Help,
+	Toy Book, welcome card, results) and
 	the client reports where everything is. For each state this checks:
 	  * nothing of ours is off the screen
 	  * our fixed panels do not overlap each other
@@ -44,8 +45,8 @@ local SCREENS = {
 	{ "desktop 1920x1080", 1920, 1080 },
 }
 
-local FIXED = { "Banner", "Track", "Stats", "HelpButton", "BookButton", "Standings", "Objective" }
-local ALWAYS_ON_SCREEN = { "Banner", "Track", "Stats", "HelpButton", "BookButton", "Standings", "Objective", "Modal", "ModalClose", "ToyReveal", "Toast" }
+local FIXED = { "Banner", "Track", "Alert", "Stats", "HelpButton", "BookButton", "Standings", "Objective" }
+local ALWAYS_ON_SCREEN = { "Banner", "Track", "Alert", "Stats", "HelpButton", "BookButton", "Standings", "Objective", "Modal", "ModalClose", "ToyReveal", "Toast" }
 
 local function overlap(a, b)
 	return a.x < b.x + b.w - 0.5 and b.x < a.x + a.w - 0.5 and a.y < b.y + b.h - 0.5 and b.y < a.y + a.h - 0.5
@@ -109,10 +110,11 @@ local function analyse(layout, others)
 			end
 		end
 	end
-	-- pop-up messages stay in the middle, clear of the standings and the two buttons
+	-- pop-up messages stay in the middle, clear of the standings, the two
+	-- buttons, the warning and the power buttons
 	local toast = panels.Toast
 	if toast then
-		for _, name in ipairs({ "Standings", "HelpButton", "BookButton" }) do
+		for _, name in ipairs({ "Standings", "HelpButton", "BookButton", "Alert", "Stats" }) do
 			local r = panels[name]
 			if r and r.visible and overlap(toast, r) then
 				table.insert(problems, "a pop-up message would overlap " .. name)
@@ -147,7 +149,16 @@ function HudSession.main(args)
 		return core.phase == "Racing"
 	end, 60)
 	Driver.settled(player)
+	-- the fullest the bottom of the screen can be: every button power, a shield
+	-- and every power that works by itself
+	local p = Driver.record(player)
+	p.powers = { Zoom = 3, Dash = 2, Decoy = 1, Freeze = 3, Shield = 2, Swift = 5, HeadStart = 4, Trail = 3 }
+	p.shield = 2
 	task.wait(2)
+	do
+		local snap = Driver.snapshot(player)
+		check("the screen shows a button for each of the four button powers", snap ~= nil and snap.powerButtons == "Dash,Decoy,Freeze,Zoom", snap and snap.powerButtons)
+	end
 
 	local function layoutNow()
 		local reply = ask(player, "layout", {}, 10)
@@ -180,8 +191,20 @@ function HudSession.main(args)
 		{ "long message", function()
 			Driver.notifyEvent:FireClient(player, "IdleWarning", { seconds = 30 })
 		end },
+		{ "warning with a message and resting buttons", function()
+			local t = workspace:GetServerTimeNow()
+			p.cooldowns = { Zoom = t + 30, Dash = t + 30, Decoy = t + 30, Freeze = t + 30 }
+			player:SetAttribute("RRDanger", "windup")
+			Driver.notifyEvent:FireClient(player, "IdleWarning", { seconds = 30 })
+		end, function()
+			player:SetAttribute("RRDanger", "")
+			p.cooldowns = {}
+		end },
 		{ "toy reveal", function()
-			Driver.notifyEvent:FireClient(player, "ToyFound", { toy = "Star", name = "North Star Wand", rarity = "Epic", speedGain = 1.2, graceGain = 0.5, speed = 13.2, grace = 1.15, level = 1, finished = false })
+			Driver.notifyEvent:FireClient(player, "ToyFound", { toy = "JackBox", name = "Jolly Jack-in-the-Box", rarity = "Rare", tier = "green", isNew = true, gains = { { power = "Decoy", level = 1, was = 0 } }, heart = false, lives = 3, level = 1, finished = false })
+		end },
+		{ "toy reveal with many powers", function()
+			Driver.notifyEvent:FireClient(player, "ToyFound", { toy = "Sack", name = "Santa's Magic Sack", rarity = "Mythic", tier = "gold", isNew = true, gains = { { power = "Zoom", level = 2, was = 0 }, { power = "Dash", level = 2, was = 0 }, { power = "Decoy", level = 2, was = 0 }, { power = "Freeze", level = 2, was = 0 }, { power = "Shield", level = 1, was = 0 } }, heart = true, lives = 3, level = 1, finished = false })
 		end },
 		{ "time-out", function()
 			player:SetAttribute("RRTimeoutUntil", workspace:GetServerTimeNow() + 30)

@@ -6,8 +6,8 @@ local args = {
 	reindeerRunTest = true,
 	players = 3,
 	scenario = "crowd",
-	maxSeconds = 780,
-	raceSeconds = 520,
+	maxSeconds = 1300,
+	raceSeconds = 900,
 	config = { COUNTDOWN_SECONDS = 30, CHALLENGER_COUNTDOWN_SECONDS = 4, RESULTS_SECONDS = 14, STUDIO_SELF_TEST = false },
 }
 local ok, result = pcall(function()

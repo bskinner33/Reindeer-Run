@@ -116,7 +116,51 @@ local function snapshot()
 	local root = gui and gui:FindFirstChild("Root")
 	local modal = root and root:FindFirstChild("Modal")
 	local card = modal and modal:FindFirstChild("Card")
+	local stats = root and root:FindFirstChild("Stats")
+	local powerRow = stats and stats:FindFirstChild("Powers")
+	local buttons = {}
+	if powerRow then
+		for _, item in ipairs(powerRow:GetChildren()) do
+			if item:IsA("TextButton") then
+				table.insert(buttons, string.sub(item.Name, 7))
+			end
+		end
+		table.sort(buttons)
+	end
+	-- the other players: are they really here on this screen, with a name over their head?
+	local othersSeen, othersTagged = 0, 0
+	for _, other in ipairs(Players:GetPlayers()) do
+		if other ~= player and other.Character and other.Character:FindFirstChild("HumanoidRootPart") and other.Character:IsDescendantOf(workspace) then
+			othersSeen = othersSeen + 1
+			if other.Character:FindFirstChild("ReindeerRunTag", true) then
+				othersTagged = othersTagged + 1
+			end
+		end
+	end
+	local presentsShown = 0
+	for _, prompt in ipairs(CollectionService:GetTagged("ReindeerRunPrompt")) do
+		if prompt:GetAttribute("Kind") == "Gift" and prompt:GetAttribute("Level") == player:GetAttribute("RRLevel") and prompt.Parent and prompt.Parent.Transparency < 0.5 then
+			presentsShown = presentsShown + 1
+		end
+	end
+	local spot = workspace:FindFirstChild("ReindeerRunMarkerSpot")
+	local trail = spot and spot:FindFirstChild("ReindeerRunTrail")
 	return {
+		powersAttr = player:GetAttribute("RRPowers"),
+		restingAttr = player:GetAttribute("RRResting"),
+		dangerAttr = player:GetAttribute("RRDanger"),
+		hasTarget = typeof(player:GetAttribute("RRTarget")) == "Vector3",
+		powerButtons = table.concat(buttons, ","),
+		alert = root and root:FindFirstChild("Alert") and root.Alert.Visible and root.Alert.Text or nil,
+		arrow = root and root:FindFirstChild("Objective") and root.Objective:FindFirstChild("Arrow") and root.Objective.Arrow.Visible or false,
+		session = gui and labelText(gui, { "Root", "Standings", "Session" }),
+		serverName = remotes:GetAttribute("ServerName"),
+		othersSeen = othersSeen,
+		othersTagged = othersTagged,
+		presentsShown = presentsShown,
+		trail = trail ~= nil and trail.Enabled or false,
+		roundId = remotes:GetAttribute("RoundId"),
+		deadline = remotes:GetAttribute("Deadline"),
 		hud = gui ~= nil,
 		hudReady = gui ~= nil and gui:GetAttribute("Ready") == true,
 		banner = gui and labelText(gui, { "Root", "Banner", "Title" }),
@@ -165,7 +209,7 @@ local function onScreen(object, gui)
 	return node == gui
 end
 
-local HUD_PANELS = { "Banner", "Track", "Stats", "HelpButton", "BookButton", "Standings", "Objective", "Modal", "ToyReveal", "Timeout", "Toast" }
+local HUD_PANELS = { "Banner", "Track", "Alert", "Stats", "HelpButton", "BookButton", "Standings", "Objective", "Modal", "ToyReveal", "Timeout", "Toast" }
 
 local function layout()
 	local gui = player.PlayerGui:FindFirstChild("ReindeerRunHud")
@@ -270,6 +314,17 @@ remote.OnClientEvent:Connect(function(command, data)
 			prompt:InputHoldEnd()
 		end
 		remote:FireServer("prompted", { id = data.id, found = prompt ~= nil, shown = wasShown })
+	elseif command == "power" then
+		-- press a power button the way the screen does: through the game's own remote
+		local gui = player.PlayerGui:FindFirstChild("ReindeerRunHud")
+		local button = gui and gui:FindFirstChild("Power_" .. tostring(data.name), true)
+		local usePower = remotes:FindFirstChild("UsePower")
+		if usePower then
+			usePower:FireServer(data.name)
+		end
+		task.wait(0.5)
+		local cover = button and button:FindFirstChild("Resting")
+		remote:FireServer("power", { id = data.id, sent = usePower ~= nil, button = button ~= nil, resting = cover ~= nil and cover.Visible })
 	elseif command == "snapshot" then
 		frames, elapsed = 0, 0
 		task.wait(0.5)

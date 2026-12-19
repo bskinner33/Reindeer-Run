@@ -5,8 +5,8 @@
 	test session with three or four clients. Runs on the server and plays every
 	connected player like a puppet (see Tests/Driver).
 
-	crowd : everyone uses their gate at once, several players press the same
-	        present at the same moment, two leaders open their last present at
+	crowd : everyone walks out to the first region together, several players
+	        press the same present at the same moment, two leaders open their last present at
 	        the same moment, a player leaves while carrying a present, another
 	        leaves between races, and the rematch starts clean.
 	soak  : several races in a row (ended by the race time limit, with catches,
@@ -35,7 +35,8 @@ local stop = Driver.stop
 local walkTo = Driver.walkTo
 local press = Driver.press
 local settled = Driver.settled
-local enterPaddock = Driver.enterPaddock
+local goToRegion = Driver.goToRegion
+local pickGift = Driver.pickGift
 local giftSpot = Driver.giftSpot
 local fetchGift = Driver.fetchGift
 local runHome = Driver.runHome
@@ -160,10 +161,10 @@ local function roundIsFresh(players)
 			if not (p.racing and p.level == 1 and p.completed == 0 and p.lives == config.LIVES and #p.toys == 0 and p.gift == nil and p.timeoutUntil == 0) then
 				table.insert(problems, string.format("%s racing=%s level=%d done=%d lives=%d toys=%d", player.Name, tostring(p.racing), p.level, p.completed, p.lives, #p.toys))
 			end
-			if p.speed ~= config.BASE_SPEED or p.grace ~= config.BASE_GRACE then
+			if p.speed ~= config.BASE_SPEED or p.grace ~= config.BASE_GRACE or next(p.powers) ~= nil or p.shield ~= 0 or (player:GetAttribute("RRPowers") or "") ~= "" then
 				table.insert(problems, player.Name .. " kept a toy power")
 			end
-			if not humanoid or math.abs(humanoid.WalkSpeed - config.BASE_SPEED) > 0.01 then
+			if not humanoid or math.abs(humanoid.WalkSpeed - config.TRAVEL_SPEED) > 0.01 then
 				table.insert(problems, player.Name .. " walk speed " .. tostring(humanoid and humanoid.WalkSpeed))
 			end
 			if p.slot == nil or slots[p.slot] then
@@ -190,11 +191,23 @@ local function worldIsFresh()
 			table.insert(problems, "a present left on chest " .. slot)
 		end
 	end
-	for level, arenaView in ipairs(world.arenas) do
-		for index, gift in ipairs(arenaView.gifts) do
-			if core.gifts[level][index].owner ~= nil or not partsVisible(gift.parts) then
-				table.insert(problems, string.format("present %d/%d is missing", level, index))
+	local wanted = 0
+	for _, n in pairs(config.GIFTS_OUT) do
+		wanted = wanted + n
+	end
+	for level, regionView in ipairs(world.regions) do
+		local out = 0
+		for index, gift in ipairs(regionView.gifts) do
+			local state = core.gifts[level][index]
+			if state.out then
+				out = out + 1
 			end
+			if state.owner ~= nil or partsVisible(gift.parts) ~= state.out then
+				table.insert(problems, string.format("present %d/%d is wrong", level, index))
+			end
+		end
+		if out ~= wanted then
+			table.insert(problems, string.format("region %d has %d presents out, not %d", level, out, wanted))
 		end
 		if core.deer[level].mode ~= "sleep" then
 			table.insert(problems, "reindeer " .. level .. " is not asleep")
@@ -245,27 +258,33 @@ function CrowdSession.crowd(args)
 		check(string.format("start: the standings on screen list all %d racers", count), snap ~= nil and snap.standingsRows == count, snap and snap.standingsRows)
 	end
 
-	-- 2. Everyone through their own gate at the same moment ----------------------------------------
+	-- 2. Everyone walks out to the first region at the same moment ------------------------------------
 	local entered = forAll(players, function(player)
-		return enterPaddock(player)
-	end, 45)
+		return goToRegion(player)
+	end, 75)
 	local inside = 0
 	for i, player in ipairs(players) do
 		if entered[i] and entered[i][1] == true and record(player).inArena then
 			inside = inside + 1
 		end
 	end
-	check(string.format("gates: all %d players use their gates at the same moment and all arrive in the paddock", count), inside == count, inside)
-	check("gates: the reindeer stays asleep while nobody has a present", core.deer[1].mode == "sleep", core.deer[1].mode)
+	check(string.format("travel: all %d players walk out of the village at the same moment and all arrive in the first region, together", count), inside == count, inside)
+	check("travel: the reindeer stays asleep while nobody has a present", core.deer[1].mode == "sleep", core.deer[1].mode)
+	do
+		local snap = snapshot(players[1])
+		check(string.format("travel: each player can see the other %d on their own screen, with names", count - 1), snap ~= nil and snap.othersSeen == count - 1 and snap.othersTagged == count - 1, snap and snap.othersSeen)
+	end
 
 	-- 3. Everyone presses the same present at the same moment ------------------------------------------
-	local spot = giftSpot(1, 3)
+	local G1 = pickGift(players[1], "green")
+	local G2 = pickGift(players[1], "green", G1)
+	local spot = giftSpot(1, G1)
 	forAll(players, function(player, i)
-		return walkTo(player, { x = spot.x + (i - (count + 1) / 2) * 3, z = spot.z + 0.5 }, { radius = 2.5, timeout = 25 })
-	end, 30)
-	Driver.pressTogether(players, { kind = "Gift", level = 1, index = 3 })
+		return walkTo(player, { x = spot.x + (i - (count + 1) / 2) * 2.2, z = spot.z + ((i % 2 == 0) and 1.5 or 0) }, { level = 1, radius = 2.5, timeout = 60 })
+	end, 70)
+	Driver.pressTogether(players, { kind = "Gift", level = 1, index = G1 })
 	waitFor(function()
-		return core.gifts[1][3].owner ~= nil
+		return core.gifts[1][G1].owner ~= nil
 	end, 5)
 	task.wait(0.8)
 	local holders = {}
@@ -274,7 +293,7 @@ function CrowdSession.crowd(args)
 			table.insert(holders, player)
 		end
 	end
-	check(string.format("presents: %d players press one present at the same moment - exactly one gets it", count), #holders == 1 and core.gifts[1][3].owner == holders[1].UserId, #holders)
+	check(string.format("presents: %d players press one present at the same moment - exactly one gets it", count), #holders == 1 and core.gifts[1][G1].owner == holders[1].UserId, #holders)
 	check("presents: exactly one character is carrying a present", carriedCount(players) == 1, carriedCount(players))
 	local first = holders[1]
 	if not first then
@@ -293,13 +312,13 @@ function CrowdSession.crowd(args)
 	task.spawn(function()
 		firstHome = runHome(first) == true
 	end)
-	local spot4 = giftSpot(1, 4)
+	local spot4 = giftSpot(1, G2)
 	forAll(rest, function(player, i)
-		return walkTo(player, { x = spot4.x + (i - (#rest + 1) / 2) * 3, z = spot4.z + 0.5 }, { radius = 2.5, timeout = 25 })
-	end, 30)
-	Driver.pressTogether(rest, { kind = "Gift", level = 1, index = 4 })
+		return walkTo(player, { x = spot4.x + (i - (#rest + 1) / 2) * 2.2, z = spot4.z + ((i % 2 == 0) and 1.5 or 0) }, { level = 1, radius = 2.5, timeout = 60 })
+	end, 70)
+	Driver.pressTogether(rest, { kind = "Gift", level = 1, index = G2 })
 	waitFor(function()
-		return core.gifts[1][4].owner ~= nil
+		return core.gifts[1][G2].owner ~= nil
 	end, 5)
 	task.wait(0.8)
 	local second = nil
@@ -317,10 +336,10 @@ function CrowdSession.crowd(args)
 	end
 	waitFor(function()
 		return firstHome ~= nil
-	end, 40)
+	end, 80)
 	-- whoever was caught on the way lost exactly their present and one life
 	local carriersOk, carrierNotes = true, {}
-	for _, pair in ipairs({ { first, firstHome, 3 }, { second, secondHome, 4 } }) do
+	for _, pair in ipairs({ { first, firstHome, G1 }, { second, secondHome, G2 } }) do
 		local player, home, index = pair[1], pair[2], pair[3]
 		if player then
 			local p = record(player)
@@ -333,7 +352,7 @@ function CrowdSession.crowd(args)
 			end
 		end
 	end
-	check("presents: two carriers in one paddock - each either escaped with their present or lost it and one life", carriersOk, table.concat(carrierNotes, ", "))
+	check("presents: two carriers in one region - each either escaped with their present or lost it and one life", carriersOk, table.concat(carrierNotes, ", "))
 	info(table.concat(carrierNotes, ", "))
 	-- both open at their own chests at the same moment
 	local openers = {}
@@ -346,8 +365,8 @@ function CrowdSession.crowd(args)
 		forAll(openers, function(player)
 			settled(player)
 			local base = layout.bases[record(player).slot]
-			return walkTo(player, { x = base.chest.x, z = base.chest.z }, { radius = 6, timeout = 15 })
-		end, 20)
+			return walkTo(player, { x = base.chest.x, z = base.chest.z }, { level = record(player).level, radius = 6, timeout = 60 })
+		end, 70)
 		Driver.pressEach(openers, function(player)
 			return { kind = "Chest", slot = record(player).slot }
 		end)
@@ -403,13 +422,13 @@ function CrowdSession.crowd(args)
 		end
 		report.done = true
 	end
-	task.spawn(race, leaderA, 3)
-	task.spawn(race, leaderB, 4)
+	task.spawn(race, leaderA, "green")
+	task.spawn(race, leaderB, "green")
 	local extraLevels = 0
 	if extra then
 		task.spawn(function()
 			for _ = 1, 2 do
-				if core.phase == "Racing" and (playLevel(extra, 4)) then
+				if core.phase == "Racing" and (playLevel(extra, "green")) then
 					extraLevels = extraLevels + 1
 				end
 			end
@@ -425,11 +444,8 @@ function CrowdSession.crowd(args)
 			carrying = true -- (already holds a secured present from step 3)
 			break
 		end
-		if (lp.inArena or enterPaddock(leaver)) and fetchGift(leaver, 2) then
-			carrying = true
-			break
-		end
-		if (lp.inArena or enterPaddock(leaver)) and fetchGift(leaver, 1) then
+		local pick = pickGift(leaver, "green")
+		if pick and fetchGift(leaver, pick) then
 			carrying = true
 			break
 		end
@@ -444,7 +460,7 @@ function CrowdSession.crowd(args)
 	end, 15)
 	task.wait(1)
 	check("leave: the departed player is removed from the race", core.players[leaver.UserId] == nil)
-	check("leave: their present is back in the paddock, not lost and not duplicated", heldLevel ~= nil and core.gifts[heldLevel][heldIndex].owner == nil and partsVisible(world.arenas[heldLevel].gifts[heldIndex].parts), heldLevel)
+	check("leave: their present is back in its place, not lost and not duplicated", heldLevel ~= nil and core.gifts[heldLevel][heldIndex].owner == nil and partsVisible(world.regions[heldLevel].gifts[heldIndex].parts), heldLevel)
 	check("leave: the race carries on for the others as a real race", core.phase == "Racing" and core.practice == false and core.roundId == roundBefore, core.phase)
 	check("leave: the empty workshop is unclaimed again", world.bases[leaverSlot].sign.Text == "Workshop " .. leaverSlot, world.bases[leaverSlot].sign.Text)
 	local remaining = {}
@@ -461,7 +477,7 @@ function CrowdSession.crowd(args)
 	-- 6. Two leaders reach their last present and open at the same moment --------------------------------------
 	waitFor(function()
 		return (reports[leaderA].ready and reports[leaderB].ready) or reports[leaderA].done and not reports[leaderA].ready or reports[leaderB].done and not reports[leaderB].ready or core.phase ~= "Racing"
-	end, args.raceSeconds or 420)
+	end, args.raceSeconds or 720)
 	local a, b = record(leaderA), record(leaderB)
 	local bothReady = reports[leaderA].ready == true and reports[leaderB].ready == true
 	check(string.format("race: two players each completed %d levels and hold their last present, secured", levelCount - 1), bothReady and a.completed == levelCount - 1 and b.completed == levelCount - 1 and a.secured and b.secured, string.format("%s: %d done%s; %s: %d done%s", leaderA.Name, a.completed, reports[leaderA].lastFail and (" (" .. reports[leaderA].lastFail .. ")") or "", leaderB.Name, b.completed, reports[leaderB].lastFail and (" (" .. reports[leaderB].lastFail .. ")") or ""))
@@ -477,8 +493,8 @@ function CrowdSession.crowd(args)
 	forAll(leaders, function(player)
 		settled(player)
 		local base = layout.bases[record(player).slot]
-		return walkTo(player, { x = base.chest.x, z = base.chest.z }, { radius = 6, timeout = 15 })
-	end, 20)
+		return walkTo(player, { x = base.chest.x, z = base.chest.z }, { level = record(player).level, radius = 6, timeout = 60 })
+	end, 70)
 	Driver.pressEach(leaders, function(player)
 		return { kind = "Chest", slot = record(player).slot }
 	end)
@@ -542,7 +558,7 @@ function CrowdSession.crowd(args)
 	check(#stayers == 1 and "rematch: one player left, so it is a practice run" or "rematch: two players left, so it is a real race", core.practice == (#stayers == 1), tostring(core.practice))
 	local worldOk, worldWhy = worldIsFresh()
 	check("rematch: shelves are empty, every present is back, every reindeer is asleep", worldOk, worldWhy)
-	check("rematch: the game is playable again (a level completed in the new race)", (playLevel(stayers[1], 3)))
+	check("rematch: the game is playable again (a level completed in the new race)", (playLevel(stayers[1], "green")))
 
 	finishUp(stayers, watch, health)
 end
@@ -593,7 +609,7 @@ function CrowdSession.soak(args)
 	end
 	local count = #players
 	local rounds = args.rounds or 5
-	local roundSeconds = args.roundSeconds or 45
+	local roundSeconds = args.roundSeconds or 75
 	local health = Driver.startHealth()
 	local watch = startWatch()
 
@@ -643,15 +659,16 @@ function CrowdSession.soak(args)
 				if i <= 2 then
 					-- plays properly
 					while core.phase == "Racing" and core.roundId == roundId do
-						playLevel(player, 2 + i)
+						playLevel(player, "green")
 						task.wait(0.2)
 					end
 				elseif i == 3 then
-					-- takes a daring present and just stands there: caught again and again, then a time-out
+					-- takes the golden present beside the reindeer and just stands there: caught again and again, then a time-out
 					while core.phase == "Racing" and core.roundId == roundId do
+						local pick = p.timeoutUntil == 0 and pickGift(player, "gold") or nil
 						if p.timeoutUntil > 0 then
 							task.wait(0.5)
-						elseif (p.inArena or enterPaddock(player)) and fetchGift(player, 1) then
+						elseif pick and fetchGift(player, pick) then
 							waitFor(function()
 								return p.gift == nil or core.phase ~= "Racing"
 							end, 15)
@@ -662,9 +679,10 @@ function CrowdSession.soak(args)
 				else
 					-- takes a present, then resets their character (the "Reset" button)
 					while core.phase == "Racing" and core.roundId == roundId do
+						local pick = p.timeoutUntil == 0 and pickGift(player, "green") or nil
 						if p.timeoutUntil > 0 then
 							task.wait(0.5)
-						elseif (p.inArena or enterPaddock(player)) and fetchGift(player, 2) then
+						elseif pick and fetchGift(player, pick) then
 							local _, humanoid = rootOf(player)
 							if humanoid then
 								humanoid.Health = 0
@@ -793,7 +811,7 @@ function CrowdSession.soak(args)
 	local base = layout.bases[record(walker).slot]
 	local walkStart = os.clock()
 	while os.clock() - walkStart < 19 and core.roundId == idleRound + 1 and core.phase == "Racing" do
-		walkTo(walker, { x = base.gate.x, z = base.gate.z }, { radius = 3, timeout = 6 })
+		walkTo(walker, { x = base.home.x * 1.25, z = base.home.z * 1.25 }, { radius = 3, timeout = 6 })
 		walkTo(walker, { x = base.home.x, z = base.home.z }, { radius = 3, timeout = 6 })
 	end
 	check("idle: one player walking about keeps the race going past that time", core.phase == "Racing" and core.roundId == idleRound + 1 and os.clock() - walkStart >= 18, string.format("phase %s after %.0fs", tostring(core.phase), os.clock() - walkStart))

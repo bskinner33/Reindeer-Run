@@ -6,9 +6,9 @@ local args = {
 	reindeerRunTest = true,
 	players = 4,
 	scenario = "soak",
-	maxSeconds = 560,
+	maxSeconds = 860,
 	rounds = 5,
-	roundSeconds = 45,
+	roundSeconds = 75,
 	laterCountdown = 6,
 	config = { COUNTDOWN_SECONDS = 30, CHALLENGER_COUNTDOWN_SECONDS = 4, RESULTS_SECONDS = 14, STUDIO_SELF_TEST = false },
 }
