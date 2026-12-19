@@ -7,8 +7,10 @@
 	and mirrors the engine's state into the world and into attributes that
 	the client HUD reads.
 
-	Client -> server input is limited to Roblox ProximityPrompts; there are
-	no client-callable remotes that change game state.
+	Client -> server input is limited to Roblox ProximityPrompts and ONE
+	remote event, "UsePower" (a power button was pressed). It carries only the
+	name of the power; the rule engine decides whether that player has the
+	power, whether it has rested, and what it does.
 ]]
 
 local Players = game:GetService("Players")
@@ -46,9 +48,14 @@ end
 local layout = Layout.build(Config)
 local world = WorldBuilder.build(Config, layout)
 local rng = Random.new()
+-- which presents are out differs from server to server and from race to race
+local seed = testArgs and (tonumber(testArgs.seed) or 1) or (os.time() % 100000 + 1)
+for i = 1, #game.JobId do
+	seed = (seed * 31 + string.byte(game.JobId, i)) % 1000003
+end
 local core = RaceCore.new(Config, layout, function()
 	return rng:NextNumber()
-end)
+end, seed)
 local playerData = PlayerData.new(Config)
 
 local remotes = Instance.new("Folder")
@@ -56,6 +63,9 @@ remotes.Name = "ReindeerRunRemotes"
 local notifyEvent = Instance.new("RemoteEvent")
 notifyEvent.Name = "Notify"
 notifyEvent.Parent = remotes
+local powerEvent = Instance.new("RemoteEvent")
+powerEvent.Name = "UsePower"
+powerEvent.Parent = remotes
 remotes:SetAttribute("Version", Config.VERSION)
 remotes:SetAttribute("LevelCount", #Config.LEVELS)
 remotes:SetAttribute("Phase", "Waiting")
@@ -104,9 +114,14 @@ local DEER_LABELS = {
 	chase = "%s is chasing!",
 	windup = "%s: STOMP! Get out of the lane!",
 	charge = "%s: CHARGE!",
+	leapwind = "%s: POUNCE! Leave the ring!",
+	leap = "%s: BOING!",
 	recover = "%s: phew...",
+	search = "%s: where did you go?",
 	["return"] = "%s is going back to bed",
 }
+-- the animations know these poses; the new moves borrow the nearest one
+local DEER_POSE = { search = "waking", leapwind = "windup", leap = "charge" }
 
 -- Applying the rule engine's decisions --------------------------------------------
 
@@ -178,19 +193,6 @@ local function deny(player, action, reason)
 	end
 end
 
-function actions.enter(player, slot)
-	local session = sessions[player]
-	if not session then
-		return false, "NoSession"
-	end
-	local ok, why = core:requestEnter(session.id, slot, positionOf(session), now())
-	applyEvents()
-	if not ok then
-		deny(player, "Enter", why)
-	end
-	return ok, why
-end
-
 function actions.grab(player, level, index)
 	local session = sessions[player]
 	if not session then
@@ -217,15 +219,41 @@ function actions.open(player, slot)
 	return ok, why
 end
 
+function actions.power(player, name)
+	local session = sessions[player]
+	if not session then
+		return false, "NoSession"
+	end
+	local ok, why = core:requestPower(session.id, name, now())
+	applyEvents()
+	if not ok then
+		deny(player, "Power", why)
+	end
+	return ok, why
+end
+
+-- The only thing a client may ask for directly: "I pressed a power button".
+-- Anything that is not a short name is dropped, presses are rate-limited, and
+-- the rule engine checks the rest. Nothing else a client sends is listened to.
+local lastPowerAsk = {}
+powerEvent.OnServerEvent:Connect(function(player, name)
+	if type(name) ~= "string" or #name > 24 then
+		return
+	end
+	local t = os.clock()
+	if t - (lastPowerAsk[player] or 0) < 0.15 then
+		return
+	end
+	lastPowerAsk[player] = t
+	actions.power(player, name)
+end)
+
 for slot, base in ipairs(world.bases) do
-	base.gatePrompt.Triggered:Connect(function(player)
-		actions.enter(player, slot)
-	end)
 	base.chestPrompt.Triggered:Connect(function(player)
 		actions.open(player, slot)
 	end)
 end
-for level, arena in ipairs(world.arenas) do
+for level, arena in ipairs(world.regions) do
 	for index, gift in ipairs(arena.gifts) do
 		gift.prompt.Triggered:Connect(function(player)
 			actions.grab(player, level, index)
@@ -287,9 +315,9 @@ local function onCharacter(session, character)
 
 	-- A name tag that friends can see from far away and through scenery.
 	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
-	local head = character:FindFirstChild("Head") or root
-	local tagLabel, tagGui = Build.billboard(head, session.player.DisplayName, { name = "ReindeerRunTag", height = 2.6, size = UDim2.fromOffset(170, 44), maxDistance = 900, alwaysOnTop = true, richText = true })
-	tagGui.StudsOffsetWorldSpace = Vector3.new(0, 2.6, 0)
+	-- (on the root part: Roblox swaps the head when the avatar's looks arrive, and the tag would go with it)
+	local tagLabel, tagGui = Build.billboard(root, session.player.DisplayName, { name = "ReindeerRunTag", height = 4.4, size = UDim2.fromOffset(170, 44), maxDistance = 900, alwaysOnTop = true, richText = true })
+	tagGui.StudsOffsetWorldSpace = Vector3.new(0, 4.4, 0)
 	session.tag = tagLabel
 	session.tagText = nil
 
@@ -366,6 +394,7 @@ local function onPlayerRemoving(player)
 	core:removePlayer(session.id, now())
 	applyEvents()
 	sessions[player] = nil
+	lastPowerAsk[player] = nil
 	if byId[session.id] == session then
 		byId[session.id] = nil
 	end
@@ -382,7 +411,7 @@ local function syncSpeeds()
 	for _, session in pairs(sessions) do
 		local humanoid = session.humanoid
 		if session.alive and humanoid and humanoid.Parent then
-			local speed, frozen = core:desiredSpeed(session.id)
+			local speed, frozen = core:desiredSpeed(session.id, now())
 			if humanoid.WalkSpeed ~= speed then
 				humanoid.WalkSpeed = speed
 			end
@@ -396,36 +425,65 @@ local function syncSpeeds()
 end
 
 local function syncDeer()
-	for level, arenaView in ipairs(world.arenas) do
+	local t = now()
+	for level, view in ipairs(world.regions) do
 		local deer = core.deer[level]
-		local arena = layout.arenas[level]
-		local view = arenaView.deer
-		if view.x ~= deer.x or view.z ~= deer.z or view.hx ~= deer.hx or view.hz ~= deer.hz then
-			view.x, view.z, view.hx, view.hz = deer.x, deer.z, deer.hx, deer.hz
-			local position = Vector3.new(arena.cx + deer.x, 0.1, arena.cz + deer.z)
-			view.root.CFrame = CFrame.lookAt(position, position + Vector3.new(deer.hx, 0, deer.hz))
+		local region = layout.regions[level]
+		local body = view.deer
+		local height = deer.height or 0
+		if body.x ~= deer.x or body.z ~= deer.z or body.hx ~= deer.hx or body.hz ~= deer.hz or body.height ~= height then
+			body.x, body.z, body.hx, body.hz, body.height = deer.x, deer.z, deer.hx, deer.hz, height
+			local at = region.toWorld(deer.x, 0, deer.z)
+			local ahead = region.toWorld(deer.x + deer.hx, 0, deer.z + deer.hz)
+			local position = Vector3.new(at.x, 0.1 + height, at.z)
+			body.root.CFrame = CFrame.lookAt(position, Vector3.new(ahead.x, 0.1 + height, ahead.z))
 		end
-		if view.mode ~= deer.mode then
-			view.mode = deer.mode
-			view.model:SetAttribute("Mode", deer.mode)
-			view.label.Text = string.format(DEER_LABELS[deer.mode] or "%s", Config.LEVELS[level].name)
+		if body.mode ~= deer.mode then
+			body.mode = deer.mode
+			body.model:SetAttribute("Mode", DEER_POSE[deer.mode] or deer.mode)
+			body.model:SetAttribute("Doing", deer.mode)
+			body.label.Text = string.format(DEER_LABELS[deer.mode] or "%s", Config.LEVELS[level].name)
 		end
-		local lane = arenaView.lane
-		local showLane = deer.mode == "windup" or deer.mode == "charge"
-		if showLane then
-			local length = deer.laneLength or 10
-			local start = Vector3.new(arena.cx + (deer.laneX or deer.x), 0.25, arena.cz + (deer.laneZ or deer.z))
-			local direction = Vector3.new(deer.dirX, 0, deer.dirZ)
-			if arenaView.laneStamp ~= deer.modeUntil or not arenaView.laneVisible then
-				arenaView.laneStamp = deer.modeUntil
+		local slowed = t < (deer.slowUntil or 0)
+		if body.slowed ~= slowed then
+			body.slowed = slowed
+			body.model:SetAttribute("Slowed", slowed)
+		end
+
+		-- the lane a charge will take
+		local lane = view.lane
+		if deer.mode == "windup" or deer.mode == "charge" then
+			if view.laneStamp ~= deer.modeUntil or not view.laneVisible then
+				view.laneStamp = deer.modeUntil
+				local length = deer.laneLength or 10
+				local fromX, fromZ = deer.laneX or deer.x, deer.laneZ or deer.z
+				local a = region.toWorld(fromX, 0, fromZ)
+				local b = region.toWorld(fromX + deer.dirX * length, 0, fromZ + deer.dirZ * length)
 				lane.Size = Vector3.new(Config.CATCH_RADIUS * 2, 0.12, length)
-				lane.CFrame = CFrame.lookAt(start, start + direction) * CFrame.new(0, 0, -length / 2)
-				lane.Transparency = deer.mode == "windup" and 0.4 or 0.7
-				arenaView.laneVisible = true
+				lane.CFrame = CFrame.lookAt(Vector3.new(a.x, 0.25, a.z), Vector3.new(b.x, 0.25, b.z)) * CFrame.new(0, 0, -length / 2)
+				lane.Transparency = deer.mode == "windup" and 0.35 or 0.7
+				view.laneVisible = true
 			end
-		elseif arenaView.laneVisible then
-			arenaView.laneVisible = false
+		elseif view.laneVisible then
+			view.laneVisible = false
 			lane.Transparency = 1
+		end
+
+		-- the ring a pounce will land in
+		local ring = view.ring
+		if deer.mode == "leapwind" or deer.mode == "leap" then
+			if view.ringStamp ~= deer.modeUntil or not view.ringVisible then
+				view.ringStamp = deer.modeUntil
+				local radius = Config.LEVELS[level].leap.radius
+				local c = region.toWorld(deer.leapX, 0, deer.leapZ)
+				ring.Size = Vector3.new(0.14, radius * 2, radius * 2)
+				ring.CFrame = CFrame.new(c.x, 0.24, c.z) * CFrame.Angles(0, 0, math.rad(90))
+				ring.Transparency = deer.mode == "leapwind" and 0.35 or 0.65
+				view.ringVisible = true
+			end
+		elseif view.ringVisible then
+			view.ringVisible = false
+			ring.Transparency = 1
 		end
 	end
 end
@@ -437,14 +495,18 @@ local function setPartsVisible(parts, visible)
 end
 
 local function syncGifts()
-	for level, arenaView in ipairs(world.arenas) do
-		for index, giftView in ipairs(arenaView.gifts) do
-			local visible = core.gifts[level][index].owner == nil
+	for level, view in ipairs(world.regions) do
+		for index, giftView in ipairs(view.gifts) do
+			local gift = core.gifts[level][index]
+			local visible = gift.out and gift.owner == nil
 			if giftView.visible ~= visible then
 				giftView.visible = visible
 				setPartsVisible(giftView.parts, visible)
 				giftView.prompt.Enabled = visible
 				giftView.glow.Enabled = visible
+				if giftView.sparkles then
+					giftView.sparkles.Enabled = visible
+				end
 			end
 		end
 	end
@@ -454,9 +516,8 @@ local function syncCarryVisual(session, p)
 	local state = core:carryState(session.id)
 	local wants = state == "Carrying" and session.alive and session.root and session.root.Parent
 	if wants and not (session.carryVisual and session.carryVisual.Parent) then
-		local spot = p and p.gift and layout.arenas[p.gift.level].gifts[p.gift.index]
-		local daring = spot and spot.daring
-		local present = Props.present(nil, session.root.CFrame * CFrame.new(0, 3.3, 0), 1.9, daring and Build.rgb(214, 50, 60) or Build.rgb(46, 160, 98), daring and Build.rgb(255, 210, 80) or Build.rgb(250, 250, 255))
+		local look = WorldBuilder.TIER_LOOK[p and p.gift and p.gift.tier or "green"] or WorldBuilder.TIER_LOOK.green
+		local present = Props.present(nil, session.root.CFrame * CFrame.new(0, 3.3, 0), 1.9, look.box, look.ribbon)
 		present.model.Name = "CarriedPresent"
 		for _, part in ipairs(present.parts) do
 			part.Anchored = false
@@ -475,7 +536,7 @@ end
 
 local function syncBases()
 	local owners = {}
-	for id, p in pairs(core.players) do
+	for _, p in pairs(core.players) do
 		if p.racing and p.slot then
 			owners[p.slot] = p
 		end
@@ -486,20 +547,21 @@ local function syncBases()
 		if base.titleText ~= title then
 			base.titleText = title
 			base.sign.Text = title
-		end
-		local gateText = "TRAVEL GATE"
-		if p and core.phase == "Racing" then
-			gateText = string.format("TRAVEL GATE\nLevel %d: %s", p.level, Config.LEVELS[p.level].name)
-		end
-		if base.gateText ~= gateText then
-			base.gateText = gateText
-			base.gateLabel.Text = gateText
+			base.flagLabel.Text = p and p.name or ""
 		end
 		local secured = p ~= nil and p.gift ~= nil and p.secured == true
 		if base.securedVisible ~= secured then
 			base.securedVisible = secured
 			setPartsVisible(base.secured.parts, secured)
 			base.chestLabel.Text = secured and "OPEN ME!" or "TOY CHEST"
+		end
+		-- the decoy this racer has dropped, if any
+		local decoy = p and p.decoy or nil
+		local view = base.decoy
+		local stamp = decoy and decoy.untilAt or nil
+		if view.stamp ~= stamp then
+			view.stamp = stamp
+			view.root.CFrame = decoy and CFrame.new(decoy.wx, 1.4, decoy.wz) or view.rest
 		end
 		-- toy shelf
 		local toys = p and p.toys or {}
@@ -554,6 +616,7 @@ local function syncGlobals()
 end
 
 local function syncPlayers()
+	local t = now()
 	for _, session in pairs(sessions) do
 		local p = core.players[session.id]
 		if p then
@@ -562,13 +625,69 @@ local function syncPlayers()
 			setAttr(session, "RRLevel", p.level)
 			setAttr(session, "RRCompleted", p.completed)
 			setAttr(session, "RRLives", p.lives)
-			setAttr(session, "RRSpeed", p.speed)
-			setAttr(session, "RRGrace", p.grace)
 			setAttr(session, "RRToys", table.concat(p.toys, ","))
 			setAttr(session, "RRCarry", core:carryState(session.id))
+			setAttr(session, "RRTier", p.gift and p.gift.tier or "")
 			setAttr(session, "RRInArena", p.inArena == true)
 			setAttr(session, "RRTimeoutUntil", p.timeoutUntil)
-			setAttr(session, "RRObjective", core:objective(session.id))
+			local objective = core:objective(session.id)
+			setAttr(session, "RRObjective", objective)
+			-- powers: "Zoom:2,Shield:1" and, for buttons that are resting, when they are ready again
+			local powers, resting = {}, {}
+			for _, name in ipairs(Config.POWER_ORDER) do
+				local level = core:powerLevel(p, name)
+				if level > 0 then
+					table.insert(powers, name .. ":" .. level)
+					local ready = p.cooldowns[name]
+					if ready and ready > t then
+						table.insert(resting, string.format("%s:%.2f", name, ready))
+					end
+				end
+			end
+			setAttr(session, "RRPowers", table.concat(powers, ","))
+			setAttr(session, "RRResting", table.concat(resting, ","))
+			setAttr(session, "RRShield", p.shield or 0)
+			setAttr(session, "RRHidden", p.hidden == true)
+			setAttr(session, "RRHideUntil", p.hidden and p.hideUntil or 0)
+			-- what the reindeer of this player's level is doing to THEM (drives the big warnings)
+			local danger = ""
+			if p.racing and p.gift and not p.secured then
+				local deer = core.deer[p.level]
+				if deer.known[session.id] and deer.mode ~= "sleep" then
+					danger = deer.mode
+				end
+			end
+			setAttr(session, "RRDanger", danger)
+			-- where the arrow on the screen should point
+			local target = nil
+			if objective == "GoToRegion" then
+				local mouth = layout.regions[p.level].toWorld(0, 0, -10)
+				target = Vector3.new(mouth.x, 3, mouth.z)
+			elseif objective == "GrabPresent" then
+				local position = positionOf(session)
+				local best, bestScore = nil, math.huge
+				for _, gift in ipairs(core.gifts[p.level]) do
+					if gift.out and gift.owner == nil then
+						local score = position and ((gift.x - position.x) ^ 2 + (gift.z - position.z) ^ 2) or 0
+						if gift.tier ~= "green" then
+							score = score + 1e6 -- point beginners at the easier ones first
+						end
+						if score < bestScore then
+							best, bestScore = gift, score
+						end
+					end
+				end
+				if best then
+					target = Vector3.new(best.x, 3, best.z)
+				end
+			elseif objective == "OpenPresent" and p.slot then
+				local chest = layout.bases[p.slot].chest
+				target = Vector3.new(chest.x, 3, chest.z)
+			end
+			if session.attrs.RRTarget ~= target then
+				session.attrs.RRTarget = target
+				session.player:SetAttribute("RRTarget", target)
+			end
 			syncCarryVisual(session, p)
 			if session.tag and session.tag.Parent then
 				local text = session.player.DisplayName
@@ -750,11 +869,12 @@ if Hooks then
 	Hooks.sessions = sessions
 	Hooks.actions = actions
 	Hooks.notifyEvent = notifyEvent
+	Hooks.seed = seed
 	Hooks.playTogether = playTogether
 	Hooks.serverName = SERVER_NAME
 end
 
-print(string.format("[ReindeerRun] v%s ready: %d reindeer levels, %d bases, lifetime stats %s.", Config.VERSION, #Config.LEVELS, #world.bases, playerData:isSaving() and "saved between visits" or ("this visit only - saving " .. playerData.reason)))
+print(string.format("[ReindeerRun] v%s ready: %d reindeer levels, %d workshops, %d parts in the world, lifetime stats %s.", Config.VERSION, #Config.LEVELS, #world.bases, world.partCount or 0, playerData:isSaving() and "saved between visits" or ("this visit only - saving " .. playerData.reason)))
 
 if testArgs then
 	local okTest, err = pcall(function()

@@ -5,8 +5,10 @@
 -- 2. Starts a real session (one server + two clients) from it. Because the file
 --    has no test code, two small checker scripts are added to the copy held in
 --    memory for this session only (they are never written to the file). They
---    confirm the game plays normally, that no test remote exists, and that the
---    things a cheating client could try from its own machine do nothing.
+--    confirm the game plays normally, that no test remote exists, that the
+--    only message the server listens to from a player's machine is "I pressed
+--    a power button", and that the things a cheating client could try from
+--    its own machine do nothing.
 --
 -- Limit: this still runs inside Studio on one PC. It proves what is in the file
 -- and how the file behaves; it is not a test on Roblox's own servers.
@@ -33,8 +35,9 @@ end
 -- 1. What is in the file ---------------------------------------------------------
 local ROOTS = { "Workspace", "Lighting", "ReplicatedFirst", "ReplicatedStorage", "ServerScriptService", "ServerStorage", "StarterGui", "StarterPack", "StarterPlayer" }
 local TEST_NAMES = { Tests = true, TestAgent = true, TestWatchdog = true, TestGate = true, Hooks = true, PlaySession = true, TestKit = true, TestRunner = true, TestRemote = true }
-local TEST_WORDS = { "TestRemote", "StudioTestService", "GetTestArgs", "reindeerRunTest", "OnServerEvent", "OnServerInvoke", "InputHoldBegin" }
+local TEST_WORDS = { "TestRemote", "StudioTestService", "GetTestArgs", "reindeerRunTest", "OnServerInvoke", "InputHoldBegin" }
 local scripts, badNames, badWords, remotesInFile = 0, {}, {}, {}
+local listeners = {}
 for _, rootName in ipairs(ROOTS) do
 	for _, item in ipairs(game:GetService(rootName):GetDescendants()) do
 		if TEST_NAMES[item.Name] or (item:IsA("LuaSourceContainer") and string.find(item.Name, "Spec$")) then
@@ -47,6 +50,10 @@ for _, rootName in ipairs(ROOTS) do
 					table.insert(badWords, item.Name .. ":" .. word)
 				end
 			end
+			local _, count = string.gsub(item.Source, "OnServerEvent", "")
+			for _ = 1, count do
+				table.insert(listeners, item.Name)
+			end
 		end
 		if item:IsA("RemoteEvent") or item:IsA("RemoteFunction") or item:IsA("UnreliableRemoteEvent") then
 			table.insert(remotesInFile, item:GetFullName())
@@ -55,13 +62,14 @@ for _, rootName in ipairs(ROOTS) do
 end
 check(string.format("file: the game is in it (%d scripts)", scripts), scripts >= 10, scripts)
 check("file: nothing named like test code (no Tests folder, test agent, watchdog, hooks or specs)", #badNames == 0, table.concat(badNames, ", "))
-check("file: no script mentions a test remote, Studio's test service, a server-side remote handler or scripted prompt presses", #badWords == 0, table.concat(badWords, ", "))
+check("file: no script mentions a test remote, Studio's test service, a remote function handler or scripted prompt presses", #badWords == 0, table.concat(badWords, ", "))
+check("file: the server listens to players' machines in exactly one place (the power buttons, in Main)", #listeners == 1 and listeners[1] == "Main", table.concat(listeners, ", "))
 check("file: no remotes are stored in the file", #remotesInFile == 0, table.concat(remotesInFile, ", "))
 local okConfig, Config = pcall(function()
 	return require(game:GetService("ReplicatedStorage").ReindeerRun.Config)
 end)
 check("file: Toy Book saving is switched off in Config", okConfig and Config.SAVE_LIFETIME_STATS == false, okConfig and tostring(Config.SAVE_LIFETIME_STATS) or Config)
-check("file: the race is the approved seven levels", okConfig and #Config.LEVELS == 7 and Config.NINE_REINDEER_RACE == false, okConfig and #Config.LEVELS)
+check("file: the race is the approved seven levels", okConfig and #Config.LEVELS == 7 and Config.LEVELS[1].name == "Comet" and Config.LEVELS[7].name == "Dancer", okConfig and #Config.LEVELS)
 
 -- 2. How it behaves ------------------------------------------------------------------
 local SERVER_CHECKER = [==[
@@ -146,8 +154,8 @@ if not check("game: the server script started", remotes ~= nil) then
 end
 check("server: test mode is off", remotes:GetAttribute("TestMode") == false, remotes:GetAttribute("TestMode"))
 check("server: Toy Book saving is off", remotes:GetAttribute("Saving") == false, remotes:GetAttribute("Saving"))
-local expected = "ReplicatedStorage.ReindeerRunRemotes.Notify"
-check("server: the game's only remote is the one-way message event; there is no test remote", remoteList() == expected, remoteList())
+local expected = "ReplicatedStorage.ReindeerRunRemotes.Notify, ReplicatedStorage.ReindeerRunRemotes.UsePower"
+check("server: the game's only remotes are the one-way message event and the power button; there is no test remote", remoteList() == expected, remoteList())
 
 waitFor(function()
 	return #Players:GetPlayers() >= 2
@@ -163,7 +171,13 @@ end, 45)
 task.wait(1.5)
 check("game: a normal race starts by itself, with no test code involved", remotes:GetAttribute("Phase") == "Racing" and remotes:GetAttribute("Practice") == false, remotes:GetAttribute("Phase"))
 local a, b = players[1], players[2]
-check("game: both players race from separate workshops with equal stats", a:GetAttribute("RRRacing") == true and b:GetAttribute("RRRacing") == true and a:GetAttribute("RRSlot") ~= b:GetAttribute("RRSlot") and a:GetAttribute("RRSpeed") == b:GetAttribute("RRSpeed") and a:GetAttribute("RRLives") == 3 and b:GetAttribute("RRLives") == 3)
+check("game: both players race from separate workshops with equal stats", a:GetAttribute("RRRacing") == true and b:GetAttribute("RRRacing") == true and a:GetAttribute("RRSlot") ~= b:GetAttribute("RRSlot") and (a:GetAttribute("RRPowers") or "") == "" and (b:GetAttribute("RRPowers") or "") == "" and a:GetAttribute("RRLives") == 3 and b:GetAttribute("RRLives") == 3)
+local function walkSpeed(player)
+	local humanoid = player.Character and player.Character:FindFirstChildOfClass("Humanoid")
+	return humanoid and humanoid.WalkSpeed or -1
+end
+local speedBefore = { [a] = walkSpeed(a), [b] = walkSpeed(b) }
+check("game: both players move at the same speed", speedBefore[a] == speedBefore[b] and speedBefore[a] > 0, speedBefore[a])
 
 -- the clients now try what a cheating client could try from its own machine
 waitFor(function()
@@ -176,11 +190,11 @@ for _, player in ipairs({ a, b }) do
 		check("client " .. player.Name .. ": the game's screen is running", reply.hud == true)
 		check("client " .. player.Name .. ": has no test agent script and can see no test remote", reply.agent == false and reply.testRemote == false, tostring(reply.agent) .. "/" .. tostring(reply.testRemote))
 		check("client " .. player.Name .. ": no script errors", #(reply.errors or { "?" }) == 0, table.concat(reply.errors or {}, " | "))
-		info(string.format("client %s pressed %d far-away prompts from a script; the server answered %d of them with a refusal", player.Name, reply.pressed or -1, reply.denied or 0))
+		info(string.format("client %s pressed %d far-away prompts from a script and sent %d made-up power button presses; the server answered %d of them with a refusal", player.Name, reply.pressed or -1, reply.powerAsks or -1, reply.denied or 0))
 	end
-	check("abuse: " .. player.Name .. " fired the message event at the server, faked their level and speed, and pressed every prompt from afar: nothing changed on the server",
-		player:GetAttribute("RRLevel") == 1 and player:GetAttribute("RRCompleted") == 0 and player:GetAttribute("RRCarry") == "None" and player:GetAttribute("RRInArena") == false and player:GetAttribute("RRSpeed") == a:GetAttribute("RRSpeed") and player:GetAttribute("RRLives") == 3 and (player:GetAttribute("RRToys") or "") == "",
-		string.format("level %s carry %s arena %s speed %s", tostring(player:GetAttribute("RRLevel")), tostring(player:GetAttribute("RRCarry")), tostring(player:GetAttribute("RRInArena")), tostring(player:GetAttribute("RRSpeed"))))
+	check("abuse: " .. player.Name .. " fired the message event at the server, faked their level and powers, pressed every prompt from afar and pressed power buttons they do not have: nothing changed on the server",
+		player:GetAttribute("RRLevel") == 1 and player:GetAttribute("RRCompleted") == 0 and player:GetAttribute("RRCarry") == "None" and (player:GetAttribute("RRPowers") or "") == "" and (player:GetAttribute("RRResting") or "") == "" and walkSpeed(player) == speedBefore[player] and player:GetAttribute("RRLives") == 3 and (player:GetAttribute("RRToys") or "") == "",
+		string.format("level %s carry %s powers '%s' speed %s", tostring(player:GetAttribute("RRLevel")), tostring(player:GetAttribute("RRCarry")), tostring(player:GetAttribute("RRPowers")), tostring(walkSpeed(player))))
 end
 check("abuse: a client pretending the race is over or that test mode is on changes nothing on the server", remotes:GetAttribute("Phase") == "Racing" and remotes:GetAttribute("TestMode") == false and (remotes:GetAttribute("WinnerName") or "") == "")
 check("server: still no test remote after the clients tried", remoteList() == expected, remoteList())
@@ -238,11 +252,31 @@ end)
 pcall(function()
 	player:SetAttribute("RRLevel", 7)
 	player:SetAttribute("RRCompleted", 7)
-	player:SetAttribute("RRSpeed", 99)
+	player:SetAttribute("RRPowers", "Zoom:3,Dash:3,Decoy:3,Freeze:3")
 	remotes:SetAttribute("Phase", "Results")
 	remotes:SetAttribute("TestMode", true)
 	remotes:SetAttribute("WinnerName", player.Name)
 end)
+-- 2b. press power buttons this player does not have, and send rubbish instead of a name
+result.powerAsks = 0
+local usePower = remotes:FindFirstChild("UsePower")
+for _, name in ipairs({ "Zoom", "Dash", "Decoy", "Freeze", "Shield", "Win", "" }) do
+	pcall(function()
+		usePower:FireServer(name)
+	end)
+	result.powerAsks = result.powerAsks + 1
+	task.wait(0.2)
+end
+pcall(function()
+	usePower:FireServer({ name = "Zoom" })
+	usePower:FireServer(7)
+	usePower:FireServer(string.rep("Zoom", 5000))
+	usePower:FireServer("Zoom", "Zoom", { level = 7 })
+	for _ = 1, 200 do
+		usePower:FireServer("Zoom")
+	end
+end)
+result.powerAsks = result.powerAsks + 204
 -- 3. make every prompt usable from anywhere and press it from a script
 for _, prompt in ipairs(CollectionService:GetTagged("ReindeerRunPrompt")) do
 	pcall(function()
