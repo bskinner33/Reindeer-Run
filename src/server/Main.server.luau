@@ -22,6 +22,7 @@ local Config = require(shared:WaitForChild("Config"))
 local Layout = require(shared:WaitForChild("Layout"))
 local RaceCore = require(script.Parent:WaitForChild("RaceCore"))
 local PlayerData = require(script.Parent:WaitForChild("PlayerData"))
+local PlayTogether = require(script.Parent:WaitForChild("PlayTogether"))
 local worldFolder = script.Parent:WaitForChild("World")
 local WorldBuilder = require(worldFolder:WaitForChild("WorldBuilder"))
 local ToyModels = require(shared:WaitForChild("ToyModels"))
@@ -60,6 +61,25 @@ remotes:SetAttribute("LevelCount", #Config.LEVELS)
 remotes:SetAttribute("Phase", "Waiting")
 remotes:SetAttribute("Saving", playerData:isSaving())
 remotes:SetAttribute("TestMode", testArgs ~= nil)
+
+-- "Are we in the same game?" Every server has a short name made from its
+-- Roblox server id. Players who see the same name on their screens are in the
+-- same server; different names mean Roblox put them in different servers.
+local SLEIGH_WORDS = { "HOLLY", "SNOW", "STAR", "BELL", "PINE", "COCOA", "MITTEN", "CANDY", "FROST", "JINGLE", "TINSEL", "IGLOO", "GINGER", "CAROL", "IVY", "ANGEL" }
+local function sleighName(jobId)
+	if jobId == nil or jobId == "" then
+		return "STUDIO"
+	end
+	local hash = 7
+	for i = 1, #jobId do
+		hash = (hash * 31 + string.byte(jobId, i)) % 1000003
+	end
+	return string.format("%s-%02d", SLEIGH_WORDS[hash % #SLEIGH_WORDS + 1], math.floor(hash / #SLEIGH_WORDS) % 100)
+end
+local SERVER_NAME = sleighName(game.JobId)
+remotes:SetAttribute("ServerName", SERVER_NAME)
+remotes:SetAttribute("ServerSize", Players.MaxPlayers)
+remotes:SetAttribute("Together", "off")
 remotes.Parent = ReplicatedStorage
 
 Players.RespawnTime = 2
@@ -265,6 +285,14 @@ local function onCharacter(session, character)
 	end
 	character.DescendantAdded:Connect(group)
 
+	-- A name tag that friends can see from far away and through scenery.
+	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
+	local head = character:FindFirstChild("Head") or root
+	local tagLabel, tagGui = Build.billboard(head, session.player.DisplayName, { name = "ReindeerRunTag", height = 2.6, size = UDim2.fromOffset(170, 44), maxDistance = 900, alwaysOnTop = true, richText = true })
+	tagGui.StudsOffsetWorldSpace = Vector3.new(0, 2.6, 0)
+	session.tag = tagLabel
+	session.tagText = nil
+
 	local function gone()
 		if session.character == character and session.alive then
 			session.alive = false
@@ -293,6 +321,20 @@ local function onCharacter(session, character)
 	applyEvents()
 end
 
+-- One line in the server log whenever somebody comes or goes or a race starts,
+-- so that "were we in the same server?" can be answered afterwards.
+local function logSession(what)
+	local names = {}
+	for _, player in ipairs(Players:GetPlayers()) do
+		local p = core.players[player.UserId]
+		table.insert(names, string.format("%s(%s)", player.DisplayName, p and p.racing and ("level " .. p.level) or "waiting"))
+	end
+	print(string.format("[ReindeerRun] sleigh %s: %s. %d here: %s. Race %d, %s.", SERVER_NAME, what, #names, table.concat(names, ", "), core.roundId, core.phase))
+end
+
+local playTogether = nil
+local lookSoon = nil
+
 local function onPlayerAdded(player)
 	if sessions[player] then
 		return
@@ -302,6 +344,11 @@ local function onPlayerAdded(player)
 	byId[session.id] = session
 	playerData:start(player)
 	core:addPlayer(session.id, player.DisplayName, now())
+	applyEvents()
+	logSession(player.DisplayName .. " joined")
+	if lookSoon then
+		lookSoon()
+	end
 	player.CharacterAdded:Connect(function(character)
 		onCharacter(session, character)
 	end)
@@ -322,6 +369,10 @@ local function onPlayerRemoving(player)
 	if byId[session.id] == session then
 		byId[session.id] = nil
 	end
+	if playTogether then
+		playTogether:playerLeft(player)
+	end
+	logSession(player.DisplayName .. " left")
 	task.spawn(playerData.release, playerData, player)
 end
 
@@ -492,6 +543,7 @@ local function syncGlobals()
 	end
 	if lastPhase ~= core.phase then
 		lastPhase = core.phase
+		logSession("now " .. core.phase)
 		remotes:SetAttribute("WinnerName", core.winnerName or "")
 		remotes:SetAttribute("EndReason", core.endReason or "")
 		local okJson, json = pcall(function()
@@ -518,6 +570,17 @@ local function syncPlayers()
 			setAttr(session, "RRTimeoutUntil", p.timeoutUntil)
 			setAttr(session, "RRObjective", core:objective(session.id))
 			syncCarryVisual(session, p)
+			if session.tag and session.tag.Parent then
+				local text = session.player.DisplayName
+				if p.racing and core.phase == "Racing" then
+					local triple = Config.BASE_COLORS[((p.slot or 1) - 1) % #Config.BASE_COLORS + 1]
+					text = string.format('<font color="#%02X%02X%02X">●</font> %s  <font color="#FFD250">%d</font> <font color="#FF5A6A">%s</font>', triple[1], triple[2], triple[3], text, p.level, string.rep("♥", p.lives))
+				end
+				if session.tagText ~= text then
+					session.tagText = text
+					session.tag.Text = text
+				end
+			end
 		end
 	end
 end
@@ -548,6 +611,121 @@ for _, player in ipairs(Players:GetPlayers()) do
 	task.spawn(onPlayerAdded, player)
 end
 
+-- Play Together: on Roblox's own servers, a newer server sends its players to
+-- the oldest one, so a family always ends up in the same game.
+do
+	local RunServiceIsStudio = RunService:IsStudio()
+	local whyOff = nil
+	if Config.PLAY_TOGETHER ~= true then
+		whyOff = "switched off in Config"
+	elseif RunServiceIsStudio or game.JobId == "" then
+		whyOff = "not used in Studio"
+	elseif game.PrivateServerId ~= "" then
+		whyOff = "not used in private servers"
+	end
+	local map = nil
+	if not whyOff then
+		local ok, result = pcall(function()
+			return game:GetService("MemoryStoreService"):GetSortedMap(Config.PLAY_TOGETHER_MEMORY_NAME)
+		end)
+		if ok then
+			map = result
+		else
+			whyOff = "shared memory is not available: " .. tostring(result)
+		end
+	end
+	local TeleportService = game:GetService("TeleportService")
+	playTogether = PlayTogether.new({
+		enabled = whyOff == nil,
+		id = game.JobId,
+		started = os.time(),
+		capacity = Players.MaxPlayers,
+		entrySeconds = Config.PLAY_TOGETHER_LOOK_SECONDS * 3,
+		store = {
+			set = function(key, value, seconds)
+				map:SetAsync(key, value, seconds)
+			end,
+			remove = function(key)
+				map:RemoveAsync(key)
+			end,
+			list = function()
+				return map:GetRangeAsync(Enum.SortDirection.Ascending, 100)
+			end,
+		},
+		getPlayers = function()
+			local list = Players:GetPlayers()
+			table.sort(list, function(a, b)
+				local pa, pb = core.players[a.UserId], core.players[b.UserId]
+				return (pa and pa.joinSeq or 0) < (pb and pb.joinSeq or 0)
+			end)
+			return list
+		end,
+		hopsOf = function(player)
+			local ok, data = pcall(function()
+				return player:GetJoinData().TeleportData
+			end)
+			return ok and type(data) == "table" and tonumber(data.rrHops) or 0
+		end,
+		teleport = function(player, serverId, hops)
+			local options = Instance.new("TeleportOptions")
+			options.ServerInstanceId = serverId
+			options:SetTeleportData({ rrHops = hops })
+			TeleportService:TeleportAsync(game.PlaceId, { player }, options)
+		end,
+		notify = function(player, kind, data)
+			if kind == "Gathering" then
+				data = { name = sleighName(data.home) }
+			end
+			notifyEvent:FireClient(player, kind, data)
+		end,
+		log = function(message)
+			warn("[ReindeerRun] play together: " .. message)
+		end,
+	})
+	local lastStatus = nil
+	local function look()
+		local status = playTogether:beat()
+		if status ~= lastStatus then
+			lastStatus = status
+			remotes:SetAttribute("Together", status)
+			print(string.format("[ReindeerRun] play together: sleigh %s is '%s' (%d server(s) seen, home is %s)%s", SERVER_NAME, status, playTogether.seen, sleighName(playTogether.homeId), playTogether.lastError and (" - " .. playTogether.lastError) or ""))
+		end
+	end
+	if whyOff then
+		print("[ReindeerRun] play together: " .. whyOff .. ".")
+	else
+		TeleportService.TeleportInitFailed:Connect(function(player, result, message)
+			playTogether:teleportFailed(player, tostring(result) .. " " .. tostring(message))
+		end)
+		local looking = false
+		lookSoon = function()
+			task.delay(Config.PLAY_TOGETHER_FIRST_LOOK_SECONDS, function()
+				if not looking then
+					looking = true
+					pcall(look)
+					looking = false
+				end
+			end)
+		end
+		task.spawn(function()
+			while true do
+				task.wait(Config.PLAY_TOGETHER_LOOK_SECONDS)
+				if not looking then
+					looking = true
+					pcall(look)
+					looking = false
+				end
+			end
+		end)
+		game:BindToClose(function()
+			playTogether:close()
+		end)
+		if #Players:GetPlayers() > 0 then
+			lookSoon()
+		end
+	end
+end
+
 -- Save lifetime stats now and then, and when the server closes.
 if playerData:isSaving() then
 	task.spawn(function()
@@ -572,6 +750,8 @@ if Hooks then
 	Hooks.sessions = sessions
 	Hooks.actions = actions
 	Hooks.notifyEvent = notifyEvent
+	Hooks.playTogether = playTogether
+	Hooks.serverName = SERVER_NAME
 end
 
 print(string.format("[ReindeerRun] v%s ready: %d reindeer levels, %d bases, lifetime stats %s.", Config.VERSION, #Config.LEVELS, #world.bases, playerData:isSaving() and "saved between visits" or ("this visit only - saving " .. playerData.reason)))

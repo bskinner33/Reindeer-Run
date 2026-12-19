@@ -14,7 +14,7 @@
 
 local Config = {}
 
-Config.VERSION = "0.5.0-alpha"
+Config.VERSION = "0.6.0-alpha"
 
 -- Race rules ---------------------------------------------------------------
 Config.MAX_RACERS = 4
@@ -24,6 +24,21 @@ Config.TIMEOUT_SECONDS = 10
 Config.COUNTDOWN_SECONDS = 15 -- lobby countdown before a race
 Config.CHALLENGER_COUNTDOWN_SECONDS = 10 -- when a 2nd player interrupts solo practice
 Config.RESULTS_SECONDS = 15
+
+-- Playing together (developer decisions) ------------------------------------------
+-- Somebody who arrives while a race is running joins it straight away (at
+-- level one) instead of waiting alone for the next race. A racer whose
+-- connection dropped and who comes back during the same race carries on where
+-- they were. false = newcomers wait for the next race, as in v0.5.
+Config.LATE_JOIN = true
+-- Roblox normally puts a family in one server, but does not promise it. With
+-- this on, a newer server sends its players to the oldest server that has
+-- players (see server/PlayTogether). Only on Roblox's own servers, never in
+-- Studio or in private servers.
+Config.PLAY_TOGETHER = true
+Config.PLAY_TOGETHER_FIRST_LOOK_SECONDS = 4 -- after a player joins
+Config.PLAY_TOGETHER_LOOK_SECONDS = 15 -- afterwards
+Config.PLAY_TOGETHER_MEMORY_NAME = "ReindeerRunServersV1"
 
 -- Races that never finish (developer decisions, provisional numbers) -------------
 -- A race ends by itself after this long. Nobody wins a race that runs out of

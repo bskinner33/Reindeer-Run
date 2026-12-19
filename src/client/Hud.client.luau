@@ -213,7 +213,10 @@ local boardTitle = text({ Name = "Title", Font = TITLE_FONT, TextSize = 20, Text
 local boardList = new("Frame", { Name = "List", BackgroundTransparency = 1, Position = UDim2.fromOffset(8, 34), Size = UDim2.new(1, -16, 1, -40) }, {
 	new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }),
 })
-local board = panel({ Name = "Standings", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 6), Size = UDim2.fromOffset(BOARD_WIDTH, 78) }, { boardTitle, boardList })
+-- "Are we in the same game?": the server's short name. Same name on every
+-- screen = same server.
+local sessionLabel = text({ Name = "Session", TextSize = 19, TextColor3 = Color3.fromRGB(205, 220, 245), TextWrapped = false, AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 0, 1, -4), Size = UDim2.new(1, 0, 0, 24) })
+local board = panel({ Name = "Standings", AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -10, 0, 6), Size = UDim2.fromOffset(BOARD_WIDTH, 104) }, { boardTitle, boardList, sessionLabel })
 board.Parent = root
 
 -- Big enough to tap on a phone (about 74 x 44 pixels at the smallest scale).
@@ -434,7 +437,8 @@ end
 
 local function openHelp()
 	local card = openModal("help", "How to play", GOLD)
-	fillHowTo(card, 70, 60)
+	fillHowTo(card, 62, 54)
+	text({ Name = "Together", TextSize = 19, TextColor3 = Color3.fromRGB(150, 235, 175), AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -6), Size = UDim2.new(1, -40, 0, 48), Text = string.format("Playing together? Everyone should see the same sleigh name: %s. A different name means a different game.", tostring(remotes:GetAttribute("ServerName") or "?")) }).Parent = card
 end
 
 local LIFETIME = {
@@ -623,9 +627,18 @@ local function refreshBoard(phase)
 		return (a:GetAttribute("RRSlot") or 0) < (b:GetAttribute("RRSlot") or 0)
 	end)
 	boardTitle.Text = phase == "Racing" and (remotes:GetAttribute("Practice") and "PRACTICE RUN" or "RACE STANDINGS") or "PLAYERS"
+	local everyone = Players:GetPlayers()
+	sessionLabel.Text = string.format("Sleigh %s · %d here", tostring(remotes:GetAttribute("ServerName") or "?"), #everyone)
+	-- racers first, in race order; then anyone who is waiting for a turn
 	local list = racers
 	if phase ~= "Racing" and phase ~= "Results" then
-		list = Players:GetPlayers()
+		list = everyone
+	else
+		for _, other in ipairs(everyone) do
+			if not other:GetAttribute("RRRacing") then
+				table.insert(list, other)
+			end
+		end
 	end
 	-- only rebuild the rows when something they show has changed
 	local signature = { phase, tostring(remotes:GetAttribute("Practice")) }
@@ -664,7 +677,7 @@ local function refreshBoard(phase)
 		row.Parent = boardList
 		table.insert(boardRows, row)
 	end
-	board.Size = UDim2.fromOffset(BOARD_WIDTH, 40 + math.max(1, #boardRows) * 38)
+	board.Size = UDim2.fromOffset(BOARD_WIDTH, 66 + math.max(1, #boardRows) * 38)
 	placeButtons()
 end
 
@@ -816,7 +829,18 @@ notifyEvent.OnClientEvent:Connect(function(kind, data)
 	if kind == "RaceStart" then
 		if data.racing == false then
 			showToast("Race started - you are in the next one!", SNOW, 2.5)
+		elseif data.back then
+			showToast("Welcome back! Carry on where you were.", GREEN, 3)
+		elseif data.late then
+			showToast("You joined the race - GO!", GOLD, 3)
 		end
+	elseif kind == "RacerJoined" then
+		Sfx.tick()
+		showToast((data.name or "A friend") .. (data.back and " is back in the race!" or " joined the race!"), GREEN, 2.6)
+	elseif kind == "Gathering" then
+		showToast("Taking you to your family's sleigh " .. tostring(data.name or "") .. " ...", GOLD, 8)
+	elseif kind == "GatherFailed" then
+		showToast("Could not reach the others. Ask them for their sleigh name!", SNOW, 5)
 	elseif kind == "Entered" then
 		local level = LEVELS[data.level or 1]
 		if level then

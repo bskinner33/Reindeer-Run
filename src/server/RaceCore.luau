@@ -57,6 +57,7 @@ function RaceCore.new(config, layout, random)
 	self.standings = {}
 	self.players = {} -- [id] = player record
 	self.joinCounter = 0
+	self.departed = {} -- [id] = what a racer who left during this race had (so they can come back)
 	self.events = {}
 	self.gifts = {} -- [level][index] = { level, index, owner, x, z (world) }
 	self.deer = {} -- [level] = reindeer state (paddock-local coordinates)
@@ -166,6 +167,7 @@ function RaceCore:_resetRoundStats(p)
 	p.pending = nil
 	p.budget = self.config.MOVE_BUDGET_STUDS
 	p.idleX, p.idleZ = nil, nil
+	p.joinedLate = false
 end
 
 -- A racer did something (moved, used a prompt): the race is not abandoned.
@@ -213,6 +215,24 @@ end
 
 -- Player lifecycle ---------------------------------------------------------------
 
+function RaceCore:_freeSlot(preferred)
+	local used = {}
+	for _, p in pairs(self.players) do
+		if p.racing and p.slot then
+			used[p.slot] = true
+		end
+	end
+	if preferred and not used[preferred] then
+		return preferred
+	end
+	for slot = 1, self.config.MAX_RACERS do
+		if not used[slot] then
+			return slot
+		end
+	end
+	return nil
+end
+
 function RaceCore:addPlayer(id, name, now)
 	if self.players[id] then
 		return
@@ -232,15 +252,97 @@ function RaceCore:addPlayer(id, name, now)
 	if self.phase == "Waiting" then
 		self.phase = "Countdown"
 		self.deadline = now + self.config.COUNTDOWN_SECONDS
-	elseif self.phase == "Racing" or self.phase == "Results" then
+	elseif self.phase == "Racing" then
+		self:_joinRunningRace(p, now)
+	elseif self.phase == "Results" then
 		p.satOut = true -- first in line for the next race
 	end
+end
+
+-- Somebody arrived while a race is running. They are not left on their own:
+--   * a racer who dropped out of THIS race and came back carries on where they were
+--   * a newcomer joins the race straight away at level one, if a workshop is free
+--   * a newcomer who finds one player practising alone gets a fresh race together
+--     (the step loop sees them waiting and starts the countdown)
+function RaceCore:_joinRunningRace(p, now)
+	local back = self.departed[p.id] or p.returning
+	self.departed[p.id] = nil
+	if back and back.roundId ~= self.roundId then
+		back = nil
+	end
+	if self.config.LATE_JOIN == false or (self.practice and not back) then
+		p.satOut = true
+		return
+	end
+	local slot = self:_freeSlot(back and back.slot or nil)
+	if not slot then
+		-- every workshop is taken: first in line for one that frees up, or for the next race
+		p.satOut = true
+		p.returning = back
+		return
+	end
+	p.satOut = false
+	p.returning = nil
+	p.racing = true
+	p.slot = slot
+	p.lastProgressAt = now
+	p.joinedLate = true
+	if back then
+		p.level = back.level
+		p.completed = back.completed
+		p.lives = back.lives
+		p.speed = back.speed
+		p.grace = back.grace
+		p.toys = back.toys
+		p.catches = back.catches
+		p.timeoutUntil = back.timeoutUntil
+		p.lastProgressAt = back.lastProgressAt
+		p.joinedLate = back.joinedLate
+	end
+	if self.practice then
+		self.practice = false -- the race has two racers again
+	end
+	for _, other in ipairs(self:_sortedPlayers()) do
+		if other.id ~= p.id then
+			self:_notify(other.id, "RacerJoined", { name = p.name, back = back ~= nil })
+		end
+	end
+	self:_notify(p.id, "RaceStart", { practice = false, racing = true, late = true, back = back ~= nil })
+	self:_touch(now)
 end
 
 function RaceCore:removePlayer(id, now)
 	local p = self.players[id]
 	if not p then
 		return
+	end
+	if self.phase == "Racing" and p.racing then
+		-- Remember where they were, in case the connection dropped and they come
+		-- straight back. Leaving while carrying an unsecured present costs the
+		-- same as being caught, so leaving and returning never dodges a penalty.
+		local lives, catches, timeoutUntil = p.lives, p.catches, p.timeoutUntil
+		if p.gift and not p.secured then
+			lives = lives - 1
+			catches = catches + 1
+			if lives <= 0 then
+				lives = 0
+				timeoutUntil = now + self.config.TIMEOUT_SECONDS
+			end
+		end
+		self.departed[id] = {
+			roundId = self.roundId,
+			slot = p.slot,
+			level = p.level,
+			completed = p.completed,
+			lives = lives,
+			speed = p.speed,
+			grace = p.grace,
+			toys = p.toys,
+			catches = catches,
+			timeoutUntil = timeoutUntil,
+			lastProgressAt = p.lastProgressAt,
+			joinedLate = p.joinedLate,
+		}
 	end
 	self:_releaseGift(p)
 	self.players[id] = nil
@@ -299,6 +401,7 @@ function RaceCore:_startCountdown(now, seconds)
 	self.endReason = nil
 	self.raceEndsAt = 0
 	self.standings = {}
+	self.departed = {}
 	self:_resetWorld()
 	for _, p in ipairs(self:_sortedPlayers()) do
 		self:_resetRoundStats(p)
@@ -321,6 +424,7 @@ function RaceCore:_beginRound(now)
 		return a.joinSeq < b.joinSeq
 	end)
 	self.roundId = self.roundId + 1
+	self.departed = {}
 	self.phase = "Racing"
 	self.deadline = 0
 	self.winnerId = nil
@@ -964,6 +1068,19 @@ function RaceCore:step(now, dt, positions)
 		end
 		self:_startCountdown(now, self.config.CHALLENGER_COUNTDOWN_SECONDS)
 		return
+	end
+
+	-- A workshop came free while somebody is waiting: they join the race now.
+	if count > #racers and #racers < self.config.MAX_RACERS and self.config.LATE_JOIN ~= false then
+		for _, p in ipairs(self:_sortedPlayers()) do
+			if not p.racing and #racers < self.config.MAX_RACERS then
+				self:_joinRunningRace(p, now)
+				if p.racing then
+					table.insert(racers, p)
+					self:_place(p, now)
+				end
+			end
+		end
 	end
 
 	-- Time limit: the race cannot go on for ever. Nobody wins a race that runs out of time.
