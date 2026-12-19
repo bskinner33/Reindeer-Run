@@ -3,14 +3,19 @@
 
 	Reads everything from replicated attributes:
 	  ReplicatedStorage.ReindeerRunRemotes  : Phase, Deadline, Practice, WinnerName, Standings ...
-	  each Player                           : RRRacing, RRLevel, RRLives, RRSpeed, RRToys, RRObjective ...
+	  each Player                           : RRRacing, RRLevel, RRLives, RRToys, RRObjective,
+	                                          RRPowers, RRResting, RRShield, RRDanger, RRTarget ...
 	and from the one server->client RemoteEvent "Notify" for moments such as
-	"you found a toy". The HUD never sends anything to the server.
+	"you found a toy". The HUD sends exactly one thing to the server: "I pressed
+	this power button" (RemoteEvent "UsePower"). The server decides the rest.
+
+	Made for children who cannot read much yet: a picture and a few words say
+	what to do next, an arrow turns to point the way, and warnings are big.
 
 	Where things go (the same on PC, tablet and phone):
-	  top centre     level banner and the row of level numbers
+	  top centre     level banner, the row of level numbers, and warnings
 	  top right      standings, with the Help and Toy Book buttons underneath
-	  bottom centre  hearts and powers, and what to do next
+	  bottom centre  hearts and power buttons, and what to do next
 	  left side      nothing of ours: the top-left belongs to Roblox's chat and
 	                 the bottom-left to the on-screen thumbstick
 	  bottom right   nothing of ours: Roblox's jump button lives there
@@ -35,6 +40,7 @@ local ToyModels = require(shared:WaitForChild("ToyModels"))
 local Sfx = require(script.Parent:WaitForChild("Sfx"))
 local remotes = ReplicatedStorage:WaitForChild("ReindeerRunRemotes")
 local notifyEvent = remotes:WaitForChild("Notify")
+local powerEvent = remotes:WaitForChild("UsePower")
 
 local LEVELS = Config.LEVELS
 local LEVEL_COUNT = #LEVELS
@@ -54,6 +60,21 @@ local BODY_FONT = Enum.Font.GothamBold
 local TOY_BY_KEY = {}
 for _, toy in ipairs(Config.TOYS) do
 	TOY_BY_KEY[toy.key] = toy
+end
+local POWERS = Config.POWERS
+local POWER_COLORS = {
+	Zoom = Color3.fromRGB(245, 180, 50),
+	Dash = Color3.fromRGB(80, 170, 240),
+	Decoy = Color3.fromRGB(190, 110, 230),
+	Freeze = Color3.fromRGB(90, 200, 215),
+}
+-- "Zoom:2,Dash:1" -> { Zoom = 2, Dash = 1 }
+local function parsePairs(value)
+	local out = {}
+	for name, number in string.gmatch(value or "", "(%a+):([%d%.]+)") do
+		out[name] = tonumber(number)
+	end
+	return out
 end
 local function rarityColor(rarity)
 	local c = Config.RARITIES[rarity] and Config.RARITIES[rarity].color or { 255, 255, 255 }
@@ -166,6 +187,8 @@ local function updateScale()
 	toastWidth = math.clamp(usable.X / scale - 2 * (BOARD_WIDTH + 26), 360, 760)
 	if toast then
 		toast.Size = UDim2.fromOffset(toastWidth, TOAST_HEIGHT)
+		-- in the middle of a tall screen; on a short one, just below the warning line
+		toast.Position = UDim2.new(0.5, 0, 0, math.max(0.42 * usable.Y / scale, 204 + TOAST_HEIGHT / 2))
 	end
 	-- a scaled frame needs to be larger so that it still covers the screen
 	if box then
@@ -247,27 +270,103 @@ local function placeButtons()
 	bookButton.Position = UDim2.new(1, -10, 0, y)
 end
 
--- Objective (bottom centre) and, just above it, my hearts and powers ------------------------
-local objectiveLabel = text({ Name = "Text", Font = TITLE_FONT, TextSize = 24, Size = UDim2.new(1, -20, 1, 0), Position = UDim2.fromOffset(10, 0) })
-local objective = panel({ Name = "Objective", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -12), Size = UDim2.fromOffset(560, 64), BackgroundColor3 = NIGHT }, { objectiveLabel })
+-- What to do next (bottom centre): a few words and an arrow that turns to point
+-- the way. Just above it: my hearts and my power buttons.
+local objectiveArrow = text({ Name = "Arrow", Font = TITLE_FONT, TextSize = 36, Text = "▲", TextColor3 = GOLD, TextWrapped = false, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 36, 0.5, 0), Size = UDim2.fromOffset(48, 48), Visible = false })
+local objectiveLabel = text({ Name = "Text", Font = TITLE_FONT, TextSize = 24, Size = UDim2.new(1, -132, 1, 0), Position = UDim2.fromOffset(66, 0) })
+local objective = panel({ Name = "Objective", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -12), Size = UDim2.fromOffset(560, 64), BackgroundColor3 = NIGHT }, { objectiveArrow, objectiveLabel })
 local objectiveStroke = objective:FindFirstChildOfClass("UIStroke")
 objective.Parent = root
 
-local function statLabel(name, order, size, color)
-	return text({ Name = name, LayoutOrder = order, Font = size > 20 and TITLE_FONT or BODY_FONT, TextSize = size, TextColor3 = color or SNOW, RichText = true, TextWrapped = false, AutomaticSize = Enum.AutomaticSize.X, Size = UDim2.fromOffset(0, 40) })
-end
-local livesLabel = statLabel("Lives", 1, 28, RED)
-local speedLabel = statLabel("Speed", 2, 19)
-local graceLabel = statLabel("Grace", 3, 19)
-local toysLabel = statLabel("Toys", 4, 19)
-local statsCard = panel({ Name = "Stats", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -82), Size = UDim2.fromOffset(560, 44) }, {
-	new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, HorizontalAlignment = Enum.HorizontalAlignment.Center, VerticalAlignment = Enum.VerticalAlignment.Center, Padding = UDim.new(0, 18), SortOrder = Enum.SortOrder.LayoutOrder }),
-	livesLabel,
-	speedLabel,
-	graceLabel,
-	toysLabel,
-})
+local STATS_BASE_WIDTH = 176
+local POWER_BUTTON = 70
+local livesLabel = text({ Name = "Lives", Font = TITLE_FONT, TextSize = 28, TextColor3 = RED, RichText = true, TextWrapped = false, Position = UDim2.fromOffset(8, 5), Size = UDim2.fromOffset(160, 34) })
+-- shield and the powers that work by themselves, as little pictures
+local extrasLabel = text({ Name = "Extras", TextSize = 19, RichText = true, TextWrapped = false, TextTruncate = Enum.TextTruncate.AtEnd, Position = UDim2.fromOffset(8, 42), Size = UDim2.fromOffset(160, 28) })
+extrasLabel:SetAttribute("CanTruncate", true)
+local powerRow = new("Frame", { Name = "Powers", BackgroundTransparency = 1, Position = UDim2.fromOffset(STATS_BASE_WIDTH - 4, 4), Size = UDim2.new(1, -STATS_BASE_WIDTH, 1, -8) })
+local statsCard = panel({ Name = "Stats", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -82), Size = UDim2.fromOffset(STATS_BASE_WIDTH, 78) }, { livesLabel, extrasLabel, powerRow })
 statsCard.Parent = root
+
+-- Power buttons: one for every button power I own. Tap it (or press its
+-- number key) and the server is asked to use it.
+local POWER_KEYS = { Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three, Enum.KeyCode.Four }
+local powerButtons = {} -- [name] = { button, cover, count, squeeze }
+local powerList = {} -- names in button order
+local powerSignature = nil
+local function usePower(name)
+	local entry = powerButtons[name]
+	if not entry then
+		return
+	end
+	powerEvent:FireServer(name)
+	-- a little squeeze so that the tap is felt at once
+	entry.squeeze.Scale = 0.86
+	TweenService:Create(entry.squeeze, TweenInfo.new(0.2, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Scale = 1 }):Play()
+end
+local function buildPowerButtons(owned)
+	powerRow:ClearAllChildren()
+	powerButtons, powerList = {}, {}
+	for _, name in ipairs(Config.POWER_ORDER) do
+		local power = POWERS[name]
+		if power.button and (owned[name] or 0) > 0 then
+			table.insert(powerList, name)
+			local index = #powerList
+			local squeeze = new("UIScale", { Scale = 1 })
+			local button = new("TextButton", {
+				Name = "Power_" .. name,
+				Text = power.icon,
+				Font = TITLE_FONT,
+				TextSize = 34,
+				TextColor3 = SNOW,
+				BackgroundColor3 = POWER_COLORS[name] or BLUE,
+				AutoButtonColor = true,
+				Position = UDim2.fromOffset((index - 1) * (POWER_BUTTON + 6), 0),
+				Size = UDim2.fromOffset(POWER_BUTTON, POWER_BUTTON),
+			}, { corner(16), squeeze })
+			stroke(SNOW, 2, 0.25).Parent = button
+			-- how strong it is
+			text({ Name = "Level", Font = TITLE_FONT, TextSize = 19, TextColor3 = NIGHT, TextWrapped = false, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, 0), Size = UDim2.new(1, 0, 0, 20), Text = string.rep("★", owned[name]) }).Parent = button
+			if not UserInputService.TouchEnabled then
+				text({ Name = "Key", Font = TITLE_FONT, TextSize = 19, TextColor3 = NIGHT, TextWrapped = false, Position = UDim2.fromOffset(3, 0), Size = UDim2.fromOffset(18, 20), Text = tostring(index) }).Parent = button
+			end
+			local count = text({ Name = "Count", Font = TITLE_FONT, TextSize = 30, TextColor3 = SNOW, TextWrapped = false, Size = UDim2.fromScale(1, 1) })
+			local cover = new("Frame", { Name = "Resting", BackgroundColor3 = NIGHT, BackgroundTransparency = 0.25, Size = UDim2.fromScale(1, 1), Visible = false, ZIndex = 3 }, { corner(16), count })
+			count.ZIndex = 4
+			cover.Parent = button
+			button.Activated:Connect(function()
+				usePower(name)
+			end)
+			button.Parent = powerRow
+			powerButtons[name] = { button = button, cover = cover, count = count, squeeze = squeeze }
+		end
+	end
+	statsCard.Size = UDim2.fromOffset(STATS_BASE_WIDTH + #powerList * (POWER_BUTTON + 6), 78)
+end
+UserInputService.InputBegan:Connect(function(input, typing)
+	if typing or input.UserInputType ~= Enum.UserInputType.Keyboard then
+		return
+	end
+	for index, key in ipairs(POWER_KEYS) do
+		if input.KeyCode == key and powerList[index] then
+			usePower(powerList[index])
+		end
+	end
+end)
+
+-- A big warning under the level numbers while the reindeer winds up a special move.
+-- (short words at a fixed size: text that shrinks to fit was cut off on small phones)
+local alert = text({ Name = "Alert", Font = TITLE_FONT, TextSize = 26, TextWrapped = false, TextColor3 = SNOW, TextStrokeColor3 = NIGHT, TextStrokeTransparency = 0, BackgroundColor3 = RED, BackgroundTransparency = 0.1, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 144), Size = UDim2.fromOffset(420, 52), Visible = false, ZIndex = 18 })
+corner(14).Parent = alert
+alert.Parent = root
+local ALERTS = {
+	windup = { "STOMP! Leave the red lane!", RED },
+	charge = { "CHARGE! Leave the lane!", RED },
+	leapwind = { "POUNCE! Leave the ring!", Color3.fromRGB(225, 120, 40) },
+	leap = { "POUNCE! Leave the ring!", Color3.fromRGB(225, 120, 40) },
+	search = { "It lost you! Go go go!", GREEN },
+	recover = { "It is dizzy! Go go go!", GREEN },
+}
 
 -- Toast (transient messages) -------------------------------------------------------------
 -- The text shrinks (40 down to 26) rather than spill over the standings when a
@@ -326,7 +425,10 @@ local function toyViewport(key, known)
 end
 
 -- Toy reveal card ------------------------------------------------------------------------------
-local revealHolder = new("Frame", { Name = "ToyReveal", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.48), Size = UDim2.fromOffset(440, 340), Visible = false, ZIndex = 30 })
+-- Shows the toy, how rare it is, and - in a picture and one short line - what
+-- its power does and how to use it.
+local REVEAL_W, REVEAL_H = 460, 392
+local revealHolder = new("Frame", { Name = "ToyReveal", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.46), Size = UDim2.fromOffset(REVEAL_W, REVEAL_H), Visible = false, ZIndex = 30 })
 revealHolder.Parent = root
 local revealToken = 0
 local function showReveal(data)
@@ -339,33 +441,54 @@ local function showReveal(data)
 	card:FindFirstChildOfClass("UIStroke").Color = color
 	card:FindFirstChildOfClass("UIStroke").Thickness = 4
 	card:FindFirstChildOfClass("UIStroke").Transparency = 0
-	text({ Font = TITLE_FONT, TextSize = 24, TextColor3 = SNOW, Size = UDim2.new(1, 0, 0, 30), Position = UDim2.fromOffset(0, 10), Text = "You found a magic toy!" }).Parent = card
+	text({ Name = "Heading", Font = TITLE_FONT, TextSize = 24, TextColor3 = data.isNew and GOLD or SNOW, Size = UDim2.new(1, 0, 0, 30), Position = UDim2.fromOffset(0, 10), Text = data.isNew and "NEW magic toy!" or "You found a magic toy!" }).Parent = card
 	local viewport, camera = toyViewport(data.toy, true)
-	viewport.Size = UDim2.fromOffset(170, 170)
+	viewport.Size = UDim2.fromOffset(150, 150)
 	viewport.AnchorPoint = Vector2.new(0.5, 0)
 	viewport.Position = UDim2.new(0.5, 0, 0, 40)
 	viewport.Parent = card
 	spinning[camera] = true
-	text({ Name = "ToyName", Font = TITLE_FONT, TextSize = 30, TextColor3 = color, Size = UDim2.new(1, -20, 0, 36), Position = UDim2.fromOffset(10, 208), Text = data.name or data.toy }).Parent = card
-	local pill = new("TextLabel", { Font = TITLE_FONT, TextSize = 19, TextColor3 = NIGHT, BackgroundColor3 = color, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 246), Size = UDim2.fromOffset(130, 28), Text = string.upper(data.rarity or "") }, { corner(14) })
+	text({ Name = "ToyName", Font = TITLE_FONT, TextSize = 30, TextColor3 = color, TextWrapped = false, Size = UDim2.new(1, -20, 0, 36), Position = UDim2.fromOffset(10, 190), Text = data.name or data.toy }).Parent = card
+	local pill = new("TextLabel", { Font = TITLE_FONT, TextSize = 19, TextColor3 = NIGHT, BackgroundColor3 = color, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 228), Size = UDim2.fromOffset(150, 28), Text = string.upper(data.rarity or "") }, { corner(14) })
 	pill.Parent = card
-	local powers = {}
-	if (data.speedGain or 0) > 0.001 then
-		table.insert(powers, string.format("+%.1f speed", data.speedGain))
+	-- what it does
+	local gains = type(data.gains) == "table" and data.gains or {}
+	local headline, detail = "", ""
+	if #gains == 1 then
+		local gain = gains[1]
+		local power = POWERS[gain.power]
+		if power then
+			headline = string.format("%s  %s%s", power.icon, power.title, (gain.was or 0) > 0 and "  " .. string.rep("★", gain.level or 1) or "")
+			detail = (gain.was or 0) > 0 and "Your power got stronger!" or power.how
+		end
+	elseif #gains > 1 then
+		local names = {}
+		for _, gain in ipairs(gains) do
+			local power = POWERS[gain.power]
+			if power then
+				table.insert(names, power.icon .. " " .. power.title)
+			end
+		end
+		headline = string.format("%d powers at once!", #names)
+		detail = table.concat(names, "   ")
 	end
-	if (data.graceGain or 0) > 0.001 then
-		table.insert(powers, string.format("+%.1fs head start", data.graceGain))
+	if data.heart then
+		if headline == "" then
+			headline, detail = "❤  +1 HEART", "You got a heart back!"
+		else
+			detail = detail .. "   ❤ +1"
+		end
 	end
-	if #powers == 0 then
-		table.insert(powers, "You are already at top power!")
+	if headline == "" then
+		headline, detail = "★ FULL POWER ★", "You already have all of this toy's magic."
 	end
-	local rarity = Config.RARITIES[data.rarity]
-	text({ Name = "Powers", TextSize = 20, TextColor3 = SNOW, Size = UDim2.new(1, -20, 0, 54), Position = UDim2.fromOffset(10, 280), Text = (rarity and rarity.power or "Magic") .. ":  " .. table.concat(powers, "  and  ") }).Parent = card
+	text({ Name = "Power", Font = TITLE_FONT, TextSize = 26, TextColor3 = GOLD, TextWrapped = false, Size = UDim2.new(1, -20, 0, 34), Position = UDim2.fromOffset(10, 266), Text = headline }).Parent = card
+	text({ Name = "Powers", TextSize = 20, TextColor3 = SNOW, Size = UDim2.new(1, -24, 0, 76), Position = UDim2.fromOffset(12, 304), Text = detail }).Parent = card
 	card.Parent = revealHolder
 	revealHolder.Visible = true
-	revealHolder.Size = UDim2.fromOffset(440 * 0.6, 340 * 0.6)
-	TweenService:Create(revealHolder, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(440, 340) }):Play()
-	task.delay(data.finished and 2.6 or 4.2, function()
+	revealHolder.Size = UDim2.fromOffset(REVEAL_W * 0.6, REVEAL_H * 0.6)
+	TweenService:Create(revealHolder, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(REVEAL_W, REVEAL_H) }):Play()
+	task.delay(data.finished and 2.6 or 5.5, function()
 		if token == revealToken then
 			revealHolder.Visible = false
 			revealHolder:ClearAllChildren()
@@ -417,27 +540,26 @@ local function openModal(kind, title, accent)
 end
 
 local HOW_TO = {
-	{ "1", "Find YOUR workshop and use the glowing Travel Gate." },
-	{ "2", "Sneak up and GRAB a present. That wakes the reindeer!" },
-	{ "3", "RUN to the green Safe Line. If the reindeer stomps, step out of the glowing lane!" },
-	{ "4", "OPEN the present at your Toy Chest to get a magic toy." },
-	{ "5", string.format("First to beat all %d reindeer wins!", LEVEL_COUNT) },
+	{ "🎁", "Follow the arrow. Sneak up and GRAB a present!" },
+	{ "🦌", "That wakes the reindeer. RUN back to the village!" },
+	{ "🧰", "OPEN it at YOUR toy chest. Every toy has a magic power!" },
+	{ "🏆", string.format("Beat all %d reindeer before your friends do!", LEVEL_COUNT) },
 }
 
-local LIVES_NOTE = "You have 3 lives. Red presents are close to the reindeer: quick but risky. Green presents are far away: slower but safer."
+local LIVES_NOTE = "♥♥♥  Caught? You lose the present and a heart. Green presents are easier, red are risky, gold are for the brave - and luckier!"
 
 local function fillHowTo(card, top, rowHeight)
 	for i, row in ipairs(HOW_TO) do
 		local y = top + (i - 1) * rowHeight
-		new("TextLabel", { Text = row[1], Font = TITLE_FONT, TextSize = 26, TextColor3 = NIGHT, BackgroundColor3 = GOLD, Position = UDim2.fromOffset(24, y + 4), Size = UDim2.fromOffset(44, 44) }, { corner(22) }).Parent = card
-		text({ TextSize = 21, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(82, y), Size = UDim2.new(1, -100, 0, rowHeight - 2), Text = row[2] }).Parent = card
+		new("TextLabel", { Text = row[1], Font = TITLE_FONT, TextSize = 30, TextColor3 = NIGHT, BackgroundColor3 = GOLD, Position = UDim2.fromOffset(24, y + 6), Size = UDim2.fromOffset(52, 52) }, { corner(26) }).Parent = card
+		text({ TextSize = 23, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(92, y), Size = UDim2.new(1, -112, 0, rowHeight - 2), Text = row[2] }).Parent = card
 	end
-	text({ Name = "LivesNote", TextSize = 19, TextColor3 = Color3.fromRGB(255, 150, 160), Position = UDim2.fromOffset(20, top + #HOW_TO * rowHeight + 2), Size = UDim2.new(1, -40, 0, 68), Text = LIVES_NOTE }).Parent = card
+	text({ Name = "LivesNote", TextSize = 19, TextColor3 = Color3.fromRGB(255, 170, 178), Position = UDim2.fromOffset(20, top + #HOW_TO * rowHeight + 2), Size = UDim2.new(1, -40, 0, 70), Text = LIVES_NOTE }).Parent = card
 end
 
 local function openHelp()
 	local card = openModal("help", "How to play", GOLD)
-	fillHowTo(card, 62, 54)
+	fillHowTo(card, 60, 66)
 	text({ Name = "Together", TextSize = 19, TextColor3 = Color3.fromRGB(150, 235, 175), AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -6), Size = UDim2.new(1, -40, 0, 48), Text = string.format("Playing together? Everyone should see the same sleigh name: %s. A different name means a different game.", tostring(remotes:GetAttribute("ServerName") or "?")) }).Parent = card
 end
 
@@ -452,7 +574,20 @@ local LIFETIME = {
 local function openBook()
 	local card = openModal("book", "My Toy Book", Color3.fromRGB(200, 140, 255))
 	local found = 0
-	local columns = 4
+	local columns = 5
+	local cellW, cellH = 118, 128
+	-- any number of toys: the page scrolls (swipe or mouse wheel)
+	local page = new("ScrollingFrame", {
+		Name = "Page",
+		BackgroundTransparency = 1,
+		BorderSizePixel = 0,
+		Position = UDim2.fromOffset(14, 60),
+		Size = UDim2.new(1, -28, 0, 300),
+		CanvasSize = UDim2.fromOffset(0, math.ceil(#Config.TOYS / columns) * (cellH + 6)),
+		ScrollBarThickness = 10,
+		ScrollBarImageColor3 = SNOW,
+		ScrollingDirection = Enum.ScrollingDirection.Y,
+	})
 	for i, toy in ipairs(Config.TOYS) do
 		local count = player:GetAttribute("RRLife_Toy_" .. toy.key) or 0
 		local known = count > 0
@@ -460,17 +595,29 @@ local function openBook()
 			found = found + 1
 		end
 		local col, rowIndex = (i - 1) % columns, math.floor((i - 1) / columns)
-		local cell = panel({ Name = "Toy_" .. toy.key, Position = UDim2.fromOffset(20 + col * 156, 66 + rowIndex * 152), Size = UDim2.fromOffset(152, 148), BackgroundColor3 = PANEL }, {})
+		local cell = panel({ Name = "Toy_" .. toy.key, Position = UDim2.fromOffset(2 + col * (cellW + 6), 2 + rowIndex * (cellH + 6)), Size = UDim2.fromOffset(cellW, cellH), BackgroundColor3 = PANEL }, {})
 		cell:FindFirstChildOfClass("UIStroke").Color = known and rarityColor(toy.rarity) or DIM
 		local viewport = toyViewport(toy.key, known)
-		viewport.Size = UDim2.fromOffset(66, 66)
+		viewport.Size = UDim2.fromOffset(62, 62)
 		viewport.AnchorPoint = Vector2.new(0.5, 0)
 		viewport.Position = UDim2.new(0.5, 0, 0, 2)
 		viewport.Parent = cell
-		text({ Name = "ToyName", TextSize = 19, TextColor3 = known and SNOW or DIM, Position = UDim2.fromOffset(3, 68), Size = UDim2.new(1, -6, 0, 48), Text = known and toy.name or "???" }).Parent = cell
-		text({ Name = "Rarity", TextSize = 19, TextColor3 = known and rarityColor(toy.rarity) or DIM, Position = UDim2.fromOffset(3, 118), Size = UDim2.new(1, -6, 0, 26), Text = known and string.format("%s  x%d", toy.rarity, count) or toy.rarity }).Parent = cell
-		cell.Parent = card
+		local icons = {}
+		for _, give in ipairs(toy.gives) do
+			local power = POWERS[give[1]]
+			if power then
+				table.insert(icons, power.icon)
+			end
+		end
+		local name = text({ Name = "ToyName", TextSize = 19, TextColor3 = known and SNOW or DIM, TextTruncate = Enum.TextTruncate.AtEnd, Position = UDim2.fromOffset(3, 62), Size = UDim2.new(1, -6, 0, 40), Text = known and toy.name or "???" })
+		name:SetAttribute("CanTruncate", true)
+		name.Parent = cell
+		local line = text({ Name = "Rarity", TextSize = 19, TextWrapped = false, TextTruncate = Enum.TextTruncate.AtEnd, TextColor3 = known and rarityColor(toy.rarity) or DIM, Position = UDim2.fromOffset(3, 102), Size = UDim2.new(1, -6, 0, 24), Text = known and string.format("%s x%d", table.concat(icons, ""), count) or toy.rarity })
+		line:SetAttribute("CanTruncate", true)
+		line.Parent = cell
+		cell.Parent = page
 	end
+	page.Parent = card
 	local parts = { string.format("Found %d of %d toys", found, #Config.TOYS) }
 	for _, entry in ipairs(LIFETIME) do
 		table.insert(parts, string.format("%s %d", entry[2], player:GetAttribute("RRLife_" .. entry[1]) or 0))
@@ -479,13 +626,13 @@ local function openBook()
 	if best then
 		table.insert(parts, string.format("Best %d:%02d", math.floor(best / 60), math.floor(best % 60)))
 	end
-	text({ Name = "Lifetime", TextSize = 19, TextColor3 = SNOW, Position = UDim2.fromOffset(16, 370), Size = UDim2.new(1, -32, 0, 48), Text = table.concat(parts, "  ·  ") }).Parent = card
-	text({ Name = "Note", TextSize = 19, TextColor3 = DIM, Position = UDim2.fromOffset(16, 418), Size = UDim2.new(1, -32, 0, 48), Text = "Just for fun: every race starts equal for everyone. " .. (remotes:GetAttribute("Saving") and "Your book is saved between visits." or "Your book is kept for this visit.") }).Parent = card
+	text({ Name = "Lifetime", TextSize = 19, TextColor3 = SNOW, Position = UDim2.fromOffset(16, 366), Size = UDim2.new(1, -32, 0, 48), Text = table.concat(parts, "  ·  ") }).Parent = card
+	text({ Name = "Note", TextSize = 19, TextColor3 = DIM, Position = UDim2.fromOffset(16, 416), Size = UDim2.new(1, -32, 0, 48), Text = "Just for fun: every race starts equal for everyone. " .. (remotes:GetAttribute("Saving") and "Your book is saved between visits." or "Your book is kept for this visit.") }).Parent = card
 end
 
 local function openWelcome()
 	local card = openModal("welcome", "Welcome to Reindeer Run!", GREEN)
-	fillHowTo(card, 62, 54)
+	fillHowTo(card, 60, 66)
 	local go = new("TextButton", { Name = "GotIt", Text = "Got it!", Font = TITLE_FONT, TextSize = 26, TextColor3 = SNOW, BackgroundColor3 = GREEN, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -6), Size = UDim2.fromOffset(240, 60) }, { corner(16) })
 	go.Activated:Connect(closeModal)
 	go.Parent = card
@@ -592,15 +739,18 @@ end
 -- Refresh -------------------------------------------------------------------------------------------
 local OBJECTIVES = {
 	GetReady = { "Get ready! The race is about to start.", BLUE },
-	UseGate = { "Go to YOUR Travel Gate and step in!", BLUE },
+	GoToRegion = { "Follow the arrow to %s!", BLUE },
 	GrabPresent = { "Sneak up and GRAB a present!", GOLD },
-	Run = { "RUN to the green Safe Line!", RED },
-	OpenPresent = { "Safe! OPEN your present at your Toy Chest!", GREEN },
+	Run = { "RUN back to the village!", RED },
+	Hiding = { "Shh! You are hidden...", GREEN },
+	OpenPresent = { "SAFE! Open it at YOUR toy chest!", GREEN },
 	Timeout = { "Time out... back soon!", DIM },
-	Spectate = { "You are in the next race. Cheer them on!", DIM },
+	Spectate = { "You are next in line. Cheer them on!", DIM },
 	Results = { "What a race!", GOLD },
 	None = { "Welcome to Reindeer Run!", SNOW },
 }
+-- objectives where the arrow should point somewhere
+local ARROW_FOR = { GoToRegion = true, GrabPresent = true, Run = true, OpenPresent = true }
 
 local function now()
 	return workspace:GetServerTimeNow()
@@ -772,27 +922,58 @@ local function refresh()
 	end
 	track.Visible = phase == "Racing" or phase == "Results"
 
-	-- stats
+	-- stats: hearts, shield, the powers that work by themselves, and the power buttons
 	statsCard.Visible = racing and (phase == "Racing" or phase == "Results")
 	livesLabel.Text = string.rep("♥", lives) .. '<font color="#51607A">' .. string.rep("♥", math.max(0, Config.LIVES - lives)) .. "</font>"
-	speedLabel.Text = string.format('Speed <font color="#FFD250">%.1f</font>', player:GetAttribute("RRSpeed") or Config.BASE_SPEED)
-	graceLabel.Text = string.format('Head start <font color="#FFD250">%.2fs</font>', player:GetAttribute("RRGrace") or Config.BASE_GRACE)
-	local counts = { Common = 0, Rare = 0, Epic = 0 }
-	for key in string.gmatch(player:GetAttribute("RRToys") or "", "[^,]+") do
-		local toy = TOY_BY_KEY[key]
-		if toy then
-			counts[toy.rarity] = (counts[toy.rarity] or 0) + 1
+	local owned = parsePairs(player:GetAttribute("RRPowers"))
+	local extras = {}
+	local shield = player:GetAttribute("RRShield") or 0
+	if (owned.Shield or 0) > 0 then
+		table.insert(extras, string.format('<font color="%s">%s%d</font>', shield > 0 and "#FFD250" or "#51607A", POWERS.Shield.icon, shield))
+	end
+	for _, name in ipairs({ "Swift", "HeadStart", "Trail" }) do
+		if (owned[name] or 0) > 0 then
+			table.insert(extras, string.format("%s%d", POWERS[name].icon, owned[name]))
 		end
 	end
-	toysLabel.Text = string.format('Toys <font color="#78C88C">%d</font> <font color="#5AAAFF">%d</font> <font color="#FFCD50">%d</font>', counts.Common, counts.Rare, counts.Epic)
+	local toyCount = 0
+	for _ in string.gmatch(player:GetAttribute("RRToys") or "", "[^,]+") do
+		toyCount = toyCount + 1
+	end
+	if #extras == 0 then
+		table.insert(extras, string.format('<font color="#96A5BE">Toys %d</font>', toyCount))
+	end
+	extrasLabel.Text = table.concat(extras, " ")
+	local signature = player:GetAttribute("RRPowers") or ""
+	if signature ~= powerSignature then
+		powerSignature = signature
+		buildPowerButtons(owned)
+	end
+	local resting = parsePairs(player:GetAttribute("RRResting"))
+	for name, entry in pairs(powerButtons) do
+		local left = (resting[name] or 0) - now()
+		entry.cover.Visible = left > 0
+		if left > 0 then
+			entry.count.Text = tostring(math.ceil(left))
+		end
+	end
 
 	-- objective
 	local info = OBJECTIVES[objectiveKey] or OBJECTIVES.None
-	objectiveLabel.Text = info[1]
+	objectiveLabel.Text = objectiveKey == "GoToRegion" and string.format(info[1], string.upper(LEVELS[level].name)) or info[1]
 	objectiveLabel.TextColor3 = info[2]
+	objectiveArrow.TextColor3 = info[2]
 	if objectiveStroke then
 		objectiveStroke.Color = info[2]
 		objectiveStroke.Transparency = 0.1
+	end
+
+	-- warning while the reindeer winds up a special move at ME
+	local warning = racing and phase == "Racing" and ALERTS[player:GetAttribute("RRDanger") or ""] or nil
+	alert.Visible = warning ~= nil
+	if warning then
+		alert.Text = warning[1]
+		alert.BackgroundColor3 = warning[2]
 	end
 
 	-- time-out overlay
@@ -808,17 +989,30 @@ end
 
 -- Notifications -----------------------------------------------------------------------------------
 local DENIED = {
-	OpenPresentFirst = "Open your present at your Toy Chest first!",
 	NotYourBase = "That is not your workshop!",
 	AlreadyTaken = "Someone already grabbed that one!",
 	AlreadyCarrying = "You can only carry one present!",
 	TooFar = "Get a little closer!",
 	TimedOut = "Wait for your time-out to finish.",
 	NoSecuredPresent = "Bring a present here first!",
-	NotARacer = "You are in the next race!",
+	NotARacer = "You are next in line!",
 	NotRacing = "The race has not started yet.",
-	WrongPaddock = "That present is not for your level.",
-	AlreadyInPaddock = "You are already in the paddock!",
+	WrongRegion = "That present is for another level. Follow the arrow!",
+	NoSuchPresent = "That one is gone. Find another!",
+	NothingChasing = "Save the decoy for when the reindeer is chasing you!",
+	ReindeerAsleep = "The reindeer is asleep. Save it for the chase!",
+}
+
+local TIER_GRAB = {
+	green = { "Got it! RUN!", GOLD },
+	red = { "A RED one! RUN!", Color3.fromRGB(255, 120, 130) },
+	gold = { "A GOLDEN one! RUN!!", GOLD },
+}
+local POWER_TOAST = {
+	Zoom = "ZOOM!",
+	Dash = "WHOOSH!",
+	Decoy = "Decoy out! Keep running!",
+	Freeze = "Brrr! The reindeer is slow!",
 }
 
 local counts = {} -- how many of each notification arrived (read by the automated test)
@@ -841,17 +1035,13 @@ notifyEvent.OnClientEvent:Connect(function(kind, data)
 		showToast("Taking you to your family's sleigh " .. tostring(data.name or "") .. " ...", GOLD, 8)
 	elseif kind == "GatherFailed" then
 		showToast("Could not reach the others. Ask them for their sleigh name!", SNOW, 5)
-	elseif kind == "Entered" then
-		local level = LEVELS[data.level or 1]
-		if level then
-			showToast(level.name .. " is asleep... shhh!", SNOW, 2.2)
-		end
 	elseif kind == "Grabbed" then
 		Sfx.grab()
-		showToast("Got it! RUN!", GOLD, 1.6)
+		local grab = TIER_GRAB[data.tier] or TIER_GRAB.green
+		showToast(grab[1], grab[2], 1.6)
 	elseif kind == "Escaped" then
 		Sfx.escaped()
-		showToast("SAFE! Open your present!", GREEN, 2.2)
+		showToast("SAFE! Open it at your toy chest!", GREEN, 2.2)
 	elseif kind == "Caught" then
 		Sfx.caught()
 		showToast(string.format("Caught! %d %s left", data.lives or 0, (data.lives == 1) and "life" or "lives"), RED, 2.4)
@@ -861,8 +1051,28 @@ notifyEvent.OnClientEvent:Connect(function(kind, data)
 	elseif kind == "TimeoutOver" then
 		Sfx.go()
 		showToast("You are back in the race!", GREEN, 2)
-	elseif kind == "Returned" then
-		showToast("Back to your workshop!", SNOW, 2)
+	elseif kind == "PowerUsed" then
+		Sfx.power(data.power)
+		showToast(POWER_TOAST[data.power] or "Magic!", POWER_COLORS[data.power] or GOLD, 1.2)
+	elseif kind == "ShieldSaved" then
+		Sfx.shield()
+		showToast("Your Lucky Shield saved you! RUN!", GOLD, 2.2)
+	elseif kind == "DecoyPopped" then
+		Sfx.denied()
+		showToast("It popped your decoy! RUN!", RED, 1.8)
+	elseif kind == "Hidden" then
+		Sfx.pet()
+		showToast("Shh! Hidden. It cannot see you...", GREEN, 2.2)
+	elseif kind == "HideSeen" then
+		showToast("It saw you go in! Keep running!", RED, 2)
+	elseif kind == "HideOver" then
+		if data.reason == "Sniffed" then
+			Sfx.stomp()
+			showToast("It sniffed you out! RUN!", RED, 2)
+		end
+	elseif kind == "Spotted" then
+		Sfx.stomp()
+		showToast("It spotted you! RUN!", RED, 1.6)
 	elseif kind == "ToyFound" then
 		Sfx.toy(data.rarity)
 		showReveal(data)
@@ -904,8 +1114,32 @@ RunService.RenderStepped:Connect(function(dt)
 	for cam in pairs(spinning) do
 		cam.CFrame = CFrame.Angles(0, spin * 1.6, 0) * CFrame.lookAt(Vector3.new(3.4, 3.4, -6), Vector3.new(0, 1.15, 0))
 	end
+	-- the arrow turns to point at where to go next
+	local objectiveKey = player:GetAttribute("RRObjective")
+	local target = player:GetAttribute("RRTarget")
+	local camera = workspace.CurrentCamera
+	local character = player.Character
+	local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+	if objectiveKey == "Run" and rootPart then
+		-- the nearest bit of the village: straight towards the big tree
+		target = Vector3.new(0, rootPart.Position.Y, 0)
+	end
+	if ARROW_FOR[objectiveKey] and typeof(target) == "Vector3" and camera and rootPart then
+		local to = Vector3.new(target.X - rootPart.Position.X, 0, target.Z - rootPart.Position.Z)
+		local look = Vector3.new(camera.CFrame.LookVector.X, 0, camera.CFrame.LookVector.Z)
+		if to.Magnitude > 4 and look.Magnitude > 0.01 then
+			to, look = to.Unit, look.Unit
+			local angle = math.atan2(look.X * to.Z - look.Z * to.X, look.X * to.X + look.Z * to.Z)
+			objectiveArrow.Rotation = math.deg(angle)
+			objectiveArrow.Visible = true
+		else
+			objectiveArrow.Visible = false
+		end
+	else
+		objectiveArrow.Visible = false
+	end
 	-- pulse the objective while being chased
-	if player:GetAttribute("RRObjective") == "Run" then
+	if objectiveKey == "Run" then
 		objective.BackgroundTransparency = 0.12 + (math.sin(spin * 10) + 1) * 0.15
 	else
 		objective.BackgroundTransparency = 0.12

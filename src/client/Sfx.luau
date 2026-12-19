@@ -102,8 +102,39 @@ function Sfx.denied()
 	Sfx.jingle({ 2, 1 }, 0.1, 0.7, 0.8)
 end
 
+-- a rising "uh-oh" before a pounce, and the boing of the jump itself
+function Sfx.leapWarn()
+	Sfx.jingle({ 1, 3, 5, 8 }, 0.06, 0.9, 0.7)
+end
+
+function Sfx.leap()
+	Sfx.play("jump", 1.3, 0.9)
+end
+
+function Sfx.power(name)
+	if name == "Zoom" then
+		Sfx.jingle({ 1, 5, 8, 10 }, 0.04, 1, 1.9)
+	elseif name == "Dash" then
+		Sfx.play("jump", 1.6, 0.8)
+	elseif name == "Decoy" then
+		Sfx.play("getup", 1.4, 0.7)
+		Sfx.jingle({ 8, 5 }, 0.08, 0.8)
+	else
+		Sfx.jingle({ 10, 8, 6, 5, 3 }, 0.05, 0.9, 2)
+	end
+end
+
+function Sfx.shield()
+	Sfx.play("land", 1.6, 0.9)
+	Sfx.jingle({ 8, 10 }, 0.07, 1)
+end
+
 function Sfx.toy(rarity)
-	if rarity == "Epic" then
+	if rarity == "Mythic" then
+		Sfx.jingle({ 1, 3, 5, 8, 5, 8, 10, 8, 10, 0, 10, 10 }, 0.09, 1)
+	elseif rarity == "Legendary" then
+		Sfx.jingle({ 1, 5, 8, 10, 8, 10, 0, 10 }, 0.09, 1)
+	elseif rarity == "Epic" then
 		Sfx.jingle({ 1, 3, 5, 8, 5, 8, 10, 8, 10 }, 0.09, 1)
 	elseif rarity == "Rare" then
 		Sfx.jingle({ 1, 3, 5, 8, 10 }, 0.09, 1)
