@@ -1,6 +1,10 @@
 --[[
-	Reindeer Run - builds the whole world from code: the Christmas village,
-	every player's workshop base and one themed paddock per reindeer.
+	Reindeer Run - builds the whole world from code.
+
+	One round world: the Christmas village (the safe zone) round the big tree,
+	every racer's workshop on a ring inside it, and one wedge-shaped region per
+	reindeer all the way round. No gates: you walk out of the village straight
+	into a region.
 
 	Positions come from shared/Layout so the scenery always matches what the
 	rule engine believes. Returns handles the server script needs (prompts,
@@ -9,7 +13,8 @@
 
 local Lighting = game:GetService("Lighting")
 
-local Build = require(game:GetService("ReplicatedStorage"):WaitForChild("ReindeerRun"):WaitForChild("Build"))
+local shared = game:GetService("ReplicatedStorage"):WaitForChild("ReindeerRun")
+local Build = require(shared:WaitForChild("Build"))
 local Props = require(script.Parent:WaitForChild("Props"))
 local ReindeerModel = require(script.Parent:WaitForChild("ReindeerModel"))
 
@@ -23,20 +28,31 @@ local RED = rgb(214, 50, 60)
 local GREEN = rgb(46, 160, 98)
 local GOLD = rgb(255, 210, 80)
 local WHITE = rgb(250, 250, 255)
+local SAFE = rgb(60, 255, 130)
 
 local THEMES = {
-	meadow = { ground = rgb(226, 234, 246), fence = WOOD, accent = rgb(250, 220, 90), material = Enum.Material.Snow },
-	candy = { ground = rgb(244, 214, 228), fence = rgb(250, 250, 255), accent = rgb(255, 120, 170), material = Enum.Material.Snow },
-	ridge = { ground = rgb(214, 222, 236), fence = DARK_WOOD, accent = rgb(150, 160, 190), material = Enum.Material.Snow },
-	woods = { ground = rgb(226, 240, 230), fence = DARK_WOOD, accent = rgb(150, 110, 220), material = Enum.Material.Snow },
-	hollow = { ground = rgb(206, 212, 232), fence = rgb(70, 60, 70), accent = rgb(255, 70, 70), material = Enum.Material.Snow },
-	lake = { ground = rgb(186, 224, 250), fence = rgb(120, 170, 210), accent = rgb(90, 200, 255), material = Enum.Material.Ice },
-	stage = { ground = rgb(214, 198, 236), fence = rgb(200, 150, 230), accent = rgb(255, 150, 220), material = Enum.Material.SmoothPlastic },
-	track = { ground = rgb(236, 246, 240), fence = rgb(60, 160, 110), accent = rgb(60, 200, 120), material = Enum.Material.Snow },
-	peaks = { ground = rgb(250, 240, 228), fence = rgb(200, 140, 80), accent = rgb(255, 170, 60), material = Enum.Material.Snow },
+	meadow = { ground = rgb(228, 238, 248), accent = rgb(250, 220, 90), material = Enum.Material.Snow },
+	candy = { ground = rgb(246, 216, 230), accent = rgb(255, 120, 170), material = Enum.Material.Snow },
+	ridge = { ground = rgb(206, 214, 230), accent = rgb(150, 160, 190), material = Enum.Material.Slate },
+	woods = { ground = rgb(214, 234, 214), accent = rgb(150, 110, 220), material = Enum.Material.Snow },
+	hollow = { ground = rgb(126, 122, 156), accent = rgb(255, 70, 70), material = Enum.Material.Slate },
+	lake = { ground = rgb(186, 224, 250), accent = rgb(90, 200, 255), material = Enum.Material.Ice },
+	stage = { ground = rgb(216, 200, 238), accent = rgb(255, 150, 220), material = Enum.Material.SmoothPlastic },
 }
 
+local TIER_LOOK = {
+	green = { box = GREEN, ribbon = WHITE, glow = rgb(120, 255, 160), size = 2.6, label = "Present" },
+	red = { box = RED, ribbon = GOLD, glow = rgb(255, 120, 90), size = 2.8, label = "Lucky present" },
+	gold = { box = GOLD, ribbon = RED, glow = rgb(255, 230, 120), size = 3.0, label = "Golden present" },
+}
+WorldBuilder.TIER_LOOK = TIER_LOOK
+
+-- Every walking surface uses the same grip, whatever it is made of (ice would
+-- otherwise be slippery; the rules decide where the ground is fast or slow).
 local NORMAL_FRICTION = PhysicalProperties.new(0.7, 0.3, 0.5)
+local UNSEEN = { Transparency = 1, CanQuery = false, CastShadow = false }
+local SOFT = { CanCollide = false }
+local DECOR = { CanCollide = false, CastShadow = false }
 
 local function setupLighting()
 	Lighting.ClockTime = 16.7
@@ -56,12 +72,12 @@ local function setupLighting()
 	end
 	local atmosphere = Instance.new("Atmosphere")
 	atmosphere.Name = "ReindeerRunAtmosphere"
-	atmosphere.Density = 0.26
+	atmosphere.Density = 0.2
 	atmosphere.Offset = 0.2
 	atmosphere.Color = rgb(205, 220, 255)
 	atmosphere.Decay = rgb(120, 140, 200)
 	atmosphere.Glare = 0.1
-	atmosphere.Haze = 1.4
+	atmosphere.Haze = 1.2
 	atmosphere.Parent = Lighting
 	local bloom = Instance.new("BloomEffect")
 	bloom.Name = "ReindeerRunBloom"
@@ -77,6 +93,22 @@ local function setupLighting()
 	color.Parent = Lighting
 end
 
+-- Scenery that must never be in anybody's way.
+local function soften(model)
+	for _, part in ipairs(model:GetDescendants()) do
+		if part:IsA("BasePart") then
+			part.CanCollide = false
+			part.CanQuery = false
+		end
+	end
+	return model
+end
+
+-- A ground CFrame at world (x, z) whose local +Z points along (dx, dz).
+local function facing(x, z, dx, dz)
+	return CFrame.lookAt(Vector3.new(x, 0, z), Vector3.new(x - dx, 0, z - dz))
+end
+
 -- Village ---------------------------------------------------------------------
 
 local function buildVillage(folder, config, layout)
@@ -84,37 +116,38 @@ local function buildVillage(folder, config, layout)
 	village.Name = "Village"
 	village.Parent = folder
 	local radius = layout.village.radius
-	local levelCount = #config.LEVELS
+	local ring = config.RING_ROAD_RADIUS
+	local alpha = math.pi / #config.LEVELS
 
-	Build.block(village, "SnowField", CFrame.new(0, -1, -150), Vector3.new(1900, 2, 1100), rgb(232, 240, 252), Enum.Material.Snow)
-	Build.cylinder(village, "Plaza", CFrame.new(0, -0.9, 0), 2, radius * 2, SNOW, Enum.Material.Snow)
-	Build.cylinder(village, "Path", CFrame.new(0, -0.8, 0), 2, 72, rgb(196, 206, 226), Enum.Material.Cobblestone)
+	local reach = 0
+	for _, region in ipairs(layout.regions) do
+		reach = math.max(reach, (radius + region.depth) / math.cos(alpha))
+	end
+	layout.worldRadius = reach
 
-	-- invisible wall and a ring of light posts and trees around the village
-	local segments = 28
-	local segmentLength = 2 * math.pi * (radius + 2) / segments + 2
+	Build.cylinder(village, "SnowField", CFrame.new(0, -1, 0), 2, (reach + 70) * 2, rgb(232, 240, 252), Enum.Material.Snow, { CustomPhysicalProperties = NORMAL_FRICTION })
+	Build.cylinder(village, "RingRoad", CFrame.new(0, -0.92, 0), 2, (ring + 7) * 2, rgb(196, 206, 226), Enum.Material.Cobblestone, { CustomPhysicalProperties = NORMAL_FRICTION })
+	Build.cylinder(village, "Plaza", CFrame.new(0, -0.9, 0), 2, (ring - 7) * 2, SNOW, Enum.Material.Snow, { CustomPhysicalProperties = NORMAL_FRICTION })
+	Build.cylinder(village, "Path", CFrame.new(0, -0.88, 0), 2, 72, rgb(196, 206, 226), Enum.Material.Cobblestone, { CustomPhysicalProperties = NORMAL_FRICTION })
+
+	-- The glowing green ring: inside it you are safe.
+	local segments = 84
+	local segmentLength = 2 * math.pi * radius / segments + 0.3
 	for i = 1, segments do
-		local a = (i - 1) / segments * math.pi * 2
-		local ring = CFrame.Angles(0, a, 0)
-		Build.block(village, "Wall", ring * CFrame.new(0, 25, -(radius + 2)), Vector3.new(segmentLength, 50, 2), WHITE, nil, { Transparency = 1, CanQuery = false })
-		local post = ring * CFrame.new(0, 0, -(radius - 1))
-		for k = 0, 3 do
-			Build.cylinder(village, "Post", post * CFrame.new(0, 0.6 + k * 1.2, 0), 1.2, 1.1, k % 2 == 0 and RED or WHITE, nil, { CanCollide = false })
-		end
-		local bulbColor = ({ rgb(255, 90, 90), rgb(255, 210, 80), rgb(110, 220, 140), rgb(110, 170, 255) })[(i % 4) + 1]
-		local bulb = Build.ball(village, "Bulb", post * CFrame.new(0, 5.4, 0), 1.3, bulbColor, Enum.Material.Neon, { CanCollide = false })
-		if i % 2 == 0 then
-			Build.light(bulb, bulbColor, 20, 1.2)
-		end
-		local treeRadius = 4 + ((i * 7) % 5) * 0.6
-		Props.pine(village, ring * CFrame.new(((i * 13) % 7) - 3, 0, -(radius + 10 + (i * 5) % 9)), treeRadius, treeRadius * 3.6, i % 3 == 0)
+		local a = (i - 0.5) / segments * math.pi * 2
+		Build.block(village, "SafeRing", CFrame.Angles(0, a, 0) * CFrame.new(0, 0.16, -radius), Vector3.new(segmentLength, 0.14, 1.4), SAFE, Enum.Material.Neon, DECOR)
+	end
+	for i = 0, 5 do
+		local a = i / 6 * math.pi * 2
+		local sign = Build.ghost(village, { Name = "SafeSign", Size = Vector3.new(1, 1, 1), CFrame = CFrame.new(math.sin(a) * (radius - 6), 1, math.cos(a) * (radius - 6)), Transparency = 1 })
+		game:GetService("CollectionService"):AddTag(sign, "ReindeerRunSafeSign")
 	end
 
 	-- the big Christmas tree
 	Props.pine(village, CFrame.new(0, 0, 0), 11, 42, true)
-	local star = Build.ball(village, "TreeStar", CFrame.new(0, 43.5, 0), 3.4, GOLD, Enum.Material.Neon, { CanCollide = false })
-	Build.block(village, "TreeStar", CFrame.new(0, 43.5, 0) * CFrame.Angles(0, 0, math.rad(45)), Vector3.new(5, 5, 0.6), GOLD, Enum.Material.Neon, { CanCollide = false })
-	Build.block(village, "TreeStar", CFrame.new(0, 43.5, 0), Vector3.new(5, 5, 0.6), GOLD, Enum.Material.Neon, { CanCollide = false })
+	local star = Build.ball(village, "TreeStar", CFrame.new(0, 43.5, 0), 3.4, GOLD, Enum.Material.Neon, SOFT)
+	Build.block(village, "TreeStar", CFrame.new(0, 43.5, 0) * CFrame.Angles(0, 0, math.rad(45)), Vector3.new(5, 5, 0.6), GOLD, Enum.Material.Neon, SOFT)
+	Build.block(village, "TreeStar", CFrame.new(0, 43.5, 0), Vector3.new(5, 5, 0.6), GOLD, Enum.Material.Neon, SOFT)
 	Build.light(star, GOLD, 50, 0.9)
 	local treeLight = Build.ghost(village, { Name = "TreeGlow", Size = Vector3.new(1, 1, 1), CFrame = CFrame.new(0, 14, 0), Transparency = 1 })
 	Build.light(treeLight, rgb(255, 226, 190), 44, 0.55)
@@ -134,52 +167,16 @@ local function buildVillage(folder, config, layout)
 	local podiumSign = Build.ghost(village, { Name = "PodiumSign", Size = Vector3.new(1, 1, 1), CFrame = podiumBase * CFrame.new(0, 2, 0), Transparency = 1 })
 	Build.billboard(podiumSign, "WINNER'S PODIUM", { height = 1.2, size = UDim2.fromScale(9, 1.3), color = GOLD, maxDistance = 70 })
 
-	-- lamp posts on the compass points
-	for i = 0, 3 do
-		Props.lampPost(village, CFrame.Angles(0, i * math.pi / 2, 0) * CFrame.new(0, 0, -41))
-	end
-
-	-- "How to play" board (east side, facing the tree)
-	local board = Build.block(village, "HowToPlayBoard", CFrame.lookAt(Vector3.new(66, 9.5, 0), Vector3.new(0, 9.5, 0)), Vector3.new(26, 15, 0.8), rgb(24, 60, 44), Enum.Material.Wood)
-	Build.block(village, "BoardFrame", board.CFrame * CFrame.new(0, 0, 0.3), Vector3.new(27.4, 16.4, 0.6), GOLD)
-	for _, x in ipairs({ -11, 11 }) do
-		Build.cylinder(village, "BoardPost", board.CFrame * CFrame.new(x, -8.5, 0.4), 4, 1.2, DARK_WOOD, Enum.Material.Wood)
-	end
-	Build.signFace(board, Enum.NormalId.Front, table.concat({
-		'<font color="#FFD250">HOW TO PLAY</font>',
-		"1. Go to <b>YOUR</b> workshop and use the glowing <b>Travel Gate</b>.",
-		"2. Sneak up and <b>GRAB</b> a present. That wakes the reindeer!",
-		'3. <b>RUN</b> to the green <font color="#7CFFA0">Safe Line</font>. If the reindeer stomps, step out of the glowing lane!',
-		"4. <b>OPEN</b> your present at your Toy Chest to get a magic toy.",
-		string.format("5. First to beat all <b>%d</b> reindeer wins!", levelCount),
-		'<font color="#FF8090">3 lives. Lose all 3 and you sit out for 10 seconds.</font>',
-	}, "\n"), { alignX = Enum.TextXAlignment.Left })
-
-	-- "Meet the reindeer" board (west side)
-	local roster = Build.block(village, "ReindeerBoard", CFrame.lookAt(Vector3.new(-66, 9.5, 0), Vector3.new(0, 9.5, 0)), Vector3.new(26, 15, 0.8), rgb(60, 28, 34), Enum.Material.Wood)
-	Build.block(village, "BoardFrame", roster.CFrame * CFrame.new(0, 0, 0.3), Vector3.new(27.4, 16.4, 0.6), GOLD)
-	for _, x in ipairs({ -11, 11 }) do
-		Build.cylinder(village, "BoardPost", roster.CFrame * CFrame.new(x, -8.5, 0.4), 4, 1.2, DARK_WOOD, Enum.Material.Wood)
-	end
-	local lines = { '<font color="#FFD250">MEET THE REINDEER</font>' }
-	for i, level in ipairs(config.LEVELS) do
-		table.insert(lines, string.format("<b>%d. %s</b> - %s", i, level.name, level.blurb))
-	end
-	Build.signFace(roster, Enum.NormalId.Front, table.concat(lines, "\n"), { alignX = Enum.TextXAlignment.Left })
-
-	-- Santa's sleigh (south side) with the friendly reindeer hitched to it
-	local sleighAt = CFrame.new(8, 0, 61)
+	-- Santa's sleigh, between two workshops, with the friendly reindeer hitched to it
+	local sleighAt = CFrame.new(0, 0, -47) * CFrame.Angles(0, math.pi / 2, 0) -- its front (-X) points at the tree
 	Build.block(village, "Sleigh", sleighAt * CFrame.new(0, 2.2, 0), Vector3.new(11, 2.6, 6), RED)
 	Build.block(village, "SleighBack", sleighAt * CFrame.new(4.6, 4.6, 0), Vector3.new(1.6, 4.4, 6), RED)
 	Build.block(village, "SleighFront", sleighAt * CFrame.new(-5.6, 3.2, 0) * CFrame.Angles(0, 0, math.rad(30)), Vector3.new(3, 1.2, 6), RED)
-	Build.block(village, "SleighTrim", sleighAt * CFrame.new(0, 3.55, 0), Vector3.new(11.2, 0.3, 6.2), GOLD, Enum.Material.Metal, { CanCollide = false })
+	Build.block(village, "SleighTrim", sleighAt * CFrame.new(0, 3.55, 0), Vector3.new(11.2, 0.3, 6.2), GOLD, Enum.Material.Metal, SOFT)
 	Build.block(village, "SleighSeat", sleighAt * CFrame.new(2.4, 3.2, 0), Vector3.new(2.6, 0.8, 5), rgb(60, 110, 70), Enum.Material.Fabric)
 	for _, z in ipairs({ -2.6, 2.6 }) do
 		Build.block(village, "Runner", sleighAt * CFrame.new(-0.4, 0.3, z), Vector3.new(14, 0.4, 0.5), GOLD, Enum.Material.Metal)
-		Build.block(village, "RunnerCurl", sleighAt * CFrame.new(-7.8, 1.1, z) * CFrame.Angles(0, 0, math.rad(-50)), Vector3.new(2.6, 0.4, 0.5), GOLD, Enum.Material.Metal, { CanCollide = false })
-		for _, x in ipairs({ -3, 3 }) do
-			Build.block(village, "Strut", sleighAt * CFrame.new(x, 0.7, z), Vector3.new(0.4, 0.8, 0.4), GOLD, Enum.Material.Metal, { CanCollide = false })
-		end
+		Build.block(village, "RunnerCurl", sleighAt * CFrame.new(-7.8, 1.1, z) * CFrame.Angles(0, 0, math.rad(-50)), Vector3.new(2.6, 0.4, 0.5), GOLD, Enum.Material.Metal, SOFT)
 	end
 	Build.ball(village, "ToySack", sleighAt * CFrame.new(-1.6, 4.6, 0), 4.4, rgb(120, 70, 40), Enum.Material.Fabric)
 	Props.present(village, sleighAt * CFrame.new(-1.2, 6.4, 0.8) * CFrame.Angles(0.3, 0.5, 0.2), 1.5, GREEN, GOLD)
@@ -188,9 +185,10 @@ local function buildVillage(folder, config, layout)
 	local friends = {}
 	local friendNames = config.VILLAGE_REINDEER or {}
 	for i, name in ipairs(friendNames) do
-		local z = 61 + (i - (#friendNames + 1) / 2) * 6
-		local at = CFrame.lookAt(Vector3.new(-9, 0, z), Vector3.new(-30, 0, z))
-		local deer = ReindeerModel.build(village, name, at)
+		local side = (i - (#friendNames + 1) / 2) * 6
+		local spot = (sleighAt * CFrame.new(-17, 0, side)).Position
+		local ahead = (sleighAt * CFrame.new(-40, 0, side)).Position
+		local deer = ReindeerModel.build(village, name, CFrame.lookAt(spot, ahead))
 		deer.model:SetAttribute("Mode", "friendly")
 		deer.label.Text = name
 		deer.prompt = Build.prompt(deer.root, "Pet", name, config.PROMPT_DISTANCE)
@@ -212,13 +210,18 @@ local function buildVillage(folder, config, layout)
 		hearts.Parent = heartsAt
 		deer.hearts = hearts
 		deer.name = name
-		Build.block(village, "Harness", CFrame.new(-1, 3.4, z), Vector3.new(10, 0.15, 0.15), rgb(90, 60, 40), nil, { CanCollide = false })
+		Build.block(village, "Harness", sleighAt * CFrame.new(-9, 3.4, side), Vector3.new(10, 0.15, 0.15), rgb(90, 60, 40), nil, SOFT)
 		table.insert(friends, deer)
 	end
 
-	-- a few snowmen to make the plaza feel lived in
-	for i, spot in ipairs({ { 30, -58 }, { -30, -58 }, { 0, -66 } }) do
-		Props.snowman(village, CFrame.lookAt(Vector3.new(spot[1], 0, spot[2]), Vector3.new(0, 0, 0)), 2.2 + (i % 2) * 0.4)
+	-- lamp posts round the ring road, between the workshops
+	local n = #layout.bases
+	for i = 1, n do
+		local a = (i - 1) * (2 * math.pi / n)
+		Props.lampPost(village, CFrame.new(math.sin(a) * (ring - 9), 0, math.cos(a) * (ring - 9)))
+		if i % 2 == 0 then
+			Props.snowman(village, CFrame.lookAt(Vector3.new(math.sin(a + 0.16) * (ring - 12), 0, math.cos(a + 0.16) * (ring - 12)), Vector3.new(0, 0, 0)), 2.3)
+		end
 	end
 
 	-- players appear here first; the rules move them to the right place straight away
@@ -236,75 +239,111 @@ local function buildVillage(folder, config, layout)
 	return { friends = friends }
 end
 
+-- Borders between the regions, and the ends of the world ------------------------------
+
+local function buildBorders(folder, config, layout)
+	local model = Instance.new("Model")
+	model.Name = "Borders"
+	model.Parent = folder
+	local radius = layout.village.radius
+	local count = #layout.regions
+	local alpha = math.pi / count
+	for i, region in ipairs(layout.regions) do
+		local nextRegion = layout.regions[i % count + 1]
+		local beta = region.angle + alpha
+		local outer = math.max(radius + region.depth, radius + nextRegion.depth) / math.cos(alpha) + 2
+		local length = outer - radius
+		local dirX, dirZ = math.sin(beta), math.cos(beta)
+		local mid = radius + length / 2
+		local frame = facing(dirX * mid, dirZ * mid, dirX, dirZ)
+		Build.block(model, "Wall", frame * CFrame.new(0, 30, 0), Vector3.new(2, 60, length + 2), WHITE, nil, UNSEEN)
+		Build.block(model, "SnowBank", frame * CFrame.new(0, 1.1, 0), Vector3.new(5.6, 2.6, length), SNOW, Enum.Material.Snow, SOFT)
+		Build.block(model, "SnowBankTop", frame * CFrame.new(0, 2.6, 0), Vector3.new(3.4, 1, length), WHITE, Enum.Material.Snow, DECOR)
+		-- candy-cane gate posts where the border meets the village
+		local post = frame * CFrame.new(0, 0, -length / 2 - 1)
+		for k = 0, 4 do
+			Build.cylinder(model, "Post", post * CFrame.new(0, 0.9 + k * 1.8, 0), 1.8, 1.6, k % 2 == 0 and RED or WHITE, nil, SOFT)
+		end
+		local bulb = Build.ball(model, "Bulb", post * CFrame.new(0, 9.8, 0), 2, GOLD, Enum.Material.Neon, DECOR)
+		Build.light(bulb, GOLD, 22, 1.1)
+		-- a line of trees and lights along the border
+		local trees = math.max(3, math.floor(length / 26))
+		for t = 1, trees do
+			local along = -length / 2 + (t - 0.4) * (length / trees)
+			local size = 3.4 + ((i * 7 + t * 3) % 5) * 0.5
+			soften(Props.pine(model, frame * CFrame.new(((t % 2) * 2 - 1) * 0.6, 1.5, along), size, size * 3.8, (t + i) % 3 == 0))
+			if t % 2 == 0 then
+				local lampColor = ({ rgb(255, 90, 90), rgb(255, 210, 80), rgb(110, 220, 140), rgb(110, 170, 255) })[(t + i) % 4 + 1]
+				Build.ball(model, "Bulb", frame * CFrame.new(0, 4.2, along + length / trees / 2), 1.3, lampColor, Enum.Material.Neon, DECOR)
+			end
+		end
+	end
+	return model
+end
+
 -- Bases -----------------------------------------------------------------------
 
 local function buildBase(folder, config, base)
 	local model = Instance.new("Model")
 	model.Name = "Base" .. base.index
 	model.Parent = folder
+	-- local +Z points out of the village: the hut stands with its back to the tree
 	local frame = CFrame.new(base.x, 0, base.z) * CFrame.Angles(0, base.yaw, 0)
 	local color = Build.fromTriple(base.color)
 	local pale = color:Lerp(Color3.new(1, 1, 1), 0.55)
 	local size = base.size
 
-	Build.block(model, "Pad", frame * CFrame.new(0, 0.2, 0), Vector3.new(size, 0.5, size), pale, Enum.Material.WoodPlanks)
+	Build.block(model, "Pad", frame * CFrame.new(0, 0.2, 0), Vector3.new(size, 0.5, size), pale, Enum.Material.WoodPlanks, { CustomPhysicalProperties = NORMAL_FRICTION })
 	for _, s in ipairs({ -1, 1 }) do
-		Build.block(model, "Trim", frame * CFrame.new(s * (size / 2 - 0.4), 0.3, 0), Vector3.new(0.8, 0.6, size), color, nil, { CanCollide = false })
-		Build.block(model, "Trim", frame * CFrame.new(0, 0.3, s * (size / 2 - 0.4)), Vector3.new(size, 0.6, 0.8), color, nil, { CanCollide = false })
+		Build.block(model, "Trim", frame * CFrame.new(s * (size / 2 - 0.4), 0.3, 0), Vector3.new(0.8, 0.6, size), color, nil, SOFT)
+		Build.block(model, "Trim", frame * CFrame.new(0, 0.3, s * (size / 2 - 0.4)), Vector3.new(size, 0.6, 0.8), color, nil, SOFT)
 	end
 
-	-- workshop hut at the back
-	Build.block(model, "BackWall", frame * CFrame.new(0, 5.9, 11.6), Vector3.new(20, 11, 1), WOOD, Enum.Material.WoodPlanks)
+	-- workshop hut on the inner side
+	local backWall = Build.block(model, "BackWall", frame * CFrame.new(0, 5.9, -9.6), Vector3.new(20, 11, 1), WOOD, Enum.Material.WoodPlanks)
 	for _, s in ipairs({ -1, 1 }) do
-		Build.block(model, "SideWall", frame * CFrame.new(s * 10, 5.9, 8.6), Vector3.new(1, 11, 7), WOOD, Enum.Material.WoodPlanks)
-		local roof = frame * CFrame.new(s * 5.4, 13.6, 8.2) * CFrame.Angles(0, 0, math.rad(-s * 24))
-		Build.block(model, "Roof", roof, Vector3.new(12.6, 0.8, 9.6), color, nil, { CanCollide = false })
-		Build.block(model, "RoofSnow", roof * CFrame.new(0, 0.55, 0), Vector3.new(12.2, 0.5, 9.2), SNOW, Enum.Material.Snow, { CanCollide = false })
-		Props.lantern(model, frame * CFrame.new(s * 11.3, 0.4, -11.3), 1.1, color)
+		Build.block(model, "SideWall", frame * CFrame.new(s * 10, 5.9, -6.6), Vector3.new(1, 11, 7), WOOD, Enum.Material.WoodPlanks)
+		local roof = frame * CFrame.new(s * 5.4, 13.6, -6.2) * CFrame.Angles(0, 0, math.rad(-s * 24))
+		Build.block(model, "Roof", roof, Vector3.new(12.6, 0.8, 9.6), color, nil, SOFT)
+		Build.block(model, "RoofSnow", roof * CFrame.new(0, 0.55, 0), Vector3.new(12.2, 0.5, 9.2), SNOW, Enum.Material.Snow, SOFT)
+		Props.lantern(model, frame * CFrame.new(s * 9.2, 0.4, 9.2), 1.1, color)
 	end
-	Build.block(model, "Gable", frame * CFrame.new(0, 12.4, 12), Vector3.new(19, 3, 0.6), WOOD, Enum.Material.WoodPlanks, { CanCollide = false })
-	local signPart = Build.block(model, "SignBoard", frame * CFrame.new(0, 12.2, 3.6), Vector3.new(15, 2.6, 0.5), rgb(40, 34, 40), Enum.Material.Wood, { CanCollide = false })
-	local sign = Build.signFace(signPart, Enum.NormalId.Front, "Workshop " .. base.index, { color = pale })
-	local warm = Build.ghost(model, { Name = "HutLight", Size = Vector3.new(1, 1, 1), CFrame = frame * CFrame.new(0, 9, 8), Transparency = 1 })
+	Build.block(model, "Gable", frame * CFrame.new(0, 12.4, -10), Vector3.new(19, 3, 0.6), WOOD, Enum.Material.WoodPlanks, SOFT)
+	local signPart = Build.block(model, "SignBoard", frame * CFrame.new(0, 12.2, -1.6), Vector3.new(15, 2.6, 0.5), rgb(40, 34, 40), Enum.Material.Wood, SOFT)
+	local sign = Build.signFace(signPart, Enum.NormalId.Back, "Workshop " .. base.index, { color = pale })
+	local warm = Build.ghost(model, { Name = "HutLight", Size = Vector3.new(1, 1, 1), CFrame = frame * CFrame.new(0, 9, -6), Transparency = 1 })
 	Build.light(warm, rgb(255, 214, 160), 26, 1.5)
+	-- how to play, in four pictures, on the wall that faces the tree
+	Build.signFace(backWall, Enum.NormalId.Front, '<font color="#FFD250">HOW TO PLAY</font>\n🎁 GRAB a present\n🏃 RUN to the green ring\n🧰 OPEN it at your chest\n⭐ Beat all 7 reindeer!', { pixelsPerStud = 24 })
+
+	-- a tall flag in the owner's colour, so the workshop is easy to find
+	Build.cylinder(model, "FlagPole", frame * CFrame.new(-9.2, 10, -9.2), 20, 0.6, DARK_WOOD, Enum.Material.Wood, SOFT)
+	Build.block(model, "Flag", frame * CFrame.new(-6.4, 18.2, -9.2), Vector3.new(5.2, 3.2, 0.2), color, Enum.Material.Fabric, DECOR)
+	local flagTop = Build.ball(model, "FlagTop", frame * CFrame.new(-9.2, 20.4, -9.2), 1.2, GOLD, Enum.Material.Neon, DECOR)
+	local flagLabel = Build.billboard(flagTop, "", { height = 3.2, size = UDim2.fromScale(20, 3.4), color = pale, maxDistance = 260 })
 
 	-- toy shelves inside the hut
 	local slots = {}
-	Build.block(model, "Shelf", frame * CFrame.new(0, 3.5, 10.5), Vector3.new(18, 0.3, 1.8), DARK_WOOD, Enum.Material.Wood, { CanCollide = false })
-	Build.block(model, "Shelf", frame * CFrame.new(0, 6.7, 10.5), Vector3.new(18, 0.3, 1.8), DARK_WOOD, Enum.Material.Wood, { CanCollide = false })
+	Build.block(model, "Shelf", frame * CFrame.new(0, 3.5, -8.5), Vector3.new(18, 0.3, 1.8), DARK_WOOD, Enum.Material.Wood, SOFT)
+	Build.block(model, "Shelf", frame * CFrame.new(0, 6.7, -8.5), Vector3.new(18, 0.3, 1.8), DARK_WOOD, Enum.Material.Wood, SOFT)
+	local turn = CFrame.Angles(0, math.pi, 0)
 	for _, x in ipairs({ -7, -3.5, 0, 3.5, 7 }) do
-		table.insert(slots, frame * CFrame.new(x, 3.65, 10.4))
+		table.insert(slots, frame * CFrame.new(x, 3.65, -8.4) * turn)
 	end
 	for _, x in ipairs({ -5.25, -1.75, 1.75, 5.25 }) do
-		table.insert(slots, frame * CFrame.new(x, 6.85, 10.4))
+		table.insert(slots, frame * CFrame.new(x, 6.85, -8.4) * turn)
 	end
 	local toys = Instance.new("Folder")
 	toys.Name = "Toys"
 	toys.Parent = model
 
-	-- travel gate (left)
-	local gateAt = frame * CFrame.new(-8, 0, 3)
-	for _, s in ipairs({ -1, 1 }) do
-		for k = 0, 5 do
-			Build.cylinder(model, "GatePillar", gateAt * CFrame.new(s * 2.5, 0.75 + k * 1.5, 0), 1.5, 1.1, k % 2 == 0 and RED or WHITE)
-		end
-	end
-	Build.block(model, "GateBeam", gateAt * CFrame.new(0, 9.4, 0), Vector3.new(6.4, 0.9, 1.3), color)
-	Build.block(model, "GateSnow", gateAt * CFrame.new(0, 10, 0), Vector3.new(6, 0.4, 1.1), SNOW, Enum.Material.Snow, { CanCollide = false })
-	local portal = Build.block(model, "Portal", gateAt * CFrame.new(0, 4.5, 0), Vector3.new(4, 9, 0.5), color:Lerp(Color3.new(1, 1, 1), 0.3), Enum.Material.Neon, { CanCollide = false, Transparency = 0.35 })
-	Build.light(portal, color, 14, 1.3)
-	local gatePrompt = Build.prompt(portal, "Enter paddock", "Travel Gate", config.PROMPT_DISTANCE)
-	gatePrompt:SetAttribute("OwnerSlot", base.index)
-	gatePrompt:SetAttribute("Kind", "Gate")
-	local gateLabel = Build.billboard(portal, "TRAVEL GATE", { height = 7.6, size = UDim2.fromScale(11, 2.4), maxDistance = 90 })
-
-	-- toy chest (right)
-	local chestAt = frame * CFrame.new(8, 0, 3)
+	-- toy chest, on the outer side so it is on the way home
+	local chestAt = frame * CFrame.new(5.5, 0.45, 6) * turn
 	local chest = Build.block(model, "ToyChest", chestAt * CFrame.new(0, 1.3, 0), Vector3.new(4.6, 2.2, 3), RED, Enum.Material.WoodPlanks)
-	Build.block(model, "ChestTrim", chestAt * CFrame.new(0, 2.3, 0), Vector3.new(4.8, 0.3, 3.2), GOLD, Enum.Material.Metal, { CanCollide = false })
-	Build.block(model, "ChestTrim", chestAt * CFrame.new(0, 1.3, -1.52), Vector3.new(0.7, 0.9, 0.2), GOLD, Enum.Material.Metal, { CanCollide = false })
-	Build.block(model, "ChestLid", chestAt * CFrame.new(0, 3.3, 1.9) * CFrame.Angles(math.rad(-70), 0, 0), Vector3.new(4.6, 0.5, 3), RED, Enum.Material.WoodPlanks, { CanCollide = false })
-	Build.block(model, "ChestBase", chestAt * CFrame.new(0, 0.3, 0), Vector3.new(5.4, 0.3, 3.8), DARK_WOOD, Enum.Material.Wood)
+	Build.block(model, "ChestTrim", chestAt * CFrame.new(0, 2.3, 0), Vector3.new(4.8, 0.3, 3.2), GOLD, Enum.Material.Metal, SOFT)
+	Build.block(model, "ChestTrim", chestAt * CFrame.new(0, 1.3, -1.52), Vector3.new(0.7, 0.9, 0.2), GOLD, Enum.Material.Metal, SOFT)
+	Build.block(model, "ChestLid", chestAt * CFrame.new(0, 3.3, 1.9) * CFrame.Angles(math.rad(-70), 0, 0), Vector3.new(4.6, 0.5, 3), RED, Enum.Material.WoodPlanks, SOFT)
+	Build.block(model, "ChestBase", chestAt * CFrame.new(0, 0.2, 0), Vector3.new(5.4, 0.3, 3.8), DARK_WOOD, Enum.Material.Wood)
 	local chestPrompt = Build.prompt(chest, "Open present", "Toy Chest", config.PROMPT_DISTANCE)
 	chestPrompt:SetAttribute("OwnerSlot", base.index)
 	chestPrompt:SetAttribute("Kind", "Chest")
@@ -327,16 +366,33 @@ local function buildBase(folder, config, base)
 	sparkle.EmissionDirection = Enum.NormalId.Top
 	sparkle.Parent = secured.box
 
-	-- where the owner stands at the start
-	Build.cylinder(model, "HomeSpot", frame * CFrame.new(0, 0.5, -5), 0.12, 5, color, Enum.Material.Neon, { CanCollide = false, Transparency = 0.4 })
+	-- where the owner stands at the start: a doormat just outside
+	Build.cylinder(model, "HomeSpot", frame * CFrame.new(-3, 0.18, 12), 0.12, 5, color, Enum.Material.Neon, { CanCollide = false, Transparency = 0.4, CastShadow = false })
+
+	-- this racer's decoy (a jolly jack-in-the-box), kept out of sight until it is used
+	local decoy = Instance.new("Model")
+	decoy.Name = "Decoy"
+	local decoyRoot = Build.ghost(decoy, { Name = "Root", Size = Vector3.new(2.6, 2.6, 2.6), CFrame = CFrame.new(base.x, -40, base.z), Color = color })
+	local function decoyPiece(offset, sizeVector, pieceColor, shape, material)
+		local piece = Build.ghost(decoy, { Name = "Piece", Size = sizeVector, CFrame = decoyRoot.CFrame * offset, Color = pieceColor, Shape = shape or Enum.PartType.Block, Material = material or Enum.Material.SmoothPlastic, Anchored = false, Massless = true })
+		Build.weld(decoyRoot, piece)
+		return piece
+	end
+	decoyPiece(CFrame.new(0, 2.2, 0), Vector3.new(0.7, 1.8, 0.7), rgb(190, 190, 200), nil, Enum.Material.Metal)
+	decoyPiece(CFrame.new(0, 3.9, 0), Vector3.new(2.4, 2.4, 2.4), rgb(255, 224, 196), Enum.PartType.Ball)
+	decoyPiece(CFrame.new(0, 5.5, 0), Vector3.new(1.5, 1.5, 1.5), color, Enum.PartType.Ball)
+	local decoyGlow = decoyPiece(CFrame.new(0, 6.6, 0), Vector3.new(0.9, 0.9, 0.9), GOLD, Enum.PartType.Ball, Enum.Material.Neon)
+	Build.light(decoyGlow, GOLD, 12, 1.2)
+	Build.billboard(decoyRoot, "DECOY", { height = 8.4, size = UDim2.fromScale(7, 1.6), color = GOLD, maxDistance = 120 })
+	decoy.PrimaryPart = decoyRoot
+	decoy.Parent = model
 
 	return {
 		model = model,
 		frame = frame,
 		color = color,
 		sign = sign,
-		gatePrompt = gatePrompt,
-		gateLabel = gateLabel,
+		flagLabel = flagLabel,
 		chestPrompt = chestPrompt,
 		chestLabel = chestLabel,
 		chest = chest,
@@ -346,116 +402,193 @@ local function buildBase(folder, config, base)
 		slots = slots,
 		toys = toys,
 		shown = {},
+		decoy = { model = decoy, root = decoyRoot, rest = decoyRoot.CFrame, visible = false },
 	}
 end
 
--- Paddocks ---------------------------------------------------------------------
+-- Regions ----------------------------------------------------------------------
 
-local function buildArena(folder, config, layout, index)
+local function buildRegion(folder, config, layout, index)
 	local level = config.LEVELS[index]
-	local arena = layout.arenas[index]
+	local region = layout.regions[index]
 	local theme = THEMES[level.theme] or THEMES.meadow
+	local spec = region.spec
 	local model = Instance.new("Model")
-	model.Name = string.format("Paddock%d_%s", index, level.name)
+	model.Name = string.format("Region%d_%s", index, level.name)
 	model.Parent = folder
-	local origin = CFrame.new(arena.cx, 0, arena.cz)
-	local halfW, halfD, safeZ = arena.halfW, arena.halfD, arena.safeZ
+	local frame = CFrame.new(region.ox, 0, region.oz) * CFrame.Angles(0, region.yaw, 0)
+	local depth = region.depth
 	local levelCount = #config.LEVELS
 
-	Build.block(model, "Ground", origin * CFrame.new(0, -0.4, 0), Vector3.new(halfW * 2 + 10, 1, halfD * 2 + 10), theme.ground, theme.material, { CustomPhysicalProperties = NORMAL_FRICTION })
+	-- A ground CFrame at a place in the region whose local X runs along (dx, dz).
+	local function along(x, z, dx, dz)
+		return frame * CFrame.new(x, 0, z) * CFrame.Angles(0, math.atan2(-dz, dx), 0)
+	end
+
+	-- ground: strips that widen with the wedge (their stepped edges are under the border snow)
+	local strip = 8
+	local lift = 0.04 + (index % 2) * 0.01
+	local z = 10
+	while z > -depth - 2 do
+		local nextZ = math.max(z - strip, -depth - 2)
+		local midZ = (z + nextZ) / 2
+		local half = region.halfWidth(midZ) + 0.4
+		Build.block(model, "Ground", frame * CFrame.new(0, lift - 0.5, midZ), Vector3.new(half * 2, 1, z - nextZ), theme.ground, theme.material, { CustomPhysicalProperties = NORMAL_FRICTION, CastShadow = false })
+		z = nextZ
+	end
+
+	-- the end of the world: an unseen wall and a row of big trees behind it
+	local endHalf = region.halfWidth(-depth) + 6
+	Build.block(model, "EndWall", frame * CFrame.new(0, 30, -depth - 1.5), Vector3.new(endHalf * 2, 60, 2), WHITE, nil, UNSEEN)
+	Build.block(model, "EndBank", frame * CFrame.new(0, 1.3, -depth - 3), Vector3.new(endHalf * 2, 3, 5), SNOW, Enum.Material.Snow, SOFT)
+	local backdrop = math.max(5, math.floor(endHalf / 14))
+	for i = 1, backdrop do
+		local x = -endHalf + (i - 0.5) * (endHalf * 2 / backdrop)
+		soften(Props.pine(model, frame * CFrame.new(x, 0, -depth - 9 - (i % 3) * 4), 5 + (i % 2), 19 + (i % 3) * 4, level.theme == "stage" or level.theme == "candy"))
+	end
+
+	-- the way in: a festive arch just inside the village, and the name high above it
+	Props.archway(model, frame * CFrame.new(0, 0, 1.5), 30, theme.accent, string.format("%d  %s", index, string.upper(level.name)), level.place)
+	local beacon = Build.ghost(model, { Name = "Beacon", Size = Vector3.new(1, 1, 1), CFrame = frame * CFrame.new(0, 19, 1.5), Transparency = 1 })
+	beacon:SetAttribute("Level", index)
+	game:GetService("CollectionService"):AddTag(beacon, "ReindeerRunBeacon")
+	Build.billboard(beacon, string.format("%d · %s", index, string.upper(level.name)), { height = 4, size = UDim2.fromScale(30, 5), color = theme.accent:Lerp(Color3.new(1, 1, 1), 0.35), maxDistance = 520 })
+
+	-- a banner at the far end, facing the village
+	local banner = Build.block(model, "Banner", frame * CFrame.new(0, 19, -depth - 4), Vector3.new(46, 10, 0.8), rgb(28, 40, 70), Enum.Material.Wood, SOFT)
+	Build.block(model, "BannerFrame", banner.CFrame * CFrame.new(0, 0, -0.3), Vector3.new(47.4, 11.4, 0.6), theme.accent, nil, SOFT)
+	Build.signFace(banner, Enum.NormalId.Back, string.format('<font color="#FFD250">Level %d of %d</font>\n<b>%s</b> - %s\n%s', index, levelCount, string.upper(level.name), level.place, level.blurb))
+
+	-- walls, with their gaps
+	local houses = 0
+	for _, rect in ipairs(region.walls) do
+		local at = along(rect.x, rect.z, rect.dx, rect.dz)
+		if rect.block then
+			houses = houses + 1
+			Props.house(model, at, rect.hl * 2, rect.ht * 2, houses + index)
+		elseif rect.solid then
+			Props.wall(model, rect.kind, at, rect.hl * 2, rect.ht)
+			Build.block(model, "WallBlock", at * CFrame.new(0, 7, 0), Vector3.new(rect.hl * 2, 14, rect.ht * 2), WHITE, nil, UNSEEN)
+		end
+	end
+	for _, gap in ipairs(region.gaps) do
+		Props.gap(model, gap.kind, along(gap.x, gap.z, gap.dx, gap.dz), gap.width, gap.crawl)
+	end
+
+	-- hiding places, deep snow, smooth ice
+	for _, hide in ipairs(region.hides) do
+		Props.hide(model, level.theme, frame * CFrame.new(hide.x, 0, hide.z), config.HIDE_RADIUS)
+	end
+	for _, drift in ipairs(region.drifts) do
+		Props.drift(model, frame * CFrame.new(drift.x, 0, drift.z), drift.r)
+	end
+	for _, slide in ipairs(region.slides) do
+		Props.slide(model, frame * CFrame.new(slide.x, 0, slide.z), slide.r)
+	end
+
+	-- scenery. Landmarks are solid all the way through, so nobody can stand
+	-- inside one where the reindeer cannot follow.
+	for i, o in ipairs(region.obstacles) do
+		local at = frame * CFrame.new(o.x, 0, o.z)
+		if o.mark then
+			Props.landmark(model, o.kind, at, o.r)
+			Build.cylinder(model, "LandmarkBlock", at * CFrame.new(0, 8, 0), 16, (o.r - 0.4) * 2, WHITE, nil, UNSEEN)
+		else
+			Props.obstacle(model, o.kind, at, o.r, o.spin, i)
+		end
+	end
+
+	-- a cave has rock ribs and glowing crystals overhead
+	if spec.roof then
+		local from = spec.roof.from * depth
+		local ribs = math.floor((depth - from) / 22)
+		for i = 0, ribs do
+			local rz = -from - i * 22
+			local half = region.halfWidth(rz)
+			Build.block(model, "CaveRib", frame * CFrame.new(0, 27 + (i % 2) * 2, rz), Vector3.new(half * 2, 5, 6), rgb(70, 66, 92), Enum.Material.Slate, { CanCollide = false, CanQuery = false })
+			for k = -1, 1 do
+				local drop = 5 + ((i + k) % 3) * 2
+				Build.block(model, "Stalactite", frame * CFrame.new(k * half * 0.55, 25 - drop / 2 + (i % 2) * 2, rz), Vector3.new(2.2, drop, 2.2), rgb(84, 80, 108), Enum.Material.Slate, { CanCollide = false, CanQuery = false, CastShadow = false })
+			end
+			local glow = Build.ball(model, "CaveGlow", frame * CFrame.new(((i % 2) * 2 - 1) * half * 0.3, 23, rz), 1.6, rgb(110, 235, 255), Enum.Material.Neon, { CanCollide = false, CanQuery = false, CastShadow = false })
+			Build.light(glow, rgb(110, 235, 255), 34, 1.3)
+		end
+	end
 	if level.theme == "stage" then
-		for ix = -3, 3 do
-			for iz = -4, 2 do
+		-- a glowing dance floor round the reindeer
+		for ix = -2, 2 do
+			for iz = -2, 2 do
 				if (ix + iz) % 2 == 0 then
-					Build.block(model, "Tile", origin * CFrame.new(ix * 11, 0.12, iz * 11 - 4), Vector3.new(10.4, 0.06, 10.4), theme.accent:Lerp(Color3.new(1, 1, 1), 0.55), Enum.Material.Neon, { CanCollide = false, Transparency = 0.55 })
+					Build.block(model, "Tile", frame * CFrame.new(region.deerHome.x + ix * 11, 0.14, region.deerHome.z + iz * 11), Vector3.new(10.4, 0.06, 10.4), theme.accent:Lerp(Color3.new(1, 1, 1), 0.55), Enum.Material.Neon, { CanCollide = false, Transparency = 0.6, CastShadow = false })
 				end
 			end
 		end
 	end
 
-	-- safe zone
-	local safeDepth = halfD - safeZ
-	Build.block(model, "SafeZone", origin * CFrame.new(0, 0.13, safeZ + safeDepth / 2), Vector3.new(halfW * 2, 0.1, safeDepth), rgb(150, 235, 175), nil, { CanCollide = false, Transparency = 0.25 })
-	Build.block(model, "SafeLine", origin * CFrame.new(0, 0.2, safeZ), Vector3.new(halfW * 2, 0.2, 1.6), rgb(60, 255, 130), Enum.Material.Neon, { CanCollide = false })
-	for _, s in ipairs({ -1, 1 }) do
-		Props.candy(model, origin * CFrame.new(s * (halfW - 2), 0, safeZ) * CFrame.Angles(0, s > 0 and math.pi or 0, 0), 1.2)
-	end
-	local safeSign = Build.ghost(model, { Name = "SafeSign", Size = Vector3.new(1, 1, 1), CFrame = origin * CFrame.new(0, 1, safeZ), Transparency = 1 })
-	safeSign:SetAttribute("Level", index)
-	game:GetService("CollectionService"):AddTag(safeSign, "ReindeerRunSafeSign")
-	Build.billboard(safeSign, "SAFE LINE", { height = 8, size = UDim2.fromScale(18, 3), color = rgb(120, 255, 160), maxDistance = 220 })
-
-	-- title banner at the far end, facing the entrance
-	local banner = Build.block(model, "Banner", origin * CFrame.new(0, 19, -halfD - 3) * CFrame.Angles(0, math.pi, 0), Vector3.new(46, 10, 0.8), rgb(28, 40, 70), Enum.Material.Wood, { CanCollide = false })
-	Build.block(model, "BannerFrame", banner.CFrame * CFrame.new(0, 0, 0.3), Vector3.new(47.4, 11.4, 0.6), theme.accent, nil, { CanCollide = false })
-	for _, x in ipairs({ -22, 22 }) do
-		Build.cylinder(model, "BannerPost", origin * CFrame.new(x, 7, -halfD - 2.6), 14, 1.4, DARK_WOOD, Enum.Material.Wood, { CanCollide = false })
-	end
-	Build.signFace(banner, Enum.NormalId.Front, string.format('<font color="#FFD250">Level %d of %d</font>\n<b>%s</b> - %s\n%s', index, levelCount, string.upper(level.name), level.place, level.blurb))
-
-	-- fence (visible) and tall invisible walls so nobody leaves except across the safe line
-	local railY = { 1.4, 3.2 }
-	for _, s in ipairs({ -1, 1 }) do
-		for _, y in ipairs(railY) do
-			Build.block(model, "Rail", origin * CFrame.new(s * (halfW + 0.5), y, 0), Vector3.new(0.5, 0.5, halfD * 2 + 1), theme.fence, Enum.Material.Wood, { CanCollide = false })
-			Build.block(model, "Rail", origin * CFrame.new(0, y, s * (halfD + 0.5)), Vector3.new(halfW * 2 + 1, 0.5, 0.5), theme.fence, Enum.Material.Wood, { CanCollide = false })
-		end
-		Build.block(model, "Wall", origin * CFrame.new(s * (halfW + 1.5), 30, 0), Vector3.new(2, 60, halfD * 2 + 5), WHITE, nil, { Transparency = 1, CanQuery = false })
-		Build.block(model, "Wall", origin * CFrame.new(0, 30, s * (halfD + 1.5)), Vector3.new(halfW * 2 + 5, 60, 2), WHITE, nil, { Transparency = 1, CanQuery = false })
-		for z = -halfD, halfD, 14 do
-			Build.block(model, "FencePost", origin * CFrame.new(s * (halfW + 0.5), 2.2, z), Vector3.new(0.9, 4.4, 0.9), theme.fence, Enum.Material.Wood, { CanCollide = false })
-		end
-		for x = -halfW, halfW, 16 do
-			Build.block(model, "FencePost", origin * CFrame.new(x, 2.2, s * (halfD + 0.5)), Vector3.new(0.9, 4.4, 0.9), theme.fence, Enum.Material.Wood, { CanCollide = false })
-		end
-		Props.lantern(model, origin * CFrame.new(s * (halfW - 3), 0, safeZ - 22), 1.2, theme.accent)
-		Props.lantern(model, origin * CFrame.new(s * (halfW - 3), 0, -halfD + 4), 1.2, theme.accent)
-	end
-	Build.block(model, "Ceiling", origin * CFrame.new(0, 60, 0), Vector3.new(halfW * 2 + 6, 2, halfD * 2 + 6), WHITE, nil, { Transparency = 1, CanQuery = false })
-
-	-- backdrop trees behind the far fence
-	for i = 1, 7 do
-		local x = -halfW + (i - 0.5) * (halfW * 2 / 7)
-		Props.pine(model, origin * CFrame.new(x, 0, -halfD - 9 - (i % 3) * 3), 4 + (i % 2), 15 + (i % 3) * 3, level.theme == "stage" or level.theme == "candy")
-	end
-
-	-- props
-	for i, o in ipairs(arena.obstacles) do
-		Props.obstacle(model, o.kind, origin * CFrame.new(o.x, 0, o.z), o.r, o.spin, i)
-	end
-
 	-- the reindeer's bed
-	local home = arena.deerHome
-	Build.cylinder(model, "Bed", origin * CFrame.new(home.x, 0.2, home.z), 0.25, 10, rgb(214, 180, 110), Enum.Material.Sand, { CanCollide = false })
-	Build.cylinder(model, "BedRim", origin * CFrame.new(home.x, 0.15, home.z), 0.2, 11.4, theme.accent, nil, { CanCollide = false })
+	local home = region.deerHome
+	Build.cylinder(model, "Bed", frame * CFrame.new(home.x, 0.2, home.z), 0.25, 10, rgb(214, 180, 110), Enum.Material.Sand, DECOR)
+	Build.cylinder(model, "BedRim", frame * CFrame.new(home.x, 0.15, home.z), 0.2, 11.4, theme.accent, nil, DECOR)
 
-	-- presents: daring ones are red, careful ones are green
+	-- presents: every place one can be. The server shows the ones that are out.
 	local gifts = {}
-	for j, spot in ipairs(arena.gifts) do
-		local at = origin * CFrame.new(spot.x, 0.1, spot.z) * CFrame.Angles(0, j * 0.7, 0)
-		local present = Props.present(model, at, 2.6, spot.daring and RED or GREEN, spot.daring and GOLD or WHITE)
-		local glow = Build.light(present.box, spot.daring and rgb(255, 120, 90) or rgb(120, 255, 160), 12, 1.2)
-		local prompt = Build.prompt(present.box, "Grab", spot.daring and "Daring present" or "Present", config.PROMPT_DISTANCE)
+	for j, spot in ipairs(region.gifts) do
+		local look = TIER_LOOK[spot.tier] or TIER_LOOK.green
+		local at = frame * CFrame.new(spot.x, 0.1, spot.z) * CFrame.Angles(0, j * 0.7, 0)
+		local present = Props.present(model, at, look.size, look.box, look.ribbon)
+		local glow = Build.light(present.box, look.glow, spot.tier == "gold" and 18 or 12, 1.2)
+		local prompt = Build.prompt(present.box, "Grab", look.label, config.PROMPT_DISTANCE)
 		prompt:SetAttribute("Kind", "Gift")
 		prompt:SetAttribute("Level", index)
 		prompt:SetAttribute("Index", j)
-		gifts[j] = { model = present.model, box = present.box, parts = present.parts, prompt = prompt, glow = glow, visible = true }
+		prompt:SetAttribute("Tier", spot.tier)
+		prompt.Enabled = false
+		glow.Enabled = false
+		for _, part in ipairs(present.parts) do
+			part.Transparency = 1
+		end
+		local sparkles = nil
+		if spot.tier ~= "green" then
+			sparkles = Instance.new("ParticleEmitter")
+			sparkles.Name = "Twinkle"
+			sparkles.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+			sparkles.Rate = spot.tier == "gold" and 7 or 3
+			sparkles.Lifetime = NumberRange.new(0.8, 1.4)
+			sparkles.Speed = NumberRange.new(1.5, 3)
+			sparkles.SpreadAngle = Vector2.new(180, 180)
+			sparkles.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.5), NumberSequenceKeypoint.new(1, 0) })
+			sparkles.LightEmission = 0.8
+			sparkles.Color = ColorSequence.new(look.glow, WHITE)
+			sparkles.Enabled = false
+			sparkles.Parent = present.box
+		end
+		gifts[j] = { model = present.model, box = present.box, parts = present.parts, prompt = prompt, glow = glow, sparkles = sparkles, visible = false, tier = spot.tier }
 	end
 
-	-- the glowing lane that shows where a charge will go
+	-- the glowing lane that shows where a charge will go, and the ring that
+	-- shows where a pounce will land
 	local lane = Build.ghost(model, {
 		Name = "ChargeLane",
 		Size = Vector3.new(config.CATCH_RADIUS * 2, 0.12, 10),
-		CFrame = origin * CFrame.new(0, 0.25, 0),
+		CFrame = frame * CFrame.new(0, -6, -depth / 2),
 		Color = rgb(255, 120, 40),
 		Material = Enum.Material.Neon,
 		Transparency = 1,
 	})
+	local ring = Build.ghost(model, {
+		Name = "PounceRing",
+		Shape = Enum.PartType.Cylinder,
+		Size = Vector3.new(0.14, 10, 10),
+		CFrame = frame * CFrame.new(0, -6, -depth / 2) * CFrame.Angles(0, 0, math.rad(90)),
+		Color = rgb(255, 90, 160),
+		Material = Enum.Material.Neon,
+		Transparency = 1,
+	})
 
-	local deer = ReindeerModel.build(model, level.name, origin * CFrame.new(home.x, 0, home.z) * CFrame.Angles(0, math.pi, 0))
+	local deer = ReindeerModel.build(model, level.name, frame * CFrame.new(home.x, 0, home.z))
 	deer.model:SetAttribute("Level", index)
 
-	return { model = model, origin = origin, gifts = gifts, deer = deer, lane = lane, laneVisible = false }
+	return { model = model, frame = frame, gifts = gifts, deer = deer, lane = lane, laneVisible = false, ring = ring, ringVisible = false }
 end
 
 function WorldBuilder.build(config, layout)
@@ -476,13 +609,22 @@ function WorldBuilder.build(config, layout)
 
 	setupLighting()
 	local village = buildVillage(folder, config, layout)
-	local world = { folder = folder, bases = {}, arenas = {}, friends = village.friends }
+	buildBorders(folder, config, layout)
+	local world = { folder = folder, bases = {}, regions = {}, friends = village.friends }
 	for i, base in ipairs(layout.bases) do
 		world.bases[i] = buildBase(folder, config, base)
 	end
-	for i in ipairs(layout.arenas) do
-		world.arenas[i] = buildArena(folder, config, layout, i)
+	for i in ipairs(layout.regions) do
+		world.regions[i] = buildRegion(folder, config, layout, i)
 	end
+	world.arenas = world.regions -- the old name
+	local parts = 0
+	for _, item in ipairs(folder:GetDescendants()) do
+		if item:IsA("BasePart") then
+			parts = parts + 1
+		end
+	end
+	world.partCount = parts
 	return world
 end
 
