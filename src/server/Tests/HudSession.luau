@@ -157,7 +157,13 @@ function HudSession.main(args)
 	p.shield = 1
 	task.wait(2)
 	do
+		-- (a simulated phone that is also being photographed can take a few seconds longer to draw them)
 		local snap = Driver.snapshot(player)
+		local deadline = os.clock() + 12
+		while not (snap ~= nil and snap.powerButtons == "Dash,Decoy,Freeze,Lullaby,Zoom") and os.clock() < deadline do
+			task.wait(1)
+			snap = Driver.snapshot(player)
+		end
 		check("the screen shows a button for each of the five button powers", snap ~= nil and snap.powerButtons == "Dash,Decoy,Freeze,Lullaby,Zoom", snap and snap.powerButtons)
 	end
 

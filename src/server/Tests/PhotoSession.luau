@@ -189,26 +189,58 @@ function PhotoSession.main(args)
 	})
 
 	-- 4. The chase -------------------------------------------------------------------------------------
-	config.LEVELS[1].speed = config.BASE_SPEED - 0.3 -- (staged: keeps Comet in the picture)
-	config.LEVELS[1].gallop = config.BASE_SPEED + 3
-	for i, player in ipairs(players) do
-		local setup = ({
+	-- (staged: Comet is made almost as fast as a carrier and wakes at once, so that she is in the
+	-- picture; the same run is made three times, with the present put back in between)
+	config.LEVELS[1].speed = config.BASE_SPEED - 0.15
+	config.LEVELS[1].gallop = config.BASE_SPEED + 4
+	config.LEVELS[1].yawn = 0
+	local CHASES = {
+		{
 			with(PLAY, {}),
-			with(PLAIN, { cam = "chase", who = P.UserId, back = 16, side = 6, up = 4, lean = 0.4 }),
-			with(PLAIN, { cam = "chase", who = P.UserId, back = 13, side = -9, up = 3, lean = 0.5, logo = { place = "top" } }),
-			with(PLAIN, { cam = "chase", who = P.UserId, back = 22, side = 3, up = 9, lean = 0.5 }),
-		})[i]
-		task.spawn(ask, player, "photo", setup, 5)
+			with(PLAIN, { cam = "chase", who = P.UserId, back = 14, side = 7, up = 5, lean = 0.5 }),
+			with(PLAIN, { cam = "chase", who = P.UserId, back = 11, side = -8, up = 4, lean = 0.5, logo = { place = "top" } }),
+			with(PLAIN, { cam = "chase", who = P.UserId, back = 20, side = 4, up = 10, lean = 0.5 }),
+		},
+		{
+			with(PLAIN, { cam = "chase", who = P.UserId, back = 9, side = 10, up = 4, lean = 0.6 }),
+			with(PLAIN, { cam = "chase", who = P.UserId, back = 16, side = -5, up = 7, lean = 0.5 }),
+			with(PLAIN, { cam = "chase", who = P.UserId, back = 12, side = 9, up = 6, lean = 0.5, logo = { place = "top" } }),
+			with(PLAIN, { cam = "chase", who = P.UserId, back = 6, side = 13, up = 5, lean = 0.7 }),
+		},
+		{
+			with(PLAY, {}),
+			with(PLAIN, { cam = "chase", who = P.UserId, back = 12, side = 6, up = 8, lean = 0.6 }),
+			with(PLAIN, { cam = "chase", who = P.UserId, back = 18, side = -7, up = 5, lean = 0.4, logo = { place = "top" } }),
+			with(PLAIN, { cam = "chase", who = P.UserId, back = 10, side = -11, up = 5, lean = 0.6, logo = { place = "topleft", width = 0.4 } }),
+		},
+	}
+	for round, setups in ipairs(CHASES) do
+		for i, player in ipairs(players) do
+			task.spawn(ask, player, "photo", setups[i], 5)
+		end
+		if p.timeoutUntil > 0 then
+			waitFor(function()
+				return p.timeoutUntil == 0
+			end, config.TIMEOUT_SECONDS + 3)
+		end
+		settled(P)
+		local index = round == 1 and gold or Driver.pickGift(P, round == 2 and "red" or "green") or Driver.pickGift(P, "green")
+		p.grace = 0.5 -- (staged: hardly any head start, so that she is close behind)
+		local got = index and fetchGift(P, index)
+		p.grace = 0.5
+		info(string.format("SCENE chase %d from %d (wall clock), %.0fs into the session; grabbed %s", round, os.time(), os.clock() - started, tostring(got)))
+		local home = got and runHome(P)
+		info(string.format("SCENE chase %d ended at %d (wall clock); home safe %s", round, os.time(), tostring(home)))
+		if round < #CHASES and p.gift then
+			core:_releaseGift(p) -- (staged: the present goes back so that the run can be made again)
+			task.wait(1.5)
+		end
 	end
-	local got = fetchGift(P, gold)
-	info(string.format("SCENE the chase from %d (wall clock), %.0fs into the session; grabbed %s", os.time(), os.clock() - started, tostring(got)))
-	local home = runHome(P)
-	info(string.format("SCENE the chase ended at %d (wall clock); home safe %s", os.time(), tostring(home)))
-	for _ = 1, 4 do
+	for _ = 1, 3 do
 		if p.gift and p.secured then
 			break
 		end
-		-- caught: have another go, with a green present this time
+		-- caught on the last run: have another go, with a green present
 		if p.timeoutUntil > 0 then
 			waitFor(function()
 				return p.timeoutUntil == 0
@@ -273,8 +305,8 @@ function PhotoSession.main(args)
 		with(PLAIN, { logo = { place = "center", backdrop = true, width = 0.8 } }),
 		with(PLAIN, { logo = { place = "center", backdrop = true, width = 0.5, stacked = true } }),
 		with(PLAIN, { cam = "fixed", eye = v(78, 52, 104), target = v(0, 10, 0), fov = 50, logo = { place = "center", width = 0.7 } }),
-		with(PLAIN, { cam = "fixed", eye = v(30, 10, 40), target = v(0, 16, 0), fov = 55, logo = { place = "center", width = 0.5, stacked = true } }),
-	}, 6)
+		with(PLAIN, { logo = { place = "center", backdrop = true, width = 0.8, tagline = false } }),
+	}, 14)
 	check("the photo session ran to the end", true)
 end
 

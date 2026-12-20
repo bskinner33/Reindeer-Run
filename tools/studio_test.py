@@ -66,7 +66,7 @@ def run(name: str, script: Path, timeout: int, shots: bool = False, place: Path 
     if shots:
         from window_shots import Shooter
         # the photo session wants large, frequent pictures; test runs want small, occasional ones
-        shooter = (Shooter(BUILD / "shots", name, every=3.0, big=(2240, 1360)) if name.startswith("photo")
+        shooter = (Shooter(BUILD / "shots", name, every=1.0, big=(2240, 1360)) if name.startswith("photo")
                    else Shooter(BUILD / "shots", name)).start()
     process = subprocess.Popen(command)
     try:

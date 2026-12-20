@@ -9,7 +9,7 @@ local args = {
 	scenario = "photo",
 	maxSeconds = 520,
 	hold = 7,
-	config = { COUNTDOWN_SECONDS = 24, CHALLENGER_COUNTDOWN_SECONDS = 4, RESULTS_SECONDS = 16, STUDIO_SELF_TEST = false },
+	config = { COUNTDOWN_SECONDS = 24, CHALLENGER_COUNTDOWN_SECONDS = 4, RESULTS_SECONDS = 30, STUDIO_SELF_TEST = false },
 }
 local ok, result = pcall(function()
 	return StudioTestService:ExecuteMultiplayerTestAsync(args.players, args)
