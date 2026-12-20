@@ -129,6 +129,11 @@ local DEER_LABELS = {
 -- the animations know these poses; the new moves borrow the nearest one
 local DEER_POSE = { search = "waking", leapwind = "windup", leap = "charge", doze = "sleep" }
 
+-- A name shown in a label that understands colour tags: shown as it is written.
+local function plainName(name)
+	return (string.gsub(name, "[&<>]", { ["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;" }))
+end
+
 -- Applying the rule engine's decisions --------------------------------------------
 
 local function teleport(session, e)
@@ -169,6 +174,16 @@ local function applyEvents()
 		if e.type == "teleport" then
 			if session then
 				teleport(session, e)
+			end
+		elseif e.type == "respawn" then
+			-- a character that will not go where the game puts it is replaced
+			if session and session.player.Parent then
+				local who = session.player
+				task.spawn(function()
+					pcall(function()
+						who:LoadCharacter()
+					end)
+				end)
 			end
 		elseif e.type == "notify" then
 			if session and session.player.Parent then
@@ -288,7 +303,10 @@ end
 
 -- The only thing a client may ask for directly: "I pressed a power button".
 -- Anything that is not a short name is dropped, presses are rate-limited, and
--- the rule engine checks the rest. Nothing else a client sends is listened to.
+-- the rule engine checks the rest. Nothing else a client sends is read.
+-- (Roblox keeps messages sent to a channel nobody listens on, so the
+-- server-to-client channel throws away, unread, anything sent up it.)
+notifyEvent.OnServerEvent:Connect(function() end)
 local lastPowerAsk = {}
 powerEvent.OnServerEvent:Connect(function(player, name)
 	if type(name) ~= "string" or #name > 24 then
@@ -383,7 +401,7 @@ local function onCharacter(session, character)
 	-- A name tag that friends can see from far away and through scenery.
 	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
 	-- (on the root part: Roblox swaps the head when the avatar's looks arrive, and the tag would go with it)
-	local tagLabel, tagGui = Build.billboard(root, session.player.DisplayName, { name = "ReindeerRunTag", height = 4.4, size = UDim2.fromOffset(170, 44), maxDistance = 900, alwaysOnTop = true, richText = true })
+	local tagLabel, tagGui = Build.billboard(root, plainName(session.player.DisplayName), { name = "ReindeerRunTag", height = 4.4, size = UDim2.fromOffset(170, 44), maxDistance = 900, alwaysOnTop = true, richText = true })
 	tagGui.StudsOffsetWorldSpace = Vector3.new(0, 4.4, 0)
 	session.tag = tagLabel
 	session.tagText = nil
@@ -659,8 +677,13 @@ local function syncGlobals()
 	if remotes:GetAttribute("Deadline") ~= core.deadline then
 		remotes:SetAttribute("Deadline", core.deadline)
 	end
-	if remotes:GetAttribute("Practice") ~= core.practice then
-		remotes:SetAttribute("Practice", core.practice)
+	-- on the results screen: was it a race? (it was, if there were ever opponents)
+	local practice = core.practice
+	if core.phase == "Results" then
+		practice = not core.contest
+	end
+	if remotes:GetAttribute("Practice") ~= practice then
+		remotes:SetAttribute("Practice", practice)
 	end
 	if remotes:GetAttribute("RoundId") ~= core.roundId then
 		remotes:SetAttribute("RoundId", core.roundId)
@@ -672,6 +695,7 @@ local function syncGlobals()
 		lastPhase = core.phase
 		logSession("now " .. core.phase)
 		remotes:SetAttribute("WinnerName", core.winnerName or "")
+		remotes:SetAttribute("WinnerId", core.phase == "Results" and core.winnerId or 0)
 		remotes:SetAttribute("EndReason", core.endReason or "")
 		local okJson, json = pcall(function()
 			return HttpService:JSONEncode(core.standings or {})
@@ -758,7 +782,7 @@ local function syncPlayers()
 			end
 			syncCarryVisual(session, p)
 			if session.tag and session.tag.Parent then
-				local text = session.player.DisplayName
+				local text = plainName(session.player.DisplayName)
 				if p.racing and core.phase == "Racing" then
 					local triple = Config.BASE_COLORS[((p.slot or 1) - 1) % #Config.BASE_COLORS + 1]
 					text = string.format('<font color="#%02X%02X%02X">●</font> %s  <font color="#FFD250">%d</font> <font color="#FF5A6A">%s</font>', triple[1], triple[2], triple[3], text, p.level, string.rep("♥", p.lives))

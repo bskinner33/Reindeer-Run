@@ -1121,7 +1121,8 @@ test("running faster than your legs allow is noticed within seconds, with or wit
 	local started = sim.now
 	caught, moved = paceUpAndDown(sim, A, FAST, 40)
 	expect(moved >= 1, "a walker going too fast is put back")
-	expect(sim.now - started <= 8, "within 8 seconds: " .. tostring(sim.now - started))
+	-- (an honest walk saves up to 50 studs of allowance, and turning round on this short line hides a little more)
+	expect(sim.now - started <= 20, "within 20 seconds, even with everything an honest walk had saved up: " .. tostring(sim.now - started))
 	eq(caught, 0, "with nothing in hand that costs no heart")
 	eq(a.lives, sim.config.LIVES, "hearts untouched")
 
@@ -1138,7 +1139,7 @@ test("running faster than your legs allow is noticed within seconds, with or wit
 	started = sim.now
 	caught = paceUpAndDown(sim, B, FAST, 40)
 	eq(caught, 1, "a carrier going too fast is caught")
-	expect(sim.now - started <= 6, "within 6 seconds: " .. tostring(sim.now - started))
+	expect(sim.now - started <= 9, "within 9 seconds, even with everything an honest run had saved up: " .. tostring(sim.now - started))
 	eq(b.lastCatchCause, "MovedTooFast", "for moving too fast")
 	eq(b.gift, nil, "and loses the present")
 	sim:checkInvariants()
@@ -1253,6 +1254,278 @@ test("a speed boost that has just ended does not count against a slow connection
 	eq(a.catches, catches, "a device half a second behind is not caught for finishing its Zoom late")
 	expect(a.gift ~= nil, "still carrying")
 	sim:checkInvariants()
+end)
+
+test("a connection that freezes for a couple of seconds while running is not punished, then or later", function()
+	local sim = TestKit.newSim({ tame = true, override = nearlyStill })
+	sim:join(A, "Ann")
+	sim:startRace()
+	local a = sim:player(A)
+	local region = sim.layout.regions[1]
+	local index = sim:outGift(1)
+	sim:put(A, sim:giftWorld(1, index))
+	sim:advance(0.2)
+	expect(sim:grab(A, index), "grab")
+	walkHonestly(sim, A, region.toWorld(0, 0, -20))
+	local catches = a.catches
+	-- honest running up and down a line; z is where the player really is
+	local z, direction = -20, -1
+	local function run(seconds, heard)
+		local stop = sim.now + seconds
+		while sim.now < stop do
+			z = z + direction * sim.core:desiredSpeed(A, sim.now) * sim.dt
+			if z < -85 then
+				direction = 1
+			elseif z > -15 then
+				direction = -1
+			end
+			if heard then
+				sim:hack(A, region.toWorld(0, 0, z))
+			end
+			sim:step(sim.dt)
+		end
+	end
+	for _, freeze in ipairs({ 1.5, 1.8, 2, 2.2 }) do
+		run(1.3, true)
+		run(freeze, false) -- the server hears nothing ...
+		run(12, true) -- ... then gets all of it at once, and the player runs on
+		eq(a.catches, catches, string.format("no catch after a freeze of %.1f seconds (cause: %s)", freeze, tostring(a.lastCatchCause)))
+		expect(a.gift ~= nil, "still carrying")
+	end
+	sim:checkInvariants()
+end)
+
+test("one long step of the server is not held against the players", function()
+	local sim = twoPlayerRace({ tame = true, override = nearlyStill })
+	local a, b = sim:player(A), sim:player(B)
+	local region = sim.layout.regions[1]
+	-- A carries, half a second after the grab (nothing saved up); B walks with empty hands
+	local index = sim:outGift(1)
+	sim:put(A, sim:giftWorld(1, index))
+	sim:put(B, region.toWorld(10, 0, -20))
+	sim:advance(0.2)
+	expect(sim:grab(A, index), "grab")
+	local function honestStep(id, seconds)
+		local pos = sim.pos[id]
+		local goal = region.toWorld(id == A and 0 or 10, 0, -50)
+		local dx, dz = goal.x - pos.x, goal.z - pos.z
+		local d = math.sqrt(dx * dx + dz * dz)
+		local length = math.min(d, sim.core:desiredSpeed(id, sim.now) * seconds)
+		sim.pos[id] = { x = pos.x + dx / d * length, y = pos.y, z = pos.z + dz / d * length }
+	end
+	for _ = 1, 15 do
+		honestStep(A, sim.dt)
+		honestStep(B, sim.dt)
+		sim:step(sim.dt)
+	end
+	local lives = a.lives
+	-- the server stalls for 1.2 seconds; everybody has honestly kept running
+	honestStep(A, 1.2)
+	honestStep(B, 1.2)
+	sim:step(1.2)
+	sim:advance(0.5)
+	eq(a.lives, lives, "the carrier is not caught (cause: " .. tostring(a.lastCatchCause) .. ")")
+	expect(a.gift ~= nil, "and still has the present")
+	eq(sim:countNotes(B, "PutBack"), 0, "the walker is not put back")
+	eq(sim.core.tooFast.budget + sim.core.tooFast.pace, 0, "neither check fired")
+	eq(b.lives, sim.config.LIVES, "nobody lost a heart")
+end)
+
+test("jumping to a present or a chest and pressing in the same instant gains nothing", function()
+	local sim = twoPlayerRace({ tame = true, override = nearlyStill })
+	local a = sim:player(A)
+	local config = sim.config
+	sim:advance(2.5)
+	local index = sim:outGift(1, "green")
+	local gift = sim:giftWorld(1, index)
+	local length = hypot(gift.x, gift.z)
+	local function short(by)
+		return { x = gift.x * (length - by) / length, z = gift.z * (length - by) / length }
+	end
+	-- honestly to 25 studs short of the present, then a jump and a press in one instant
+	eq(sim:walk(A, short(25), sim.core:desiredSpeed(A, sim.now), 90), "arrived", "walked most of the way")
+	sim:hack(A, short(2))
+	local ok, why = sim:grab(A, index)
+	eq(ok, false, "the grab is refused")
+	eq(why, "TooFar", "reason")
+	eq(a.gift, nil, "nothing taken")
+	-- the next step sees the jump and charges it like any other movement
+	local budget = a.budget
+	sim:step()
+	expect(a.budget <= budget - 20, "the jump is paid for from the allowance for lag")
+	expect(sim:grab(A, index), "and now the present can be taken, from where they have been seen")
+	sim.core:_releaseGift(a)
+	sim:advance(1)
+
+	-- the last few steps before a press are paid for, not forgiven
+	sim:put(A, short(8))
+	sim:advance(0.5)
+	budget = a.budget
+	sim:hack(A, short(3))
+	expect(sim:grab(A, index), "a press a few steps on from where they were last seen is fine")
+	expect(a.budget <= budget - 4.9, "and those steps are charged")
+
+	-- the same at the chest: home safe, then a jump to the chest and a press
+	sim:walk(A, { x = 0, z = 0 }, a.speed, 90, function()
+		return a.secured
+	end)
+	expect(a.secured, "safe in the village")
+	sim:advance(0.3)
+	local chest = sim.layout.bases[a.slot].chest
+	local here = sim.pos[A]
+	expect(hypot(here.x - chest.x, here.z - chest.z) > config.INTERACT_RANGE + config.REQUEST_STEP_STUDS, "the chest is a walk away")
+	sim:hack(A, { x = chest.x, z = chest.z })
+	ok, why = sim:open(A)
+	eq(ok, false, "opening is refused")
+	eq(why, "TooFar", "reason")
+	eq(a.level, 1, "no level gained")
+	eq(sim.core:carryState(A), "Secured", "the present is still theirs")
+	sim:checkInvariants()
+end)
+
+test("a position that is not a number is never accepted", function()
+	local sim = twoPlayerRace({ tame = true })
+	local a, b = sim:player(A), sim:player(B)
+	sim:advance(2.5)
+	local nan = 0 / 0
+	local index = sim:outGift(1, "green")
+	local home = { x = sim.pos[A].x, z = sim.pos[A].z }
+	-- with nothing in hand: no grab from "nowhere", and they are put back
+	sim:hack(A, { x = nan, z = nan })
+	local ok, why = sim:grab(A, index)
+	eq(ok, false, "no grab from nowhere")
+	eq(why, "TooFar", "reason")
+	sim:step()
+	eq(sim:countNotes(A, "PutBack"), 1, "put back")
+	eq(a.lives, sim.config.LIVES, "no heart lost")
+	expect(a.vx == a.vx and a.vz == a.vz, "no bad number is kept")
+	near(sim.pos[A].x, home.x, "back where they stood (x)", 1)
+	near(sim.pos[A].z, home.z, "back where they stood (z)", 1)
+	-- with a present in hand: a catch
+	carry(sim, B, "green")
+	sim:advance(0.2)
+	sim:hack(B, { x = sim.pos[B].x, y = nan, z = sim.pos[B].z })
+	sim:step()
+	eq(b.gift, nil, "the present is lost")
+	eq(b.lastCatchCause, "MovedTooFast", "as for any impossible movement")
+	sim:advance(1)
+	for level, deer in ipairs(sim.core.deer) do
+		expect(deer.x == deer.x and deer.z == deer.z, "reindeer " .. level .. " is somewhere real")
+	end
+	sim:checkInvariants()
+end)
+
+test("resetting with a safe present does not skip the walk to the workshop", function()
+	local sim = twoPlayerRace({ tame = true })
+	local a = sim:player(A)
+	local index = sim:outGift(1)
+	sim:goToGift(A, index)
+	expect(sim:grabAndRun(A, index), "home safe")
+	sim:advance(0.3)
+	local where = { x = sim.pos[A].x, z = sim.pos[A].z }
+	local chest = sim.layout.bases[a.slot].chest
+	expect(hypot(where.x - chest.x, where.z - chest.z) > sim.config.INTERACT_RANGE + 5, "the chest is still a walk away")
+	sim:die(A)
+	sim:advance(2)
+	sim:respawn(A)
+	sim:advance(0.6)
+	near(sim.pos[A].x, where.x, "back where they were (x)", 0.5)
+	near(sim.pos[A].z, where.z, "back where they were (z)", 0.5)
+	eq(sim.core:carryState(A), "Secured", "the present is kept")
+	local ok, why = sim:open(A)
+	eq(ok, false, "and cannot be opened from there")
+	eq(why, "TooFar", "reason")
+	-- with nothing in hand a reset still brings you home
+	local b = sim:player(B)
+	sim:put(B, sim.layout.regions[1].toWorld(0, 0, -40))
+	sim:advance(0.5)
+	sim:die(B)
+	sim:advance(2)
+	sim:respawn(B)
+	sim:advance(0.6)
+	near(sim.pos[B].x, sim.layout.bases[b.slot].home.x, "empty hands: back at the workshop", 0.5)
+	sim:checkInvariants()
+end)
+
+test("a Zoom or Dash still running at the grab uses a spark for that present", function()
+	local sim = twoPlayerRace({ tame = true })
+	local a = sim:player(A)
+	a.powers.Zoom, a.powers.Dash = 3, 3
+	local index = sim:outGift(1, "green")
+	sim:goToGift(A, index)
+	expect(sim:power(A, "Zoom"), "Zoom, hands empty")
+	expect(sim:power(A, "Dash"), "Dash, hands empty")
+	eq(a.sparks, 2, "free with nothing in hand")
+	expect(sim:grab(A, index), "grab at once")
+	eq(a.sparks, 0, "both were presses for this present")
+	expect(sim.now < a.zoomUntil, "the Zoom carries on")
+	local ok, why = sim:power(A, "Zoom")
+	eq(ok, false, "nothing more for this present")
+	-- one that has run out by the grab costs nothing
+	sim.core:_releaseGift(a)
+	a.cooldowns = {}
+	sim:advance(1)
+	sim:goToGift(A, index)
+	expect(sim:power(A, "Zoom"), "Zoom again")
+	sim:advance(sim.config.POWERS.Zoom.levels[3].seconds + 0.1)
+	expect(sim:grab(A, index), "grab after it ended")
+	eq(a.sparks, 2, "two sparks")
+	sim:checkInvariants()
+end)
+
+test("a client that will not go where the game puts it gets a new character, never a free pass", function()
+	local sim = twoPlayerRace({ tame = true })
+	local a = sim:player(A)
+	local config = sim.config
+	local index = sim:outGift(1)
+	sim:goToGift(A, index)
+	expect(sim:grab(A, index), "grab")
+	local stay = { x = sim.pos[A].x, z = sim.pos[A].z }
+	-- caught: the game sends them home, but this client stays beside the presents
+	local lives = a.lives
+	local deer = sim.core.deer[1]
+	local region = sim.layout.regions[1]
+	for _ = 1, 300 do
+		local lx, lz = region.toLocal(stay.x, stay.z)
+		deer.x, deer.z = lx, lz - 1
+		sim:hack(A, stay)
+		sim:step()
+		if a.lives ~= lives then
+			break
+		end
+	end
+	eq(a.lives, lives - 1, "caught")
+	for _ = 1, math.ceil((config.TELEPORT_RETRY_SECONDS * (config.TELEPORT_MAX_TRIES + 3)) / sim.dt) do
+		sim:hack(A, stay)
+		sim:step()
+		expect(a.pending ~= nil, "still travelling for as long as they refuse")
+	end
+	expect((sim.respawns[A] or 0) >= 1, "the server made a new character")
+	sim:hack(A, stay)
+	local ok, why = sim:grab(A, sim:outGift(1))
+	eq(ok, false, "no grab while refusing")
+	eq(why, "Travelling", "reason")
+	-- once they let themselves be moved, everything works again
+	sim:advance(config.TELEPORT_RETRY_SECONDS + config.TELEPORT_SETTLE_SECONDS + 0.3)
+	eq(a.pending, nil, "at the workshop and free to go")
+	near(sim.pos[A].x, sim.layout.bases[a.slot].home.x, "at the workshop", 0.5)
+	sim:checkInvariants()
+end)
+
+test("a race is still a race for the winner when the last opponent leaves before the end", function()
+	local sim = twoPlayerRace({ tame = true })
+	for _ = 1, #sim.config.LEVELS - 1 do
+		expect(sim:completeLevel(A))
+	end
+	sim:leave(B)
+	sim:advance(0.5)
+	eq(sim.core.practice, true, "alone now")
+	expect(sim:completeLevel(A))
+	eq(sim.core.phase, "Results", "finished")
+	eq(sim.stats[A .. ":Wins"], 1, "the win counts")
+	eq(sim.stats[A .. ":RacesPlayed"], 1, "as a race")
+	eq(sim.stats[A .. ":PracticeRuns"], nil, "not as practice")
+	eq(sim:lastNote(A, "RaceOver").practice, false, "and the results say so")
 end)
 
 test("solo practice completion is not recorded as a win", function()
@@ -1528,6 +1801,7 @@ test("magic sparks: two power buttons per present whatever toys you hold; free w
 	eq(core:sparkMax(a), sim.config.MAGIC_PER_PRESENT, "two sparks")
 	expect(sim:power(A, "Zoom"), "a zoom on the way out")
 	eq(a.sparks, 2, "costs no spark with nothing in hand")
+	sim:advance(sim.config.POWERS.Zoom.levels[3].seconds + 0.1) -- it has run out before the grab
 	a.cooldowns = {}
 	carry(sim, A, "green")
 	sim:advance(a.grace + 0.3)
@@ -1546,6 +1820,7 @@ test("magic sparks: two power buttons per present whatever toys you hold; free w
 	-- the next present: sparks are back
 	core:_releaseGift(a)
 	a.cooldowns = {}
+	sim:advance(sim.config.POWERS.Zoom.levels[3].seconds + 0.1) -- the Zoom from the last present has run out
 	carry(sim, A, "green")
 	eq(a.sparks, 2, "two again for the next present")
 	-- Santa's Sleigh Bell: one more, and never more than that

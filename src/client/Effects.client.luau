@@ -75,7 +75,7 @@ local function applyCalm()
 end
 -- Sparkles on presents and scenery: found as they arrive on this device.
 local function calmEmitter(item)
-	if item:IsA("ParticleEmitter") and item.Rate > 0 and item.Name ~= "Flurry" and item.Parent ~= snowPart then
+	if item:IsA("ParticleEmitter") and (item.Rate > 0 or item:GetAttribute("FullRate") ~= nil) and item.Name ~= "Flurry" and item.Parent ~= snowPart then
 		if item:GetAttribute("FullRate") == nil then
 			item:SetAttribute("FullRate", item.Rate)
 		end

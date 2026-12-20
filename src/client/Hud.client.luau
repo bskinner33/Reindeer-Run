@@ -858,7 +858,7 @@ function openResults()
 	text({ Name = "Next", Font = TITLE_FONT, TextSize = 22, TextColor3 = SNOW, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -12), Size = UDim2.new(1, -40, 0, 30), Text = "" }).Parent = card
 	if timeUp then
 		Sfx.results()
-	elseif winner == player.DisplayName and not practice then
+	elseif remotes:GetAttribute("WinnerId") == player.UserId and not practice then
 		confetti(140)
 		Sfx.win()
 		task.delay(1.2, confetti, 80)

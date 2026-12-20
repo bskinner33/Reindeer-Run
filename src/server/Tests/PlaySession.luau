@@ -533,7 +533,7 @@ local function main(args)
 		local pushedBefore = l.pushedBack or 0
 		-- up to here both test players only ever walked, on real characters
 		check("movement: no honest walker was judged to be moving too fast before this point", core.tooFast.budget == 0 and core.tooFast.pace == 0, string.format("teleport check %d, pace check %d", core.tooFast.budget, core.tooFast.pace))
-		info(string.format("movement: the most a walker was ahead of their legs over 8 seconds was %.1f studs (the pace check allows %d)", core.tooFast.worst, config.MOVE_PACE_SLACK))
+		info(string.format("movement: the most a walker was ever ahead of their legs was %.1f studs (the pace check allows %d)", core.tooFast.worst, config.MOVE_PACE_SLACK))
 		if root0 and before then
 			local far = layout.regions[5].toWorld(0, 0, -70)
 			root0.CFrame = CFrame.new(far.x, root0.Position.Y, far.z)

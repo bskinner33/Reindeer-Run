@@ -41,6 +41,8 @@ local UNWANTED_WORDS = { "TeleportService", "MemoryStoreService", "MarketplaceSe
 local scripts, badNames, badWords, remotesInFile = 0, {}, {}, {}
 local unwanted = {}
 local listeners = {}
+local discards = 0
+local DISCARD_LINE = "notifyEvent%.OnServerEvent:Connect%(function%(%) end%)"
 for _, rootName in ipairs(ROOTS) do
 	for _, item in ipairs(game:GetService(rootName):GetDescendants()) do
 		if TEST_NAMES[item.Name] or (item:IsA("LuaSourceContainer") and string.find(item.Name, "Spec$")) then
@@ -58,7 +60,13 @@ for _, rootName in ipairs(ROOTS) do
 					table.insert(unwanted, item.Name .. ":" .. word)
 				end
 			end
-			local _, count = string.gsub(item.Source, "OnServerEvent", "")
+			-- the one line that throws away, unread, whatever is sent up the
+			-- server-to-client channel does not count as listening
+			local reading = string.gsub(item.Source, DISCARD_LINE, "")
+			if reading ~= item.Source then
+				discards = discards + 1
+			end
+			local _, count = string.gsub(reading, "OnServerEvent", "")
 			for _ = 1, count do
 				table.insert(listeners, item.Name)
 			end
@@ -71,7 +79,7 @@ end
 check(string.format("file: the game is in it (%d scripts)", scripts), scripts >= 10, scripts)
 check("file: nothing named like test code (no Tests folder, test agent, watchdog, hooks or specs)", #badNames == 0, table.concat(badNames, ", "))
 check("file: no script mentions a test remote, Studio's test service, a remote function handler or scripted prompt presses", #badWords == 0, table.concat(badWords, ", "))
-check("file: the server listens to players' machines in exactly one place (the power buttons, in Main)", #listeners == 1 and listeners[1] == "Main", table.concat(listeners, ", "))
+check("file: the server reads what players' machines send in exactly one place (the power buttons, in Main); the other channel discards everything unread", #listeners == 1 and listeners[1] == "Main" and discards == 1, table.concat(listeners, ", ") .. " / discards " .. discards)
 check("file: no remotes are stored in the file", #remotesInFile == 0, table.concat(remotesInFile, ", "))
 local okConfig, Config = pcall(function()
 	return require(game:GetService("ReplicatedStorage").ReindeerRun.Config)

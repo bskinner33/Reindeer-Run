@@ -184,13 +184,17 @@ def main() -> int:
         for word in ("TestRemote", "StudioTestService", "reindeerRunTest", "OnServerInvoke"):
             if word in xml:
                 raise SystemExit(f"The play/publish build must not contain {word!r}, but it does. Move that code into a Tests folder.")
-        # The game listens to players' own machines in exactly one place: the
-        # power buttons (Main.server.luau, "UsePower"). Anything more needs a
-        # deliberate decision, so the build stops.
-        if xml.count("OnServerEvent") != 1 or "powerEvent.OnServerEvent" not in xml:
+        # The game reads what players' own machines send in exactly one place:
+        # the power buttons (Main.server.luau, "UsePower"). The only other
+        # listener is the one line that throws away, unread, anything sent up
+        # the server-to-client channel. Anything more needs a deliberate
+        # decision, so the build stops.
+        drain = "notifyEvent.OnServerEvent:Connect(function() end)"
+        if xml.count("OnServerEvent") != 2 or "powerEvent.OnServerEvent" not in xml or drain not in xml:
             raise SystemExit(
-                "The play/publish build must listen for exactly one message from players' machines "
-                f"(the power buttons), but 'OnServerEvent' appears {xml.count('OnServerEvent')} times."
+                "The play/publish build must read exactly one message from players' machines "
+                "(the power buttons) and discard everything else unread, but 'OnServerEvent' "
+                f"appears {xml.count('OnServerEvent')} times (expected 2: the power buttons and the discard line)."
             )
     return 0
 

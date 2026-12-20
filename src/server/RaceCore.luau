@@ -31,6 +31,12 @@ local function distance(ax, az, bx, bz)
 	return math.sqrt(dx * dx + dz * dz)
 end
 
+-- A position a real character can have: every coordinate an ordinary number.
+local function sane(pos)
+	local x, y, z = pos.x, pos.y, pos.z
+	return x == x and y == y and z == z and math.abs(x) < 1e6 and math.abs(y) < 1e6 and math.abs(z) < 1e6
+end
+
 local function clamp(v, lo, hi)
 	if v < lo then
 		return lo
@@ -67,6 +73,7 @@ function RaceCore.new(config, layout, random, seed)
 	self.deadline = 0
 	self.roundId = 0
 	self.practice = false
+	self.contest = false
 	self.winnerId = nil
 	self.winnerName = nil
 	self.raceStartedAt = 0
@@ -249,25 +256,33 @@ function RaceCore:movedByGame(id)
 end
 
 -- Sustained pace ------------------------------------------------------------------
--- Ground covered and ground allowed are added up in half-second slices; only the
--- slices of the last MOVE_PACE_SECONDS count. Ground covered in a slice is the
--- straight line from where the racer was when the slice began, so that the
--- small wobbles in how a position arrives over the network do not add up.
+-- A racer earns ground at the speed their legs allow (times MOVE_PACE_TOLERANCE)
+-- and spends it by moving. Ground that is not used is kept, up to about the
+-- burst the budget allows, so steps that a connection held back and then
+-- delivers in one lump have already been paid for. A racer can therefore never
+-- be more than the tolerance plus MOVE_PACE_SLACK studs ahead of their legs.
+-- Ground covered is measured in half-second pieces as the straight line from
+-- where the piece began, so that small wobbles in how a position arrives do
+-- not add up.
 local PACE_SLICE = 0.5
 
--- Start counting afresh. `credit` is ground the racer may cover at once (the
--- same allowance for a lumpy connection that the budget starts with).
-function RaceCore:_paceReset(p, credit)
-	p.pace = { moved = {}, allowed = {}, oldest = nil, credit = credit or 0 }
-	p.paceSpeed, p.paceSpeedUntil = nil, 0
+-- Start counting afresh. `credit` is ground the racer may cover at once.
+-- `graceSpeed` is the speed their device may still be using for a moment
+-- (a grab makes a racer slower, and that news takes time to arrive).
+function RaceCore:_paceReset(p, credit, graceSpeed, now)
+	p.pace = {
+		bank = credit or 0,
+		graceSpeed = graceSpeed or 0,
+		graceUntil = graceSpeed and now and (now + (self.config.MOVE_PACE_LAG or 0)) or 0,
+	}
 end
 
--- Adds this step and returns true when the racer has covered more ground in
--- the last few seconds than anyone running at their speed could.
-function RaceCore:_paceOver(p, now, dt, pos, lastX, lastZ)
+-- Adds this step and returns true when the racer has covered more ground than
+-- anyone running at their speed could. `elapsed` is real time.
+function RaceCore:_paceOver(p, now, elapsed, pos, lastX, lastZ, burst)
 	local config = self.config
-	local window = config.MOVE_PACE_SECONDS or 0
-	if window <= 0 then
+	local tolerance = config.MOVE_PACE_TOLERANCE or 0
+	if tolerance <= 0 then
 		return false
 	end
 	local pace = p.pace
@@ -275,37 +290,26 @@ function RaceCore:_paceOver(p, now, dt, pos, lastX, lastZ)
 		self:_paceReset(p, config.MOVE_BUDGET_STUDS)
 		pace = p.pace
 	end
-	-- the speed their device may still be using: a drop takes a moment to arrive
 	local speed = self:desiredSpeed(p.id, now)
-	if speed >= (p.paceSpeed or 0) or now >= (p.paceSpeedUntil or 0) then
-		p.paceSpeed, p.paceSpeedUntil = speed, now + (config.MOVE_PACE_LAG or 0)
+	if now < pace.graceUntil and pace.graceSpeed > speed then
+		speed = pace.graceSpeed
 	end
-	local slice = math.floor(now / PACE_SLICE)
-	if pace.oldest == nil then
-		pace.oldest = slice
-		pace.allowed[slice] = pace.credit
+	if not pace.fromX or now - pace.fromAt >= PACE_SLICE then
+		pace.fromX, pace.fromZ, pace.fromAt, pace.charged = lastX, lastZ, now, 0
 	end
-	if pace.slice ~= slice then
-		pace.slice = slice
-		pace.fromX, pace.fromZ = lastX, lastZ
-	end
-	pace.moved[slice] = distance(pos.x, pos.z, pace.fromX, pace.fromZ)
-	pace.allowed[slice] = (pace.allowed[slice] or 0) + p.paceSpeed * dt
-	local first = slice - math.ceil(window / PACE_SLICE) + 1
-	while pace.oldest < first do
-		pace.moved[pace.oldest], pace.allowed[pace.oldest] = nil, nil
-		pace.oldest = pace.oldest + 1
-	end
-	local sumMoved, sumAllowed = 0, 0
-	for index = pace.oldest, slice do
-		sumMoved = sumMoved + (pace.moved[index] or 0)
-		sumAllowed = sumAllowed + (pace.allowed[index] or 0)
-	end
-	local over = sumMoved - sumAllowed * (config.MOVE_PACE_TOLERANCE or 1.08)
+	local chord = distance(pos.x, pos.z, pace.fromX, pace.fromZ)
+	local moved = chord - pace.charged
+	pace.charged = chord
+	-- Earn, spend, then cap: a long server step is never held against anyone.
+	-- What may be kept is the budget's burst less the slack, so that a lump of
+	-- steps the budget forgives is forgiven here too, and no bigger one.
+	local slack = config.MOVE_PACE_SLACK or 10
+	pace.bank = math.min(math.max(0, burst - slack), pace.bank + speed * tolerance * elapsed - moved)
+	local over = -pace.bank
 	if over > self.tooFast.worst then
 		self.tooFast.worst = over
 	end
-	return over > (config.MOVE_PACE_SLACK or 10)
+	return over > slack
 end
 
 function RaceCore:_resetRoundStats(p)
@@ -331,6 +335,8 @@ function RaceCore:_resetRoundStats(p)
 	p.pending = nil
 	p.budget = self.config.MOVE_BUDGET_STUDS
 	p.pace = nil
+	p.pushedNow = nil
+	p.diedAt = nil
 	p.idleX, p.idleZ = nil, nil
 	p.joinedLate = false
 	p.ground = 1
@@ -373,7 +379,13 @@ function RaceCore:_place(p, now)
 	local tree = self.layout.village.tree
 	if self.phase == "Racing" and p.racing and p.slot then
 		local base = self.layout.bases[p.slot]
-		self:_teleport(p, base.home, now, { x = base.home.x * 2, z = base.home.z * 2 })
+		local back = p.diedAt
+		p.diedAt = nil
+		if back and p.gift and p.secured then
+			self:_teleport(p, back, now, base.home)
+		else
+			self:_teleport(p, base.home, now, { x = base.home.x * 2, z = base.home.z * 2 })
+		end
 	elseif self.phase == "Results" and self.winnerId == p.id then
 		local podium = self.layout.village.podium
 		self:_teleport(p, podium, now, { x = podium.x, z = podium.z + 20 })
@@ -474,6 +486,7 @@ function RaceCore:_joinRunningRace(p, now)
 	if self.practice then
 		self.practice = false -- the race has two racers again
 	end
+	self.contest = true
 	for _, other in ipairs(self:_sortedPlayers()) do
 		if other.id ~= p.id then
 			self:_notify(other.id, "RacerJoined", { name = p.name, back = back ~= nil })
@@ -546,11 +559,22 @@ function RaceCore:characterDied(id, now)
 		return
 	end
 	p.alive = false
+	-- where they were; if the game was moving them, where it was sending them
+	-- (never a place the movement checks have not accepted)
+	local x, z = p.x, p.z
+	if p.pending then
+		x, z = p.pending.x, p.pending.z
+	end
 	p.pending = nil
 	p.x, p.y, p.z = nil, nil, nil
+	p.diedAt = nil
 	if self.phase == "Racing" and p.racing then
 		if p.gift and not p.secured then
 			self:_catch(p, now, "Reset")
+		elseif p.gift and x then
+			-- a present that is already safe is kept, but the walk to the
+			-- workshop is not skipped: they come back where they were
+			p.diedAt = { x = x, y = self.layout.spawnHeight + 0.2, z = z }
 		end
 		p.inArena = false
 	end
@@ -646,6 +670,9 @@ function RaceCore:_beginRound(now)
 		end
 	end
 	self.practice = racers == 1
+	-- A race that had opponents at any time counts as a race for whoever
+	-- finishes it, even if the others have left by then.
+	self.contest = racers > 1
 	for _, p in ipairs(everyone) do
 		self:_place(p, now)
 		self:_notify(p.id, "RaceStart", { practice = self.practice, racing = p.racing })
@@ -698,14 +725,14 @@ function RaceCore:_endRace(now, winner, reason)
 		p.inArena = false
 		p.timeoutUntil = 0
 		p.zoomUntil, p.dashUntil = 0, 0
-		if self.practice then
+		if not self.contest then
 			self:_stat(p.id, "PracticeRuns", 1)
 		else
 			self:_stat(p.id, "RacesPlayed", 1)
 		end
 	end
 	if winner then
-		if not self.practice then
+		if self.contest then
 			self:_stat(winner.id, "Wins", 1)
 		end
 		self:_stat(winner.id, "BestTime", seconds, "min")
@@ -721,7 +748,7 @@ function RaceCore:_endRace(now, winner, reason)
 			reason = reason,
 			winner = winner and winner.name or nil,
 			winnerId = winner and winner.id or nil,
-			practice = self.practice,
+			practice = not self.contest,
 			seconds = seconds,
 			standings = self.standings,
 		})
@@ -809,6 +836,31 @@ function RaceCore:_canAct(p)
 	return true
 end
 
+-- A request is judged on where the character is at that instant, which the
+-- movement checks may not have seen yet. The last few steps are paid for from
+-- the budget here; anything longer is refused (the next step deals with it), so
+-- that jumping to a present or a chest and pressing in the same instant gains
+-- nothing. Returns false when the position cannot be used.
+function RaceCore:_arrive(p, pos)
+	if not pos or not sane(pos) then
+		return false
+	end
+	if not p.lastX then
+		return true -- not seen since the game placed them: the next step starts from here
+	end
+	local moved = distance(pos.x, pos.z, p.lastX, p.lastZ)
+	if moved > (self.config.REQUEST_STEP_STUDS or 8) or moved > p.budget then
+		return false
+	end
+	p.budget = p.budget - moved
+	if p.pace then
+		p.pace.bank = p.pace.bank - moved
+		p.pace.fromX = nil -- measure from here
+	end
+	p.lastX, p.lastZ = pos.x, pos.z
+	return true
+end
+
 function RaceCore:requestGrab(id, level, index, pos, now)
 	local p = self.players[id]
 	local ok, why = self:_canAct(p)
@@ -828,19 +880,30 @@ function RaceCore:requestGrab(id, level, index, pos, now)
 	if gift.owner ~= nil then
 		return false, "AlreadyTaken"
 	end
-	if not pos or distance(pos.x, pos.z, gift.x, gift.z) > self.config.INTERACT_RANGE then
+	if not pos or not sane(pos) or not (distance(pos.x, pos.z, gift.x, gift.z) <= self.config.INTERACT_RANGE) then
 		return false, "TooFar"
 	end
+	if not self:_arrive(p, pos) then
+		return false, "TooFar"
+	end
+	local speedBefore = self:desiredSpeed(id, now)
 	gift.owner = id
 	p.gift = gift
 	p.secured = false
 	p.carryAt = now
+	-- A Zoom or Dash that is still running was a press for this present too.
 	p.sparks = self:sparkMax(p)
+	if now < p.zoomUntil then
+		p.sparks = math.max(0, p.sparks - 1)
+	end
+	if now < p.dashUntil then
+		p.sparks = math.max(0, p.sparks - 1)
+	end
 	p.budget = math.min(p.budget, self.config.MOVE_BUDGET_STUDS)
 	-- from this moment the pace is counted afresh: time spent standing about
-	-- before the grab does not buy a faster run home
-	self:_paceReset(p, 0)
-	p.lastX, p.lastZ = pos.x, pos.z
+	-- before the grab does not buy a faster run home. For a moment their device
+	-- may still be running at the speed of empty hands.
+	self:_paceReset(p, 0, speedBefore, now)
 	-- Taking a present wakes the reindeer. A reindeer that was fast asleep needs a moment longer.
 	local deer = self.deer[level]
 	p.wakeExtra = deer.mode == "sleep" and (self.config.LEVELS[level].yawn or 0) or 0
@@ -926,7 +989,10 @@ function RaceCore:requestOpen(id, slot, pos, now)
 		return false, "NoSecuredPresent"
 	end
 	local chest = self.layout.bases[slot].chest
-	if not pos or distance(pos.x, pos.z, chest.x, chest.z) > self.config.INTERACT_RANGE then
+	if not pos or not sane(pos) or not (distance(pos.x, pos.z, chest.x, chest.z) <= self.config.INTERACT_RANGE) then
+		return false, "TooFar"
+	end
+	if not self:_arrive(p, pos) then
 		return false, "TooFar"
 	end
 
@@ -1036,6 +1102,23 @@ end
 
 -- Per-frame simulation ---------------------------------------------------------
 
+-- A racer with nothing in hand moved in a way no character can: no heart is
+-- taken; they go back to where they were a moment ago (or home, if unknown).
+function RaceCore:_putBack(p, back, now)
+	if not back then
+		local base = p.slot and self.layout.bases[p.slot]
+		back = base and base.home or self:_lobbySpotFor(p)
+	end
+	p.pushedBack = (p.pushedBack or 0) + 1
+	p.budget = 0
+	self:_notify(p.id, "PutBack", {})
+	self:_teleport(p, back, now)
+	if p.pending then
+		p.pending.strict = true -- stays "travelling" until really back there
+		p.pushedNow = true
+	end
+end
+
 function RaceCore:_stepRacer(p, now, dt, pos)
 	local config = self.config
 	if p.timeoutUntil > 0 and now >= p.timeoutUntil then
@@ -1061,6 +1144,18 @@ function RaceCore:_stepRacer(p, now, dt, pos)
 		p.idleX, p.idleZ = pos.x, pos.z -- being moved by the game is not "playing"
 	end
 
+	local carrying = p.gift ~= nil and not p.secured
+	if not sane(pos) then
+		-- not a place a character can be: never an honest report
+		self.tooFast.budget = self.tooFast.budget + 1
+		if carrying then
+			self:_catch(p, now, "MovedTooFast")
+		else
+			self:_putBack(p, p.anchor, now)
+		end
+		return
+	end
+
 	-- Walking a few steps counts as playing (standing still or hopping on the spot does not).
 	if not p.idleX then
 		p.idleX, p.idleZ = pos.x, pos.z
@@ -1083,11 +1178,12 @@ function RaceCore:_stepRacer(p, now, dt, pos)
 
 	-- Movement budget (anti-teleport / gross speed hacks): nobody crosses the
 	-- world faster than they can run, with or without a present.
-	local carrying = p.gift ~= nil and not p.secured
+	local elapsed = self.moveDt or dt
 	local speedLimit = self:desiredSpeed(p.id, now) * config.MOVE_SPEED_TOLERANCE + config.MOVE_SPEED_SLACK
 	local burst = carrying and config.MOVE_BUDGET_STUDS or (config.MOVE_BUDGET_FREE_STUDS or config.MOVE_BUDGET_STUDS)
-	p.budget = math.min(burst, p.budget + speedLimit * dt) - moved
-	local tooFastForLong = self:_paceOver(p, now, dt, pos, lastX, lastZ)
+	-- (earn, spend, then cap, for the same reason as in the pace check)
+	p.budget = math.min(burst, p.budget + speedLimit * elapsed - moved)
+	local tooFastForLong = self:_paceOver(p, now, elapsed, pos, lastX, lastZ, burst)
 	if p.budget < 0 or tooFastForLong then
 		if p.budget < 0 then
 			self.tooFast.budget = self.tooFast.budget + 1
@@ -1098,15 +1194,7 @@ function RaceCore:_stepRacer(p, now, dt, pos)
 			self:_catch(p, now, "MovedTooFast")
 		else
 			-- nothing to lose: no heart is taken, they are put back where they were a moment ago
-			local back = p.anchor or { x = lastX, y = pos.y, z = lastZ }
-			p.pushedBack = (p.pushedBack or 0) + 1
-			p.budget = 0
-			self:_notify(p.id, "PutBack", {})
-			self:_teleport(p, back, now)
-			if p.pending then
-				p.pending.strict = true -- stays "travelling" until really back there
-				p.pushedNow = true
-			end
+			self:_putBack(p, p.anchor or { x = lastX, y = pos.y, z = lastZ }, now)
 		end
 		return
 	end
@@ -1641,6 +1729,9 @@ end
 	positions : { [id] = { x, y, z } } for every player with a living character
 ]]
 function RaceCore:step(now, dt, positions)
+	-- The movement checks are given real time, so that one long server step is
+	-- never held against the players; everything else takes small steps.
+	self.moveDt = clamp(dt or 0, 0, 30)
 	dt = clamp(dt or 0, 0, 0.25)
 	positions = positions or {}
 	self.clock = now
@@ -1809,9 +1900,12 @@ function RaceCore:_resolvePending(p, pos, now)
 	pending.arrivedAt = nil
 	if now >= pending.retryAt then
 		pending.tries = pending.tries + 1
-		if pending.tries > config.TELEPORT_MAX_TRIES and not pending.strict then
-			p.pending = nil -- give up; the normal zone checks take over
-			return false
+		if pending.tries > config.TELEPORT_MAX_TRIES then
+			-- The character will not go where the game puts it (stuck, or a
+			-- modified client). It never just carries on from where it is:
+			-- the server makes a new character, which is placed again.
+			pending.tries = 0
+			self:_emit({ type = "respawn", id = p.id })
 		end
 		pending.retryAt = now + config.TELEPORT_RETRY_SECONDS
 		self:_emit({ type = "teleport", id = p.id, x = pending.x, y = pending.y, z = pending.z, lookAt = pending.lookAt })

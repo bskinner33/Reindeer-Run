@@ -95,17 +95,21 @@ Config.MOVE_BUDGET_FREE_STUDS = 60 -- burst with nothing to lose (kinder to slow
 Config.MOVE_ANCHOR_SECONDS = 1.5 -- how often "where they were a moment ago" is noted
 -- The budget above has to be generous, because a bad connection delivers a
 -- player's steps in lumps. On its own it would let a modified client run about
--- half as fast again for ever. So there is a second, patient check: over any
--- MOVE_PACE_SECONDS a racer cannot have covered more ground than their legs
--- allow. A connection can delay steps but cannot add any, so this one can be
--- strict. The count starts afresh at every grab, so over a whole run home a
--- carrier gains at most 8% plus MOVE_PACE_SLACK studs (about 16 studs on a
--- six-second run, where the budget alone allowed about 65). Same consequences
--- as above.
-Config.MOVE_PACE_SECONDS = 8
+-- half as fast again for ever. So there is a second, patient check: a racer
+-- earns ground at the speed of their legs times MOVE_PACE_TOLERANCE and spends
+-- it by moving; ground not used is kept (up to the burst above, less the
+-- slack), so a connection that delays steps and then delivers them at once is
+-- already paid for. A connection can delay steps but cannot add any, so this
+-- check can be strict. The count starts at nothing at every grab, so over a
+-- whole run home a carrier is never more than 8% plus MOVE_PACE_SLACK studs
+-- ahead of their legs (about 16 studs on a six-second run, where the budget
+-- alone allowed about 65). Same consequences as above. 0 switches it off.
 Config.MOVE_PACE_TOLERANCE = 1.08
-Config.MOVE_PACE_SLACK = 10 -- studs: steps taken just before the window that arrive inside it
-Config.MOVE_PACE_LAG = 0.6 -- seconds a change of speed (a Zoom ending) may take to reach a device
+Config.MOVE_PACE_SLACK = 10 -- studs a racer may be ahead of their legs
+Config.MOVE_PACE_LAG = 0.6 -- seconds after a grab in which a device may still be running at the speed of empty hands
+-- A grab or an opening is judged on where the character is at that instant. It
+-- must be within this many studs of where the movement checks last saw it.
+Config.REQUEST_STEP_STUDS = 8
 Config.TELEPORT_ARRIVE_RADIUS = 16
 Config.TELEPORT_SETTLE_SECONDS = 0.35
 Config.TELEPORT_RETRY_SECONDS = 1

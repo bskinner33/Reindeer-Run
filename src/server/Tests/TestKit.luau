@@ -100,6 +100,7 @@ function TestKit.newSim(options)
 	self.pos = {}
 	self.spawned = {}
 	self.teleports = {}
+	self.respawns = {}
 	self.notes = {}
 	self.stats = {}
 	return self
@@ -111,6 +112,13 @@ function Sim:drain()
 			if self.spawned[e.id] then
 				self.pos[e.id] = { x = e.x, y = e.y, z = e.z }
 				self.teleports[e.id] = (self.teleports[e.id] or 0) + 1
+			end
+		elseif e.type == "respawn" then
+			-- the server script makes a new character, which the rules place again
+			self.respawns[e.id] = (self.respawns[e.id] or 0) + 1
+			if self.spawned[e.id] then
+				self.core:characterDied(e.id, self.now)
+				self.core:characterSpawned(e.id, self.now)
 			end
 		elseif e.type == "notify" then
 			table.insert(self.notes, e)
