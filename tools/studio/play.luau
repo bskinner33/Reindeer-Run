@@ -7,6 +7,7 @@ local args = {
 	reindeerRunTest = true,
 	players = 2,
 	maxSeconds = 900,
+	menu = true, -- arrive the way a real player does: at the main menu
 	config = {
 		COUNTDOWN_SECONDS = 10,
 		CHALLENGER_COUNTDOWN_SECONDS = 4,

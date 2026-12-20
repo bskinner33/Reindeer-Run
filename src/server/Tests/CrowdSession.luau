@@ -230,6 +230,10 @@ local function finishUp(players, watch, health)
 	check(string.format("rules: presents, lives, powers and workshops stayed consistent at every one of %d looks (many times a second)", watch.looks), watch.problem == nil, watch.problem)
 	local problems = Hooks.problems or {}
 	check("server: no errors or warnings were logged during the session", #problems == 0, #problems)
+	-- every test player in this session walks honestly, on a real character, over Roblox's own replication
+	local tooFast = core.tooFast
+	check("movement: no honest walker was judged to be moving too fast, by either check, in the whole session", tooFast.budget == 0 and tooFast.pace == 0, string.format("teleport check %d, pace check %d", tooFast.budget, tooFast.pace))
+	info(string.format("movement: the most any walker was ahead of their legs over 8 seconds was %.1f studs (the pace check allows %d)", tooFast.worst, config.MOVE_PACE_SLACK))
 	Driver.reportNoise()
 	if health and health.beats > 0 then
 		info(string.format("server: %.0f updates per second on average over %.0fs; %d updates slower than 100 ms; slowest %.0f ms", health.beats / health.time, health.time, health.slow, health.worst * 1000))

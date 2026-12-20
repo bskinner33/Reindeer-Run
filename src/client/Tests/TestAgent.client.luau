@@ -143,6 +143,16 @@ local function snapshot()
 			presentsShown = presentsShown + 1
 		end
 	end
+	local menuCard = root and root:FindFirstChild("MenuCard")
+	local menuButtons = {}
+	if menuCard then
+		for _, item in ipairs(menuCard:GetChildren()) do
+			if item:IsA("TextButton") then
+				table.insert(menuButtons, item.Name)
+			end
+		end
+		table.sort(menuButtons)
+	end
 	local spot = workspace:FindFirstChild("ReindeerRunMarkerSpot")
 	local trail = spot and spot:FindFirstChild("ReindeerRunTrail")
 	return {
@@ -161,6 +171,12 @@ local function snapshot()
 		trail = trail ~= nil and trail.Enabled or false,
 		roundId = remotes:GetAttribute("RoundId"),
 		deadline = remotes:GetAttribute("Deadline"),
+		menuOpen = menuCard ~= nil and menuCard.Visible,
+		menuButtons = table.concat(menuButtons, ","),
+		menuStatus = menuCard and labelText(menuCard, { "Status" }) or nil,
+		step = root and root:FindFirstChild("Objective") and root.Objective:FindFirstChild("Step") and root.Objective.Step.Visible and root.Objective.Step.Text or nil,
+		sparksAttr = player:GetAttribute("RRSparks"),
+		streaming = workspace.StreamingEnabled,
 		hud = gui ~= nil,
 		hudReady = gui ~= nil and gui:GetAttribute("Ready") == true,
 		banner = gui and labelText(gui, { "Root", "Banner", "Title" }),
@@ -209,7 +225,7 @@ local function onScreen(object, gui)
 	return node == gui
 end
 
-local HUD_PANELS = { "Banner", "Track", "Alert", "Stats", "HelpButton", "BookButton", "Standings", "Objective", "Modal", "ToyReveal", "Timeout", "Toast" }
+local HUD_PANELS = { "Banner", "Track", "Alert", "Stats", "HelpButton", "BookButton", "Standings", "Objective", "Modal", "ToyReveal", "Timeout", "Toast", "MenuCard" }
 
 local function layout()
 	local gui = player.PlayerGui:FindFirstChild("ReindeerRunHud")
@@ -292,6 +308,153 @@ local function layout()
 		end
 	end
 	return out
+end
+
+-- Pictures for the game's page (tools/studio/photo.luau). The test driver
+-- places this client's camera, can hide the screen display and name tags, and
+-- can lay the game's title over the view. Everything in view is the real game.
+local photoState = { cam = "free" }
+local function photoLogo(options)
+	local old = player.PlayerGui:FindFirstChild("ReindeerRunPhotoLogo")
+	if old then
+		old:Destroy()
+	end
+	if not options then
+		return
+	end
+	local gui = Instance.new("ScreenGui")
+	gui.Name = "ReindeerRunPhotoLogo"
+	gui.IgnoreGuiInset = true
+	gui.DisplayOrder = 500
+	gui.ResetOnSpawn = false
+	if options.backdrop then
+		local back = Instance.new("Frame")
+		back.Size = UDim2.fromScale(1, 1)
+		back.BorderSizePixel = 0
+		back.BackgroundColor3 = Color3.fromRGB(16, 30, 58)
+		back.Parent = gui
+	end
+	local place = options.place or "top"
+	local width = options.width or 0.56
+	local holder = Instance.new("Frame")
+	holder.BackgroundTransparency = 1
+	holder.Size = UDim2.fromScale(width, width * 0.42)
+	holder.SizeConstraint = Enum.SizeConstraint.RelativeXX
+	if place == "center" then
+		holder.AnchorPoint = Vector2.new(0.5, 0.5)
+		holder.Position = UDim2.fromScale(0.5, 0.5)
+	elseif place == "bottomleft" then
+		holder.AnchorPoint = Vector2.new(0, 1)
+		holder.Position = UDim2.fromScale(0.03, 0.96)
+	elseif place == "topleft" then
+		holder.Position = UDim2.fromScale(0.03, 0.04)
+	else
+		holder.AnchorPoint = Vector2.new(0.5, 0)
+		holder.Position = UDim2.fromScale(0.5, 0.03)
+	end
+	holder.Parent = gui
+	local function line(text, y, h, colour, strokeColour, thickness)
+		local label = Instance.new("TextLabel")
+		label.BackgroundTransparency = 1
+		label.Font = Enum.Font.FredokaOne
+		label.Text = text
+		label.TextScaled = true
+		label.TextColor3 = colour
+		label.Position = UDim2.fromScale(0, y)
+		label.Size = UDim2.fromScale(1, h)
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = strokeColour
+		stroke.Thickness = thickness
+		stroke.Parent = label
+		label.Parent = holder
+		return label
+	end
+	local scale = workspace.CurrentCamera.ViewportSize.X / 1920
+	if options.stacked then
+		line("REINDEER", 0, 0.5, Color3.fromRGB(255, 210, 80), Color3.fromRGB(150, 24, 30), 9 * scale)
+		line("RUN", 0.46, 0.54, Color3.fromRGB(255, 255, 255), Color3.fromRGB(150, 24, 30), 9 * scale)
+	else
+		line("REINDEER RUN", 0, 0.62, Color3.fromRGB(255, 210, 80), Color3.fromRGB(150, 24, 30), 8 * scale)
+		if options.tagline ~= false then
+			line(options.tagline or "Grab a present. Outrun the reindeer!", 0.64, 0.26, Color3.fromRGB(255, 255, 255), Color3.fromRGB(16, 30, 58), 5 * scale)
+		end
+	end
+	gui.Parent = player.PlayerGui
+end
+
+local function photoCamera()
+	local camera = workspace.CurrentCamera
+	local state = photoState
+	if state.cam == "fixed" and state.eye and state.target then
+		camera.CameraType = Enum.CameraType.Scriptable
+		camera.FieldOfView = state.fov or 55
+		camera.CFrame = CFrame.lookAt(state.eye, state.target)
+	elseif state.cam == "chase" then
+		local subject = state.who and Players:GetPlayerByUserId(state.who) or player
+		local root = subject and subject.Character and subject.Character:FindFirstChild("HumanoidRootPart")
+		if not root then
+			return
+		end
+		-- the reindeer nearest to that player
+		local deerAt, best = nil, 260
+		for _, model in ipairs(CollectionService:GetTagged("ReindeerRunDeer")) do
+			local part = model:FindFirstChild("Root")
+			if part and model:GetAttribute("Mode") ~= "friendly" then
+				local d = (part.Position - root.Position).Magnitude
+				if d < best then
+					deerAt, best = part.Position, d
+				end
+			end
+		end
+		local away = deerAt and Vector3.new(root.Position.X - deerAt.X, 0, root.Position.Z - deerAt.Z) or root.CFrame.LookVector
+		if away.Magnitude < 0.5 then
+			away = root.CFrame.LookVector
+		end
+		away = away.Unit
+		local right = Vector3.new(-away.Z, 0, away.X)
+		local eye = root.Position + away * (state.back or 15) + right * (state.side or 7) + Vector3.new(0, state.up or 4, 0)
+		local focus = deerAt and root.Position:Lerp(deerAt, state.lean or 0.35) or root.Position
+		local wanted = CFrame.lookAt(eye, focus + Vector3.new(0, 2, 0))
+		camera.CameraType = Enum.CameraType.Scriptable
+		camera.FieldOfView = state.fov or 55
+		camera.CFrame = state.last and state.last:Lerp(wanted, 0.2) or wanted
+		state.last = camera.CFrame
+	end
+end
+RunService:BindToRenderStep("ReindeerRunPhoto", Enum.RenderPriority.Camera.Value + 5, photoCamera)
+
+local function photo(data)
+	local function vec(t)
+		return t and Vector3.new(t.x, t.y, t.z) or nil
+	end
+	if data.cam then
+		photoState = { cam = data.cam, eye = vec(data.eye), target = vec(data.target), fov = data.fov, who = data.who, back = data.back, side = data.side, up = data.up, lean = data.lean }
+		if data.cam == "free" then
+			local camera = workspace.CurrentCamera
+			camera.CameraType = Enum.CameraType.Custom
+			camera.FieldOfView = 70
+		end
+	end
+	if data.hud ~= nil then
+		local gui = player.PlayerGui:FindFirstChild("ReindeerRunHud")
+		if gui then
+			gui.Enabled = data.hud
+		end
+		pcall(function()
+			game:GetService("StarterGui"):SetCoreGuiEnabled(Enum.CoreGuiType.All, data.hud)
+		end)
+	end
+	if data.tags ~= nil then
+		for _, other in ipairs(Players:GetPlayers()) do
+			local tag = other.Character and other.Character:FindFirstChild("ReindeerRunTag", true)
+			if tag then
+				tag.Enabled = data.tags
+			end
+		end
+	end
+	if data.logo ~= nil then
+		photoLogo(data.logo ~= false and data.logo or nil)
+	end
 end
 
 remote.OnClientEvent:Connect(function(command, data)
@@ -394,6 +557,9 @@ remote.OnClientEvent:Connect(function(command, data)
 			gui:SetAttribute("PretendScreen", data.w and Vector3.new(data.w, data.h, data.top or 0) or nil)
 		end
 		remote:FireServer("screen", { id = data.id, found = gui ~= nil })
+	elseif command == "photo" then
+		local ok, err = pcall(photo, data)
+		remote:FireServer("photo", { id = data.id, ok = ok, err = not ok and tostring(err) or nil })
 	elseif command == "panel" then
 		local gui = player.PlayerGui:FindFirstChild("ReindeerRunHud")
 		local event = gui and gui:FindFirstChild("OpenPanel")

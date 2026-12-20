@@ -36,7 +36,10 @@ end
 local ROOTS = { "Workspace", "Lighting", "ReplicatedFirst", "ReplicatedStorage", "ServerScriptService", "ServerStorage", "StarterGui", "StarterPack", "StarterPlayer" }
 local TEST_NAMES = { Tests = true, TestAgent = true, TestWatchdog = true, TestGate = true, Hooks = true, PlaySession = true, TestKit = true, TestRunner = true, TestRemote = true }
 local TEST_WORDS = { "TestRemote", "StudioTestService", "GetTestArgs", "reindeerRunTest", "OnServerInvoke", "InputHoldBegin" }
+-- Things a children's game with no shop, no adverts and no server-hopping has no use for.
+local UNWANTED_WORDS = { "TeleportService", "MemoryStoreService", "MarketplaceService", "PromptPurchase", "PromptProductPurchase", "PromptGamePassPurchase", "AdService", "TextBox", "RequestAsync", "PostAsync", "MessagingService" }
 local scripts, badNames, badWords, remotesInFile = 0, {}, {}, {}
+local unwanted = {}
 local listeners = {}
 for _, rootName in ipairs(ROOTS) do
 	for _, item in ipairs(game:GetService(rootName):GetDescendants()) do
@@ -48,6 +51,11 @@ for _, rootName in ipairs(ROOTS) do
 			for _, word in ipairs(TEST_WORDS) do
 				if string.find(item.Source, word, 1, true) then
 					table.insert(badWords, item.Name .. ":" .. word)
+				end
+			end
+			for _, word in ipairs(UNWANTED_WORDS) do
+				if string.find(item.Source, word, 1, true) then
+					table.insert(unwanted, item.Name .. ":" .. word)
 				end
 			end
 			local _, count = string.gsub(item.Source, "OnServerEvent", "")
@@ -70,6 +78,29 @@ local okConfig, Config = pcall(function()
 end)
 check("file: Toy Book saving is switched off in Config", okConfig and Config.SAVE_LIFETIME_STATS == false, okConfig and tostring(Config.SAVE_LIFETIME_STATS) or Config)
 check("file: the race is the approved seven levels", okConfig and #Config.LEVELS == 7 and Config.LEVELS[1].name == "Comet" and Config.LEVELS[7].name == "Dancer", okConfig and #Config.LEVELS)
+check("file: no shop, adverts, typed text, web requests, or moving players between servers (none of those services is mentioned in any script)", #unwanted == 0, table.concat(unwanted, ", "))
+check("file: this is a release build of version 1.0", okConfig and string.sub(tostring(Config.VERSION), 1, 3) == "1.0", okConfig and tostring(Config.VERSION))
+do
+	local shown = {}
+	if okConfig then
+		for _, level in ipairs(Config.LEVELS) do
+			table.insert(shown, level.name .. " " .. level.place .. " " .. level.blurb)
+		end
+		for _, toy in ipairs(Config.TOYS) do
+			table.insert(shown, toy.name)
+		end
+	end
+	local all = string.lower(table.concat(shown, " | "))
+	check("file: no level or toy is named after the protected red-nosed reindeer", okConfig and string.find(all, "rudolph", 1, true) == nil and string.find(all, "red-nose", 1, true) == nil and string.find(all, "red nose", 1, true) == nil)
+end
+do
+	local w = workspace
+	local okStream, detail = pcall(function()
+		return string.format("%s min %d target %d %s %s", tostring(w.StreamingEnabled), w.StreamingMinRadius, w.StreamingTargetRadius, w.StreamingIntegrityMode.Name, w.StreamOutBehavior.Name)
+	end)
+	check("file: instance streaming is on with the intended settings (min 96, target 384, pause outside the loaded area, drop things only when memory is low)", okStream and detail == "true min 96 target 384 PauseOutsideLoadedArea LowMemory", detail)
+end
+check("file: the loading screen is in ReplicatedFirst", game:GetService("ReplicatedFirst"):FindFirstChild("Loading", true) ~= nil)
 
 -- 2. How it behaves ------------------------------------------------------------------
 local SERVER_CHECKER = [==[

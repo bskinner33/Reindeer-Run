@@ -151,9 +151,25 @@ local function main(args)
 	-- 1. World ----------------------------------------------------------------
 	check("world: one region per reindeer and one workshop per racer", #world.regions == levelCount and #world.bases == config.MAX_RACERS)
 	local partCount, motorCount, gates = 0, 0, 0
+	local shadows, loose, lights, emitters, emitting, signs = 0, 0, 0, 0, 0, 0
 	for _, d in ipairs(workspace:GetDescendants()) do
 		if d:IsA("BasePart") then
 			partCount = partCount + 1
+			if d.CastShadow and d.Transparency < 1 then
+				shadows = shadows + 1
+			end
+			if not d.Anchored then
+				loose = loose + 1
+			end
+		elseif d:IsA("Light") then
+			lights = lights + 1
+		elseif d:IsA("ParticleEmitter") then
+			emitters = emitters + 1
+			if d.Enabled and d.Rate > 0 then
+				emitting = emitting + 1
+			end
+		elseif d:IsA("BillboardGui") or d:IsA("SurfaceGui") then
+			signs = signs + 1
 		elseif d:IsA("Motor6D") and d:IsDescendantOf(world.folder) then
 			motorCount = motorCount + 1
 		elseif d:IsA("ProximityPrompt") and d:GetAttribute("Kind") == "Gate" then
@@ -161,6 +177,7 @@ local function main(args)
 		end
 	end
 	info(string.format("world has %d parts; %d reindeer joints", partCount, motorCount))
+	info(string.format("of those parts %d cast a shadow and %d are not anchored (reindeer and characters); %d lights; %d particle emitters, %d of them always on; %d signs", shadows, loose, lights, emitters, emitting, signs))
 	check("world: every reindeer (race + village) is rigged with 6 joints", motorCount == (levelCount + #world.friends) * 6, motorCount)
 	check("world: there are no Travel Gates any more: every region is walked to", gates == 0, gates)
 	local spots, fewest, furthest = 0, math.huge, 0
@@ -172,7 +189,8 @@ local function main(args)
 	check("world: at least 12 places for presents in every region", fewest >= 12, fewest)
 	local counts = presentCounts()
 	info(string.format("the world reaches %d studs from the tree; %d places for presents, at least %d out per region", furthest, spots, counts.out))
-	check("world: streaming is off so that everything is always loaded", workspace.StreamingEnabled == false)
+	-- (how streaming is set up - radius, pausing - can only be read from outside a running game: the `release` suite checks it in the built file)
+	check("world: instance streaming is on", workspace.StreamingEnabled == true)
 
 	-- 2. Players ---------------------------------------------------------------
 	local wanted = args.players or 2
@@ -203,7 +221,11 @@ local function main(args)
 			end
 		end
 		check("lobby: client HUD is up and shows the countdown", snap ~= nil and snap.hudReady and snap.banner ~= nil and string.find(snap.banner, "Race starts") ~= nil, snap and snap.banner)
-		check("lobby: first-time welcome card is shown", snap ~= nil and snap.modalTitle ~= nil and string.find(snap.modalTitle, "Welcome") ~= nil, snap and snap.modalTitle)
+		check("lobby: the main menu greets a new arrival with Play Now, Play With Friends, How to play, Controls and Settings", snap ~= nil and snap.menuOpen == true and snap.menuButtons == "Controls,HowToPlay,PlayNow,PlayWithFriends,Settings", snap and (tostring(snap.menuOpen) .. " " .. tostring(snap.menuButtons)))
+		check("lobby: the menu shows the countdown that is running behind it", snap ~= nil and snap.menuStatus ~= nil and string.find(snap.menuStatus, "starts in") ~= nil, snap and snap.menuStatus)
+		Driver.ask(P1, "panel", { name = "play" })
+		local played = snapshot(P1)
+		check("lobby: Play Now puts the menu away", played ~= nil and played.menuOpen == false, played and tostring(played.menuOpen))
 		local other = snapshot(P2)
 		check("lobby: both screens show the same sleigh name and that two players are here", snap ~= nil and other ~= nil and snap.session ~= nil and snap.session == other.session and string.find(snap.session, tostring(snap.serverName), 1, true) ~= nil and string.find(snap.session, "2 here", 1, true) ~= nil, snap and snap.session)
 		local function seesOther(s)
@@ -233,6 +255,16 @@ local function main(args)
 	local a, b = record(P1), record(P2)
 	local outAtStart = presentsOut()
 	check("start: both players are racers in a real race (not practice)", a.racing and b.racing and core.practice == false)
+	do
+		-- P2 never pressed Play Now: the game does not wait for the menu
+		local behind = snapshot(P2)
+		check("start: a player still looking at the main menu is in the race all the same, and the menu says so", behind ~= nil and behind.menuOpen == true and b.racing == true and behind.menuStatus ~= nil and string.find(behind.menuStatus, "race is on", 1, true) ~= nil, behind and (tostring(behind.menuOpen) .. " " .. tostring(behind.menuStatus)))
+		Driver.ask(P1, "panel", { name = "play" })
+		Driver.ask(P2, "panel", { name = "play" })
+		local guided = snapshot(P1)
+		check("start: a first-time player is guided step by step (1/4 on the way to the first reindeer)", guided ~= nil and guided.step == "1/4" and guided.menuOpen == false, guided and tostring(guided.step))
+		check("start: the world is sent to each device bit by bit (instance streaming is on)", guided ~= nil and guided.streaming == true and workspace.StreamingEnabled == true, guided and tostring(guided.streaming))
+	end
 	check("start: separate workshops", a.slot ~= b.slot and a.slot ~= nil and b.slot ~= nil)
 	check("start: equal stats and no powers", a.level == 1 and b.level == 1 and a.lives == 3 and b.lives == 3 and a.speed == b.speed and a.grace == b.grace and next(a.powers) == nil and next(b.powers) == nil)
 	for _, player in ipairs({ P1, P2 }) do
@@ -493,6 +525,25 @@ local function main(args)
 	local region2 = layout.regions[2]
 	local camp = region2.camp(l.slot)
 
+	-- abuse: teleporting with nothing in hand (to skip the walk to the presents)
+	do
+		local before = here(L)
+		local root0 = rootOf(L)
+		local livesBefore = l.lives
+		local pushedBefore = l.pushedBack or 0
+		-- up to here both test players only ever walked, on real characters
+		check("movement: no honest walker was judged to be moving too fast before this point", core.tooFast.budget == 0 and core.tooFast.pace == 0, string.format("teleport check %d, pace check %d", core.tooFast.budget, core.tooFast.pace))
+		info(string.format("movement: the most a walker was ahead of their legs over 8 seconds was %.1f studs (the pace check allows %d)", core.tooFast.worst, config.MOVE_PACE_SLACK))
+		if root0 and before then
+			local far = layout.regions[5].toWorld(0, 0, -70)
+			root0.CFrame = CFrame.new(far.x, root0.Position.Y, far.z)
+		end
+		task.wait(2)
+		settled(L)
+		local after = here(L)
+		check("abuse: teleporting across the map with nothing in hand costs no heart, and the racer is put back where they were", before ~= nil and after ~= nil and l.lives == livesBefore and (l.pushedBack or 0) == pushedBefore + 1 and flat(after, before) < 25, after and before and string.format("%.0f studs from where they were, pushed back %d time(s)", flat(after, before), (l.pushedBack or 0) - pushedBefore))
+	end
+
 	-- catch 1: teleport cheat into the village (server-observed position jump)
 	local index = pickGift(L, "green")
 	local gotGift = fetchGift(L, index)
@@ -696,6 +747,8 @@ function PlaySession.run(args)
 	local scenario = args.scenario
 	if scenario == "hud" then
 		Driver.run(require(script.Parent:WaitForChild("HudSession")).main, args)
+	elseif scenario == "photo" then
+		Driver.run(require(script.Parent:WaitForChild("PhotoSession")).main, args)
 	elseif scenario == "crowd" or scenario == "soak" then
 		Driver.run(require(script.Parent:WaitForChild("CrowdSession"))[scenario], args)
 	else

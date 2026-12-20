@@ -110,7 +110,7 @@ def _write_png(path: Path, width: int, height: int, bgra: bytes) -> bool:
         return struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data) & 0xFFFFFFFF)
 
     png = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", width, height, 8, 2, 0, 0, 0))
-    png += chunk(b"IDAT", zlib.compress(rows, 6)) + chunk(b"IEND", b"")
+    png += chunk(b"IDAT", zlib.compress(rows, 3 if width > 1600 else 6)) + chunk(b"IEND", b"")
     path.write_bytes(png)
     return True
 
@@ -118,8 +118,10 @@ def _write_png(path: Path, width: int, height: int, bgra: bytes) -> bool:
 class Shooter:
     """Background thread that photographs new Studio windows every few seconds."""
 
-    def __init__(self, folder: Path, prefix: str, every: float = 4.0):
+    def __init__(self, folder: Path, prefix: str, every: float = 4.0, big: tuple[int, int] | None = None):
         self.folder, self.prefix, self.every = folder, prefix, every
+        self.big = big          # make each test window this large first (for pictures that will be published)
+        self._sized: set[int] = set()
         self.before = studio_pids()
         self.count = 0
         self._stop = threading.Event()
@@ -143,6 +145,13 @@ class Shooter:
             try:
                 mine = studio_pids() - self.before
                 for index, hwnd in enumerate(sorted(_windows_of(mine))):
+                    if self.big and hwnd not in self._sized:
+                        self._sized.add(hwnd)
+                        user32 = ctypes.windll.user32
+                        user32.ShowWindow(wintypes.HWND(hwnd), 9)  # restore if maximised
+                        # no move to the front, no stealing of the keyboard
+                        user32.SetWindowPos(wintypes.HWND(hwnd), None, 40, 20, self.big[0], self.big[1], 0x0004 | 0x0010)
+                        continue  # photographed from the next round on, once it has redrawn
                     shot = _capture(hwnd)
                     if shot:
                         seconds = int(time.time() - self._started)

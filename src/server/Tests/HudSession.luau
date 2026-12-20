@@ -47,7 +47,7 @@ local SCREENS = {
 }
 
 local FIXED = { "Banner", "Track", "Alert", "Stats", "HelpButton", "BookButton", "Standings", "Objective" }
-local ALWAYS_ON_SCREEN = { "Banner", "Track", "Alert", "Stats", "HelpButton", "BookButton", "Standings", "Objective", "Modal", "ModalClose", "ToyReveal", "Toast" }
+local ALWAYS_ON_SCREEN = { "Banner", "Track", "Alert", "Stats", "HelpButton", "BookButton", "Standings", "Objective", "Modal", "ModalClose", "ToyReveal", "Toast", "MenuCard" }
 
 local function overlap(a, b)
 	return a.x < b.x + b.w - 0.5 and b.x < a.x + a.w - 0.5 and a.y < b.y + b.h - 0.5 and b.y < a.y + a.h - 0.5
@@ -153,12 +153,12 @@ function HudSession.main(args)
 	-- the fullest the bottom of the screen can be: every button power, a shield
 	-- and every power that works by itself
 	local p = Driver.record(player)
-	p.powers = { Zoom = 3, Dash = 2, Decoy = 1, Freeze = 3, Shield = 2, Swift = 5, HeadStart = 4, Trail = 3 }
-	p.shield = 2
+	p.powers = { Zoom = 3, Dash = 3, Decoy = 3, Freeze = 3, Lullaby = 1, Shield = 1, Swift = 4, HeadStart = 4, Trail = 3, Spark = 1 }
+	p.shield = 1
 	task.wait(2)
 	do
 		local snap = Driver.snapshot(player)
-		check("the screen shows a button for each of the four button powers", snap ~= nil and snap.powerButtons == "Dash,Decoy,Freeze,Zoom", snap and snap.powerButtons)
+		check("the screen shows a button for each of the five button powers", snap ~= nil and snap.powerButtons == "Dash,Decoy,Freeze,Lullaby,Zoom", snap and snap.powerButtons)
 	end
 
 	local function layoutNow()
@@ -194,7 +194,7 @@ function HudSession.main(args)
 		end },
 		{ "warning with a message and resting buttons", function()
 			local t = workspace:GetServerTimeNow()
-			p.cooldowns = { Zoom = t + 30, Dash = t + 30, Decoy = t + 30, Freeze = t + 30 }
+			p.cooldowns = { Zoom = t + 30, Dash = t + 30, Decoy = t + 30, Freeze = t + 30, Lullaby = t + 30 }
 			player:SetAttribute("RRDanger", "windup")
 			Driver.notifyEvent:FireClient(player, "IdleWarning", { seconds = 30 })
 		end, function()
@@ -204,8 +204,14 @@ function HudSession.main(args)
 		{ "toy reveal", function()
 			Driver.notifyEvent:FireClient(player, "ToyFound", { toy = "JackBox", name = "Jolly Jack-in-the-Box", rarity = "Rare", tier = "green", isNew = true, gains = { { power = "Decoy", level = 1, was = 0 } }, heart = false, lives = 3, level = 1, finished = false })
 		end },
-		{ "toy reveal with many powers", function()
-			Driver.notifyEvent:FireClient(player, "ToyFound", { toy = "Sack", name = "Santa's Magic Sack", rarity = "Mythic", tier = "gold", isNew = true, gains = { { power = "Zoom", level = 2, was = 0 }, { power = "Dash", level = 2, was = 0 }, { power = "Decoy", level = 2, was = 0 }, { power = "Freeze", level = 2, was = 0 }, { power = "Shield", level = 1, was = 0 } }, heart = true, lives = 3, level = 1, finished = false })
+		{ "toy reveal of the Mythic toy", function()
+			Driver.notifyEvent:FireClient(player, "ToyFound", { toy = "Sack", name = "Santa's Magic Sack", rarity = "Mythic", tier = "gold", isNew = true, gains = { { power = "Lullaby", level = 1, was = 0 } }, heart = false, lives = 3, level = 1, finished = false })
+		end },
+		{ "toy reveal with two gifts", function()
+			Driver.notifyEvent:FireClient(player, "ToyFound", { toy = "Nutcracker", name = "Golden Nutcracker", rarity = "Legendary", tier = "gold", isNew = true, gains = { { power = "Shield", level = 1, was = 0 } }, heart = true, lives = 3, level = 1, finished = false })
+		end },
+		{ "toy reveal with the longest explanation", function()
+			Driver.notifyEvent:FireClient(player, "ToyFound", { toy = "Mittens", name = "Lucky Mittens", rarity = "Epic", tier = "red", isNew = false, gains = { { power = "Shield", level = 1, was = 0 } }, heart = false, lives = 3, level = 1, finished = false })
 		end },
 		{ "time-out", function()
 			player:SetAttribute("RRTimeoutUntil", workspace:GetServerTimeNow() + 30)
@@ -220,6 +226,23 @@ function HudSession.main(args)
 		end },
 		{ "welcome card", function()
 			ask(player, "panel", { name = "welcome" })
+		end },
+		{ "Controls", function()
+			ask(player, "panel", { name = "controls" })
+		end },
+		{ "Settings", function()
+			ask(player, "panel", { name = "settings" })
+		end, function()
+			ask(player, "panel", { name = "close" })
+		end },
+		{ "main menu", function()
+			ask(player, "panel", { name = "menu" })
+		end },
+		{ "main menu with How to play over it", function()
+			ask(player, "panel", { name = "menu" })
+			ask(player, "panel", { name = "help" })
+		end, function()
+			ask(player, "panel", { name = "close" })
 		end },
 		{ "results", function()
 			showResults("Won")

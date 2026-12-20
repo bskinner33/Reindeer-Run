@@ -1,0 +1,281 @@
+--[[
+	Reindeer Run - pictures for the game's page (real Roblox runtime).
+
+	Started by `python tools/studio_test.py photo --shots --plain-avatars`. Not a
+	test: it stages moments of the real game with four test clients and holds
+	each one long enough for tools/window_shots.py to photograph every client
+	window. Each client is given a different camera, some with the screen display
+	hidden and some with the game's title laid over the view.
+
+	What is staged, so that nobody mistakes these for candid play:
+	  * the players are test puppets dressed as plain figures
+	  * Comet is made as fast as a carrier for the chase picture, so that she is
+	    in the frame; in the game she is slower
+	  * one puppet is moved to the last level to show the winner's fireworks
+	Everything in view is drawn by the game itself.
+
+	Every scene writes a line with the wall-clock time, so that pictures can be
+	matched to scenes by their file times.
+
+	Never part of the file built for playing and publishing.
+]]
+
+local Players = game:GetService("Players")
+
+local Driver = require(script.Parent:WaitForChild("Driver"))
+local info = Driver.info
+local check = Driver.check
+local waitFor = Driver.waitFor
+local ask = Driver.ask
+local record = Driver.record
+local stop = Driver.stop
+local walkTo = Driver.walkTo
+local settled = Driver.settled
+local goToRegion = Driver.goToRegion
+local giftSpot = Driver.giftSpot
+local fetchGift = Driver.fetchGift
+local runHome = Driver.runHome
+local openPresent = Driver.openPresent
+local playLevel = Driver.playLevel
+
+local PhotoSession = {}
+
+local core, world, layout, config
+
+local function v(x, y, z)
+	return { x = x, y = y, z = z }
+end
+
+-- Where a reindeer is, in world coordinates.
+local function deerWorld(level)
+	local deer = core.deer[level]
+	local at = layout.regions[level].toWorld(deer.x, 0, deer.z)
+	return at.x, at.z
+end
+
+-- A camera that looks at a reindeer's den from the village side, a little to one side.
+local function denCamera(level, distance, height, side)
+	local dx, dz = deerWorld(level)
+	local length = math.sqrt(dx * dx + dz * dz)
+	local ux, uz = dx / length, dz / length -- from the tree out to the den
+	local rx, rz = -uz, ux
+	local eye = v(dx - ux * distance + rx * side, height, dz - uz * distance + rz * side)
+	return { cam = "fixed", eye = eye, target = v(dx, 3, dz), fov = 50 }
+end
+
+local function with(base, extra)
+	local out = {}
+	for key, value in pairs(base) do
+		out[key] = value
+	end
+	for key, value in pairs(extra) do
+		out[key] = value
+	end
+	return out
+end
+
+function PhotoSession.main(args)
+	core, world, layout, config = Driver.init()
+	local wanted = args.players or 4
+	waitFor(function()
+		return #Players:GetPlayers() >= wanted
+	end, 120)
+	local players = Players:GetPlayers()
+	table.sort(players, function(a, b)
+		return a.Name < b.Name
+	end)
+	if not check(string.format("session: %d clients joined", wanted), #players == wanted, #players) then
+		return
+	end
+	waitFor(function()
+		for _, player in ipairs(players) do
+			if not Driver.ready[player] then
+				return false
+			end
+		end
+		return true
+	end, 40)
+	local hold = args.hold or 7
+	local started = os.clock()
+
+	-- Give every client its camera and hold the moment.
+	local function scene(name, setups, seconds)
+		for i, player in ipairs(players) do
+			local setup = setups[i] or setups[#setups]
+			task.spawn(ask, player, "photo", setup, 5)
+		end
+		task.wait(0.8)
+		info(string.format("SCENE %s from %d to %d (wall clock), %.0fs into the session", name, os.time(), os.time() + (seconds or hold), os.clock() - started))
+		task.wait(seconds or hold)
+	end
+	local PLAIN = { hud = false, tags = false, logo = false }
+	local PLAY = { cam = "free", hud = true, tags = true, logo = false }
+
+	-- 1. The menu over the village, during the countdown -------------------------------------------
+	ask(players[1], "panel", { name = "menu" })
+	scene("menu and village", {
+		with(PLAY, {}),
+		with(PLAIN, { cam = "fixed", eye = v(78, 52, 104), target = v(0, 10, 0), fov = 50 }),
+		with(PLAIN, { cam = "fixed", eye = v(30, 10, 40), target = v(0, 16, 0), fov = 55 }),
+		with(PLAIN, { cam = "fixed", eye = v(78, 52, 104), target = v(0, 10, 0), fov = 50, logo = { place = "top" } }),
+	})
+	ask(players[1], "panel", { name = "play" })
+	waitFor(function()
+		return core.phase == "Racing"
+	end, config.COUNTDOWN_SECONDS + 30)
+	for _, player in ipairs(players) do
+		settled(player)
+	end
+
+	-- 2. The seven homes, each with its sleeping reindeer -------------------------------------------
+	for first = 1, #config.LEVELS, 4 do
+		local setups = {}
+		for i = 0, 3 do
+			local level = math.min(first + i, #config.LEVELS)
+			setups[i + 1] = with(PLAIN, denCamera(level, 26, 9, 9))
+		end
+		scene(string.format("homes of reindeer %d to %d", first, math.min(first + 3, #config.LEVELS)), setups)
+	end
+	do
+		-- the same again from further back and higher, for the wide pictures
+		local setups = {}
+		for i, level in ipairs({ 2, 5, 6, 7 }) do
+			setups[i] = with(PLAIN, denCamera(level, 46, 20, 16))
+		end
+		scene("wide views of homes 2, 5, 6 and 7", setups)
+	end
+
+	do
+		-- close up, for the square icon: once with the title and once without
+		local setups, plain = {}, {}
+		for i, level in ipairs({ 1, 5, 7, 2 }) do
+			plain[i] = with(PLAIN, with(denCamera(level, 14, 5, 6), { fov = 45 }))
+			setups[i] = with(plain[i], { logo = { place = "top", width = 0.36, stacked = true } })
+		end
+		scene("close-ups of reindeer 1, 5, 7 and 2", plain, 5)
+		scene("close-ups of reindeer 1, 5, 7 and 2 with the title", setups, 5)
+	end
+
+	-- 3. Sneaking up on Comet ------------------------------------------------------------------------
+	local P = players[1]
+	local p = record(P)
+	local others = {}
+	for i = 2, #players do
+		others[i - 1] = players[i]
+	end
+	for _, player in ipairs(players) do
+		task.spawn(goToRegion, player)
+	end
+	waitFor(function()
+		return p.inArena == true
+	end, 60)
+	-- the star of the pictures goes for the gold present beside the reindeer; the others for green ones
+	local gold = Driver.pickGift(P, "gold")
+	local spot = giftSpot(1, gold)
+	for i, player in ipairs(others) do
+		local index = Driver.pickGift(player, "green", gold)
+		if index then
+			local at = giftSpot(1, index)
+			task.spawn(walkTo, player, { x = at.x + i * 2, z = at.z + 3 }, { level = 1, radius = 3, timeout = 40 })
+		end
+	end
+	walkTo(P, spot, { level = 1, radius = 6, timeout = 60 })
+	stop(P)
+	scene("sneaking up on Comet", {
+		with(PLAY, {}),
+		with(PLAIN, denCamera(1, 20, 6, 10)),
+		with(PLAIN, { cam = "chase", who = P.UserId, back = 12, side = 8, up = 5, lean = 0.6 }),
+		with(PLAIN, with(denCamera(1, 20, 6, -10), { logo = { place = "top" } })),
+	})
+
+	-- 4. The chase -------------------------------------------------------------------------------------
+	config.LEVELS[1].speed = config.BASE_SPEED - 0.3 -- (staged: keeps Comet in the picture)
+	config.LEVELS[1].gallop = config.BASE_SPEED + 3
+	for i, player in ipairs(players) do
+		local setup = ({
+			with(PLAY, {}),
+			with(PLAIN, { cam = "chase", who = P.UserId, back = 16, side = 6, up = 4, lean = 0.4 }),
+			with(PLAIN, { cam = "chase", who = P.UserId, back = 13, side = -9, up = 3, lean = 0.5, logo = { place = "top" } }),
+			with(PLAIN, { cam = "chase", who = P.UserId, back = 22, side = 3, up = 9, lean = 0.5 }),
+		})[i]
+		task.spawn(ask, player, "photo", setup, 5)
+	end
+	local got = fetchGift(P, gold)
+	info(string.format("SCENE the chase from %d (wall clock), %.0fs into the session; grabbed %s", os.time(), os.clock() - started, tostring(got)))
+	local home = runHome(P)
+	info(string.format("SCENE the chase ended at %d (wall clock); home safe %s", os.time(), tostring(home)))
+	for _ = 1, 4 do
+		if p.gift and p.secured then
+			break
+		end
+		-- caught: have another go, with a green present this time
+		if p.timeoutUntil > 0 then
+			waitFor(function()
+				return p.timeoutUntil == 0
+			end, config.TIMEOUT_SECONDS + 3)
+		end
+		settled(P)
+		local index = Driver.pickGift(P, "green")
+		if index and fetchGift(P, index) then
+			runHome(P)
+		end
+	end
+
+	-- 5. Opening the present ----------------------------------------------------------------------------
+	local base = layout.bases[p.slot]
+	local outward = math.sqrt(base.chest.x ^ 2 + base.chest.z ^ 2)
+	local ox, oz = base.chest.x / outward, base.chest.z / outward
+	for i, player in ipairs(players) do
+		local setup = ({
+			with(PLAY, {}),
+			with(PLAIN, { cam = "fixed", eye = v(base.chest.x + ox * 16 - oz * 8, 8, base.chest.z + oz * 16 + ox * 8), target = v(base.chest.x, 3, base.chest.z), fov = 50 }),
+			with(PLAIN, { cam = "fixed", eye = v(base.chest.x - ox * 18 + oz * 6, 10, base.chest.z - oz * 18 - ox * 6), target = v(base.chest.x, 3, base.chest.z), fov = 50 }),
+			with(PLAY, {}),
+		})[i]
+		task.spawn(ask, player, "photo", setup, 5)
+	end
+	if p.gift and p.secured then
+		local opened = openPresent(P)
+		info(string.format("SCENE opening the present from %d (wall clock), %.0fs into the session; opened %s", os.time(), os.clock() - started, tostring(opened)))
+		task.wait(hold)
+	end
+
+	-- 6. The Toy Book and a power button ----------------------------------------------------------------
+	ask(P, "panel", { name = "book" })
+	scene("the Toy Book", { with(PLAY, {}) }, 5)
+	ask(P, "panel", { name = "close" })
+
+	-- 7. The winner ---------------------------------------------------------------------------------------
+	-- (staged: the star is moved to the last level, and Dancer is slowed, so that the last present can be opened)
+	local last = #config.LEVELS
+	config.LEVELS[last].speed = 4
+	config.LEVELS[last].gallop = 4
+	p.level = last
+	p.completed = last - 1
+	task.wait(1)
+	local won = playLevel(P, "green", function()
+		for i, player in ipairs(players) do
+			local setup = ({
+				with(PLAY, {}),
+				with(PLAIN, { cam = "fixed", eye = v(78, 40, 104), target = v(0, 34, 0), fov = 55 }),
+				with(PLAIN, { cam = "fixed", eye = v(-46, 12, 62), target = v(0, 30, 0), fov = 60, logo = { place = "bottomleft", width = 0.42 } }),
+				with(PLAY, {}),
+			})[i]
+			task.spawn(ask, player, "photo", setup, 5)
+		end
+		task.wait(1)
+	end)
+	info(string.format("SCENE the winner from %d (wall clock), %.0fs into the session; won %s, phase %s", os.time(), os.clock() - started, tostring(won), tostring(core.phase)))
+	task.wait(math.min(hold + 2, math.max(2, config.RESULTS_SECONDS - 1)))
+
+	-- 8. The title on its own -----------------------------------------------------------------------------
+	scene("title cards", {
+		with(PLAIN, { logo = { place = "center", backdrop = true, width = 0.8 } }),
+		with(PLAIN, { logo = { place = "center", backdrop = true, width = 0.5, stacked = true } }),
+		with(PLAIN, { cam = "fixed", eye = v(78, 52, 104), target = v(0, 10, 0), fov = 50, logo = { place = "center", width = 0.7 } }),
+		with(PLAIN, { cam = "fixed", eye = v(30, 10, 40), target = v(0, 16, 0), fov = 55, logo = { place = "center", width = 0.5, stacked = true } }),
+	}, 6)
+	check("the photo session ran to the end", true)
+end
+
+return PhotoSession

@@ -4,7 +4,11 @@
     python tools/studio_test.py unit    # pure rule tests in Studio's Luau VM
     python tools/studio_test.py play    # real play session: 1 server + 2 clients
     python tools/studio_test.py levels  # balance probe: one bot plays every level
-    python tools/studio_test.py all
+    python tools/studio_test.py balance # tuning table: pretend players with different bags of toys
+    python tools/studio_test.py crowd6  # a full server: 1 server + 6 clients
+    python tools/studio_test.py soak6   # twelve races in a row with 6 clients
+    python tools/studio_test.py all     # the regression suites
+    python tools/studio_test.py rc      # release candidate: `all`, then crowd6 and soak6
     python tools/studio_test.py levels --shots   # also save pictures of the test windows to build/shots/
 
 How it works: the place is rebuilt with tools/build_place.py, then Studio is
@@ -61,7 +65,9 @@ def run(name: str, script: Path, timeout: int, shots: bool = False, place: Path 
     shooter = None
     if shots:
         from window_shots import Shooter
-        shooter = Shooter(BUILD / "shots", name).start()
+        # the photo session wants large, frequent pictures; test runs want small, occasional ones
+        shooter = (Shooter(BUILD / "shots", name, every=3.0, big=(2240, 1360)) if name.startswith("photo")
+                   else Shooter(BUILD / "shots", name)).start()
     process = subprocess.Popen(command)
     try:
         process.wait(timeout=timeout)
@@ -158,7 +164,7 @@ class SimulatedDevice:
 
 # name -> (script in tools/studio/, default timeout in seconds, place file)
 SUITES = {
-    "unit": ("unit.luau", 180, TEST_PLACE),
+    "unit": ("unit.luau", 420, TEST_PLACE),
     "play": ("play.luau", 1080, TEST_PLACE),
     "levels": ("levels.luau", 1080, TEST_PLACE),
     "release": ("release.luau", 360, PLAY_PLACE),
@@ -166,19 +172,29 @@ SUITES = {
     "crowd4": ("crowd4.luau", 1440, TEST_PLACE),
     "crowd3": ("crowd3.luau", 1440, TEST_PLACE),
     "soak": ("soak.luau", 960, TEST_PLACE),
+    "balance": ("balance.luau", 900, TEST_PLACE),
+    "crowd6": ("crowd6.luau", 1680, TEST_PLACE),
+    "soak6": ("soak6.luau", 1900, TEST_PLACE),
+    # not a test: stages scenes for the pictures on the game's page (use with --shots --plain-avatars)
+    "photo": ("photo.luau", 660, TEST_PLACE),
 }
-# `all` = everything except the solo balance probe (`levels`), about half an hour
+# `all` = the regression suites. Not in it: the solo balance probe (`levels`), the
+# tuning table (`balance`), and the release-candidate runs with a full server of
+# six (`crowd6`, and `soak6`: twelve races in a row) - `rc` runs `all` plus those two.
 ALL = ["unit", "release", "play", "hud", "crowd4", "crowd3", "soak"]
+RC = ALL + ["crowd6", "soak6"]
 
 
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("suite", choices=list(SUITES) + ["all"])
+    parser.add_argument("suite", choices=list(SUITES) + ["all", "rc"])
     parser.add_argument("--timeout", type=int, default=0, help="seconds (default depends on the suite)")
     parser.add_argument("--no-build", action="store_true")
     parser.add_argument("--shots", action="store_true", help="save pictures of the test windows to build/shots/")
     parser.add_argument("--plain-avatars", action="store_true", help="dress the test players as plain coloured figures instead of the avatar "
                         "of the account signed in to Studio (use with --shots for pictures that will be shared)")
+    parser.add_argument("--tight-streaming", action="store_true", help="build the test place so that each player's device holds only what is "
+                        "very close to them: checks that the game does not depend on far-away things being loaded")
     parser.add_argument("--device", default="", help="run the test clients inside Studio's Device Simulator as these devices "
                         "(comma separated, e.g. iphone_7,ipad_air_5th_generation). Known ids: " + ", ".join(DEVICES))
     args = parser.parse_args()
@@ -186,11 +202,12 @@ def main() -> int:
 
     if not args.no_build:
         subprocess.check_call([sys.executable, str(ROOT / "tools" / "build_place.py")])
-        subprocess.check_call([sys.executable, str(ROOT / "tools" / "build_place.py"), "--with-tests"])
+        subprocess.check_call([sys.executable, str(ROOT / "tools" / "build_place.py"), "--with-tests"]
+                              + (["--tight-streaming"] if args.tight_streaming else []))
 
     ok = True
     results = []
-    for name in (ALL if args.suite == "all" else [args.suite]):
+    for name in (ALL if args.suite == "all" else RC if args.suite == "rc" else [args.suite]):
         script_name, timeout, place = SUITES[name]
         script = ROOT / "tools" / "studio" / script_name
         for device in (devices or [None]):
