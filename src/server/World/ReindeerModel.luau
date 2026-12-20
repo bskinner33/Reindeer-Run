@@ -27,7 +27,8 @@ local LOOKS = {
 	Cupid = { coat = { 196, 140, 110 }, accent = { 255, 120, 170 }, nose = { 255, 130, 170 } },
 	Donner = { coat = { 122, 84, 58 }, accent = { 120, 130, 160 }, nose = { 50, 36, 30 }, big = true },
 	Vixen = { coat = { 176, 96, 60 }, accent = { 130, 90, 200 }, nose = { 50, 36, 30 } },
-	Rudolph = { coat = { 150, 100, 66 }, accent = { 220, 50, 50 }, nose = { 255, 40, 40 }, glowNose = true },
+	-- Nova is this game's own reindeer: silvery, with antlers that glow like the northern lights
+	Nova = { coat = { 150, 150, 172 }, accent = { 90, 230, 200 }, nose = { 50, 44, 60 }, antler = { 120, 255, 220 }, glowAntlers = true },
 	Blitzen = { coat = { 112, 100, 110 }, accent = { 90, 200, 255 }, nose = { 40, 40, 60 } },
 	Dancer = { coat = { 214, 170, 120 }, accent = { 255, 150, 220 }, nose = { 70, 46, 40 } },
 	Dasher = { coat = { 160, 112, 74 }, accent = { 60, 200, 120 }, nose = { 50, 36, 30 } },
@@ -123,9 +124,10 @@ function ReindeerModel.build(parent, name, at)
 
 	headPiece("Head", CFrame.new(0, 0.15, -0.2), Vector3.new(1.5, 1.4, 1.8), coat)
 	headPiece("Snout", CFrame.new(0, -0.1, -1.45), Vector3.new(1.05, 0.9, 1.1), pale)
-	local nose = headPiece("Nose", CFrame.new(0, 0.05, -2.1), Vector3.new(0.62, 0.62, 0.62), Build.fromTriple(look.nose), look.glowNose and Enum.Material.Neon or Enum.Material.SmoothPlastic, Enum.PartType.Ball)
-	if look.glowNose then
-		Build.light(nose, Color3.fromRGB(255, 60, 60), 18, 2.2)
+	headPiece("Nose", CFrame.new(0, 0.05, -2.1), Vector3.new(0.62, 0.62, 0.62), Build.fromTriple(look.nose), Enum.Material.SmoothPlastic, Enum.PartType.Ball)
+	local antlerMaterial = look.glowAntlers and Enum.Material.Neon or nil
+	if look.glowAntlers then
+		antlerColor = Build.fromTriple(look.antler)
 	end
 	for _, side in ipairs({ -1, 1 }) do
 		headPiece("Eye", CFrame.new(side * 0.76, 0.4, -0.75), Vector3.new(0.12, 0.42, 0.42), Color3.fromRGB(25, 20, 20))
@@ -134,15 +136,20 @@ function ReindeerModel.build(parent, name, at)
 		headPiece("EarInner", CFrame.new(side * 1.0, 0.85, 0.3) * CFrame.Angles(0, 0, math.rad(-side * 35)), Vector3.new(0.18, 0.55, 0.3), pale)
 		-- antler: a main beam leaning out and back, with two tines
 		local beam = CFrame.new(side * 0.45, 0.8, 0.25) * CFrame.Angles(math.rad(12), 0, math.rad(-side * 24))
-		headPiece("Antler", beam * CFrame.new(0, 1.1, 0), Vector3.new(0.28, 2.2, 0.28), antlerColor)
-		headPiece("AntlerTine", beam * CFrame.new(0, 1.2, 0) * CFrame.Angles(math.rad(-55), 0, 0) * CFrame.new(0, 0.5, 0), Vector3.new(0.22, 1.0, 0.22), antlerColor)
-		headPiece("AntlerTine", beam * CFrame.new(0, 2.0, 0) * CFrame.Angles(0, 0, math.rad(-side * 50)) * CFrame.new(0, 0.5, 0), Vector3.new(0.22, 1.0, 0.22), antlerColor)
-		headPiece("AntlerTine", beam * CFrame.new(0, 2.1, 0) * CFrame.Angles(math.rad(40), 0, 0) * CFrame.new(0, 0.45, 0), Vector3.new(0.2, 0.9, 0.2), antlerColor)
+		local main = headPiece("Antler", beam * CFrame.new(0, 1.1, 0), Vector3.new(0.28, 2.2, 0.28), antlerColor, antlerMaterial)
+		if look.glowAntlers and side == 1 then
+			Build.light(main, antlerColor, 18, 2.0)
+		end
+		headPiece("AntlerTine", beam * CFrame.new(0, 1.2, 0) * CFrame.Angles(math.rad(-55), 0, 0) * CFrame.new(0, 0.5, 0), Vector3.new(0.22, 1.0, 0.22), antlerColor, antlerMaterial)
+		headPiece("AntlerTine", beam * CFrame.new(0, 2.0, 0) * CFrame.Angles(0, 0, math.rad(-side * 50)) * CFrame.new(0, 0.5, 0), Vector3.new(0.22, 1.0, 0.22), antlerColor, antlerMaterial)
+		headPiece("AntlerTine", beam * CFrame.new(0, 2.1, 0) * CFrame.Angles(math.rad(40), 0, 0) * CFrame.new(0, 0.45, 0), Vector3.new(0.2, 0.9, 0.2), antlerColor, antlerMaterial)
 	end
 
 	model:SetAttribute("Mode", "sleep")
 	model:SetAttribute("DeerName", name)
 	model:SetAttribute("Scale", scale)
+	-- with instance streaming a reindeer arrives on a player's device whole, or not at all
+	model.ModelStreamingMode = Enum.ModelStreamingMode.Atomic
 	model.Parent = parent
 	-- Welds are live now that the model is in the world; move the whole
 	-- assembly by moving its anchored root.

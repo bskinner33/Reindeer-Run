@@ -14,7 +14,8 @@ subset of the Rojo project format this repository needs:
 
   * "$className" on a node
   * "$path" pointing at a directory of scripts
-  * "$properties" containing booleans, strings or enums written as {"Enum": n}
+  * "$properties" containing booleans, whole numbers, strings or enums written
+    as {"Enum": n}
 
 File name rules (same as Rojo):
   Name.server.luau -> Script        Name.client.luau -> LocalScript
@@ -121,6 +122,8 @@ class Builder:
         for key, value in props.items():
             if isinstance(value, bool):
                 out.append(f'<bool name="{escape(key)}">{"true" if value else "false"}</bool>')
+            elif isinstance(value, int):
+                out.append(f'<int name="{escape(key)}">{value}</int>')
             elif isinstance(value, str):
                 out.append(f'<string name="{escape(key)}">{escape(value)}</string>')
             elif isinstance(value, dict) and list(value) == ["Enum"] and isinstance(value["Enum"], int):
@@ -128,7 +131,7 @@ class Builder:
                 out.append(f'<token name="{escape(key)}">{value["Enum"]}</token>')
             else:
                 raise SystemExit(
-                    f"Property {key}={value!r}: only booleans and strings are supported by "
+                    f"Property {key}={value!r}: only booleans, whole numbers, strings and enums are supported by "
                     "tools/build_place.py. Use Rojo for anything more complex."
                 )
         return out
@@ -150,7 +153,11 @@ def main() -> int:
     parser.add_argument("--project", default=str(ROOT / "default.project.json"))
     parser.add_argument("--with-tests", action="store_true", help="include the automated-test code (never publish this build)")
     parser.add_argument("--output", "-o", default=None)
+    parser.add_argument("--tight-streaming", action="store_true", help="test builds only: let each player's device hold only what is "
+                        "very close to them (and drop the rest at once), to check that nothing in the game depends on far-away things being loaded")
     args = parser.parse_args()
+    if args.tight_streaming and not args.with_tests:
+        raise SystemExit("--tight-streaming is for test builds (--with-tests) only.")
     if args.output is None:
         args.output = str(ROOT / "build" / ("ReindeerRun-test.rbxlx" if args.with_tests else "ReindeerRun.rbxlx"))
 
@@ -160,6 +167,8 @@ def main() -> int:
     if tree.get("$className") != "DataModel":
         raise SystemExit("The project tree must start with $className DataModel")
 
+    if args.tight_streaming:
+        tree["Workspace"]["$properties"].update({"StreamingMinRadius": 64, "StreamingTargetRadius": 110, "StreamOutBehavior": {"Enum": 2}})
     builder = Builder(with_tests=args.with_tests)
     services = [builder.node(k, v, project_path.parent) for k, v in tree.items() if not k.startswith("$")]
     xml = '<roblox version="4">\n' + "\n".join(services) + "\n</roblox>\n"

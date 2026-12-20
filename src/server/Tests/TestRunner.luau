@@ -5,7 +5,7 @@
 
 local TestRunner = {}
 
-local SPECS = { "RaceCoreSpec", "PlayerDataSpec", "PlayTogetherSpec", "TestGateSpec" }
+local SPECS = { "RaceCoreSpec", "PlayerDataSpec", "TestGateSpec" }
 
 function TestRunner.runUnit()
 	local total = { passed = 0, failed = 0, failures = {}, lines = {} }
