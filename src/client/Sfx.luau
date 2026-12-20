@@ -9,6 +9,8 @@
 
 local SoundService = game:GetService("SoundService")
 
+local Settings = require(script.Parent:WaitForChild("Settings"))
+
 local Sfx = {}
 
 local SOUNDS = {
@@ -33,7 +35,7 @@ folder.Name = "ReindeerRunSfx"
 folder.Parent = SoundService
 
 function Sfx.play(name, speed, volume)
-	if not Sfx.enabled then
+	if not Sfx.enabled or not Settings.get("Sound") then
 		return
 	end
 	local id = SOUNDS[name]
@@ -116,6 +118,9 @@ function Sfx.power(name)
 		Sfx.jingle({ 1, 5, 8, 10 }, 0.04, 1, 1.9)
 	elseif name == "Dash" then
 		Sfx.play("jump", 1.6, 0.8)
+	elseif name == "Lullaby" then
+		-- a slow falling lullaby
+		Sfx.jingle({ 8, 5, 6, 3, 5, 1 }, 0.16, 0.9, 1.1)
 	elseif name == "Decoy" then
 		Sfx.play("getup", 1.4, 0.7)
 		Sfx.jingle({ 8, 5 }, 0.08, 0.8)

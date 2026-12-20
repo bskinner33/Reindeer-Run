@@ -7,7 +7,13 @@
 	  * a floating arrow over the thing you should go to next, and a sparkling
 	    trail along the ground that leads there
 	  * the name of YOUR next reindeer's home floats over its entrance
-	  * stomp / charge / pounce sounds for the reindeer that is after you
+	* stomp / charge / pounce sounds for the reindeer that is after you
+	  * fireworks over the village when somebody wins
+	  * "Fewer effects" (Settings): less snow, no bloom, shadows, sparkles or
+	    fireworks - for slow phones and sensitive eyes
+
+	Written for instance streaming: nothing here assumes that a far-away part of
+	the world exists on this device. Things are found by tag when they arrive.
 ]]
 
 local CollectionService = game:GetService("CollectionService")
@@ -20,6 +26,8 @@ local remotes = ReplicatedStorage:WaitForChild("ReindeerRunRemotes")
 local Config = require(ReplicatedStorage:WaitForChild("ReindeerRun"):WaitForChild("Config"))
 local DeerAnimator = require(script.Parent:WaitForChild("DeerAnimator"))
 local Sfx = require(script.Parent:WaitForChild("Sfx"))
+local Settings = require(script.Parent:WaitForChild("Settings"))
+local Lighting = game:GetService("Lighting")
 
 DeerAnimator.start()
 
@@ -47,6 +55,112 @@ snow.Rotation = NumberRange.new(0, 360)
 snow.RotSpeed = NumberRange.new(-40, 40)
 snow.Parent = snowPart
 snowPart.Parent = workspace
+
+-- "Fewer effects" --------------------------------------------------------------------
+-- Changes made here stay on this device; the server and other players never see them.
+local SNOW_RATE, SNOW_RATE_CALM = 70, 16
+local calmApplied = nil
+local function applyCalm()
+	local calm = Settings.get("Calm")
+	if calm == calmApplied then
+		return
+	end
+	calmApplied = calm
+	snow.Rate = calm and SNOW_RATE_CALM or SNOW_RATE
+	Lighting.GlobalShadows = not calm
+	local bloom = Lighting:FindFirstChild("ReindeerRunBloom")
+	if bloom then
+		bloom.Enabled = not calm
+	end
+end
+-- Sparkles on presents and scenery: found as they arrive on this device.
+local function calmEmitter(item)
+	if item:IsA("ParticleEmitter") and item.Rate > 0 and item.Name ~= "Flurry" and item.Parent ~= snowPart then
+		if item:GetAttribute("FullRate") == nil then
+			item:SetAttribute("FullRate", item.Rate)
+		end
+		item.Rate = Settings.get("Calm") and 0 or item:GetAttribute("FullRate")
+	end
+end
+local function calmWorld()
+	local world = workspace:FindFirstChild("ReindeerRunWorld")
+	if world then
+		for _, item in ipairs(world:GetDescendants()) do
+			calmEmitter(item)
+		end
+	end
+end
+task.spawn(function()
+	local world = workspace:WaitForChild("ReindeerRunWorld", 60)
+	if world then
+		world.DescendantAdded:Connect(function(item)
+			if Settings.get("Calm") then
+				calmEmitter(item)
+			end
+		end)
+	end
+end)
+Settings.Changed:Connect(function(name)
+	if name == "Calm" then
+		applyCalm()
+		calmWorld()
+	end
+end)
+applyCalm()
+
+-- Fireworks over the village for the winner ---------------------------------------------
+local FIREWORK_COLORS = { Color3.fromRGB(255, 90, 100), Color3.fromRGB(90, 230, 140), Color3.fromRGB(255, 215, 90), Color3.fromRGB(110, 190, 255), Color3.fromRGB(255, 150, 230) }
+local function fireworks(count)
+	for i = 1, count do
+		task.delay((i - 1) * 0.45, function()
+			if Settings.get("Calm") or remotes:GetAttribute("Phase") ~= "Results" then
+				return
+			end
+			local angle = math.random() * math.pi * 2
+			local spot = Instance.new("Part")
+			spot.Name = "ReindeerRunFirework"
+			spot.Anchored = true
+			spot.CanCollide = false
+			spot.CanQuery = false
+			spot.CanTouch = false
+			spot.Transparency = 1
+			spot.Size = Vector3.new(1, 1, 1)
+			spot.CFrame = CFrame.new(math.cos(angle) * math.random(12, 44), math.random(46, 70), math.sin(angle) * math.random(12, 44))
+			local burst = Instance.new("ParticleEmitter")
+			burst.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+			burst.Rate = 0
+			burst.Lifetime = NumberRange.new(1.1, 1.9)
+			burst.Speed = NumberRange.new(16, 30)
+			burst.SpreadAngle = Vector2.new(180, 180)
+			burst.Drag = 2.2
+			burst.Acceleration = Vector3.new(0, -9, 0)
+			burst.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 2.6), NumberSequenceKeypoint.new(1, 0.3) })
+			burst.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.7, 0.2), NumberSequenceKeypoint.new(1, 1) })
+			burst.Color = ColorSequence.new(FIREWORK_COLORS[(i - 1) % #FIREWORK_COLORS + 1])
+			burst.LightEmission = 1
+			burst.Parent = spot
+			spot.Parent = workspace
+			burst:Emit(46)
+			Sfx.play("land", 0.5 + math.random() * 0.3, 0.5)
+			task.delay(2.4, function()
+				spot:Destroy()
+			end)
+		end)
+	end
+end
+local lastPhaseSeen = remotes:GetAttribute("Phase")
+remotes:GetAttributeChangedSignal("Phase"):Connect(function()
+	local phase = remotes:GetAttribute("Phase")
+	if phase == "Results" and lastPhaseSeen ~= "Results" then
+		task.delay(0.4, function()
+			-- only when somebody really won (not when the time ran out)
+			if (remotes:GetAttribute("WinnerName") or "") ~= "" and remotes:GetAttribute("EndReason") ~= "TimeUp" then
+				fireworks(12)
+			end
+		end)
+	end
+	lastPhaseSeen = phase
+end)
 
 -- Objective arrow -------------------------------------------------------------------------
 local marker = Instance.new("BillboardGui")
@@ -206,6 +320,27 @@ local function refresh()
 		end
 		if flurry then
 			flurry.Enabled = slowed
+		end
+		-- sleepy sparkles drifting up from a reindeer that was sung to sleep
+		local dozing = model:GetAttribute("Doing") == "doze"
+		local dream = rig.root:FindFirstChild("Dream")
+		if dozing and not dream then
+			dream = Instance.new("ParticleEmitter")
+			dream.Name = "Dream"
+			dream.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+			dream.Rate = 9
+			dream.Lifetime = NumberRange.new(1.4, 2)
+			dream.Speed = NumberRange.new(2.5, 4)
+			dream.SpreadAngle = Vector2.new(18, 18)
+			dream.EmissionDirection = Enum.NormalId.Top
+			dream.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.5), NumberSequenceKeypoint.new(1, 1.5) })
+			dream.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0.1), NumberSequenceKeypoint.new(1, 1) })
+			dream.Color = ColorSequence.new(Color3.fromRGB(255, 170, 215))
+			dream.LightEmission = 0.7
+			dream.Parent = rig.root
+		end
+		if dream then
+			dream.Enabled = dozing
 		end
 	end
 end

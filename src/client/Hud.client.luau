@@ -12,6 +12,10 @@
 	Made for children who cannot read much yet: a picture and a few words say
 	what to do next, an arrow turns to point the way, and warnings are big.
 
+	When a player arrives, the main menu covers the screen: PLAY NOW, PLAY WITH
+	FRIENDS (Roblox's own invitation window), how to play, controls, settings.
+	The game never waits for the menu - the countdown and the race go on behind it.
+
 	Where things go (the same on PC, tablet and phone):
 	  top centre     level banner, the row of level numbers, and warnings
 	  top right      standings, with the Help and Toy Book buttons underneath
@@ -32,12 +36,15 @@ local TweenService = game:GetService("TweenService")
 local UserInputService = game:GetService("UserInputService")
 local HttpService = game:GetService("HttpService")
 local TextChatService = game:GetService("TextChatService")
+local SocialService = game:GetService("SocialService")
 
 local player = Players.LocalPlayer
 local shared = ReplicatedStorage:WaitForChild("ReindeerRun")
 local Config = require(shared:WaitForChild("Config"))
 local ToyModels = require(shared:WaitForChild("ToyModels"))
 local Sfx = require(script.Parent:WaitForChild("Sfx"))
+local Settings = require(script.Parent:WaitForChild("Settings"))
+local Music = require(script.Parent:WaitForChild("Music"))
 local remotes = ReplicatedStorage:WaitForChild("ReindeerRunRemotes")
 local notifyEvent = remotes:WaitForChild("Notify")
 local powerEvent = remotes:WaitForChild("UsePower")
@@ -67,7 +74,9 @@ local POWER_COLORS = {
 	Dash = Color3.fromRGB(80, 170, 240),
 	Decoy = Color3.fromRGB(190, 110, 230),
 	Freeze = Color3.fromRGB(90, 200, 215),
+	Lullaby = Color3.fromRGB(240, 120, 170),
 }
+local TOUCH = UserInputService.TouchEnabled
 -- "Zoom:2,Dash:1" -> { Zoom = 2, Dash = 1 }
 local function parsePairs(value)
 	local out = {}
@@ -281,13 +290,15 @@ end
 -- the way. Just above it: my hearts and my power buttons.
 local objectiveArrow = text({ Name = "Arrow", Font = TITLE_FONT, TextSize = 36, Text = "▲", TextColor3 = GOLD, TextWrapped = false, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.new(0, 36, 0.5, 0), Size = UDim2.fromOffset(48, 48), Visible = false })
 local objectiveLabel = text({ Name = "Text", Font = TITLE_FONT, TextSize = 24, Size = UDim2.new(1, -132, 1, 0), Position = UDim2.fromOffset(66, 0) })
-local objective = panel({ Name = "Objective", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -12), Size = UDim2.fromOffset(560, 64), BackgroundColor3 = NIGHT }, { objectiveArrow, objectiveLabel })
+-- during a player's very first present: "1/4" ... "4/4"
+local objectiveStep = new("TextLabel", { Name = "Step", Font = TITLE_FONT, TextSize = 22, TextColor3 = NIGHT, BackgroundColor3 = GOLD, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.fromOffset(50, 50), Text = "1/4", Visible = false }, { corner(25) })
+local objective = panel({ Name = "Objective", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -12), Size = UDim2.fromOffset(560, 64), BackgroundColor3 = NIGHT }, { objectiveArrow, objectiveLabel, objectiveStep })
 local objectiveStroke = objective:FindFirstChildOfClass("UIStroke")
 objective.Parent = root
 
 local STATS_BASE_WIDTH = 176
 local POWER_BUTTON = 70
-local livesLabel = text({ Name = "Lives", Font = TITLE_FONT, TextSize = 28, TextColor3 = RED, RichText = true, TextWrapped = false, Position = UDim2.fromOffset(8, 5), Size = UDim2.fromOffset(160, 34) })
+local livesLabel = text({ Name = "Lives", Font = TITLE_FONT, TextSize = 28, TextColor3 = RED, RichText = true, TextWrapped = false, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(10, 5), Size = UDim2.fromOffset(160, 34) })
 -- shield and the powers that work by themselves, as little pictures
 local extrasLabel = text({ Name = "Extras", TextSize = 19, RichText = true, TextWrapped = false, TextTruncate = Enum.TextTruncate.AtEnd, Position = UDim2.fromOffset(8, 42), Size = UDim2.fromOffset(160, 28) })
 extrasLabel:SetAttribute("CanTruncate", true)
@@ -297,7 +308,7 @@ statsCard.Parent = root
 
 -- Power buttons: one for every button power I own. Tap it (or press its
 -- number key) and the server is asked to use it.
-local POWER_KEYS = { Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three, Enum.KeyCode.Four }
+local POWER_KEYS = { Enum.KeyCode.One, Enum.KeyCode.Two, Enum.KeyCode.Three, Enum.KeyCode.Four, Enum.KeyCode.Five }
 local powerButtons = {} -- [name] = { button, cover, count, squeeze }
 local powerList = {} -- names in button order
 local powerSignature = nil
@@ -314,9 +325,18 @@ end
 local function buildPowerButtons(owned)
 	powerRow:ClearAllChildren()
 	powerButtons, powerList = {}, {}
+	local wanted = {}
 	for _, name in ipairs(Config.POWER_ORDER) do
+		if POWERS[name].button and (owned[name] or 0) > 0 then
+			table.insert(wanted, name)
+		end
+	end
+	-- five buttons (only with the Mythic toy) are a little smaller, so that the
+	-- strip stays clear of the thumbstick on a small phone
+	local size = #wanted >= 5 and 60 or POWER_BUTTON
+	for _, name in ipairs(wanted) do
 		local power = POWERS[name]
-		if power.button and (owned[name] or 0) > 0 then
+		do
 			table.insert(powerList, name)
 			local index = #powerList
 			local squeeze = new("UIScale", { Scale = 1 })
@@ -328,8 +348,8 @@ local function buildPowerButtons(owned)
 				TextColor3 = SNOW,
 				BackgroundColor3 = POWER_COLORS[name] or BLUE,
 				AutoButtonColor = true,
-				Position = UDim2.fromOffset((index - 1) * (POWER_BUTTON + 6), 0),
-				Size = UDim2.fromOffset(POWER_BUTTON, POWER_BUTTON),
+				Position = UDim2.fromOffset((index - 1) * (size + 6), (POWER_BUTTON - size) / 2),
+				Size = UDim2.fromOffset(size, size),
 			}, { corner(16), squeeze })
 			stroke(SNOW, 2, 0.25).Parent = button
 			-- how strong it is
@@ -348,7 +368,7 @@ local function buildPowerButtons(owned)
 			powerButtons[name] = { button = button, cover = cover, count = count, squeeze = squeeze }
 		end
 	end
-	statsCard.Size = UDim2.fromOffset(STATS_BASE_WIDTH + #powerList * (POWER_BUTTON + 6), 78)
+	statsCard.Size = UDim2.fromOffset(STATS_BASE_WIDTH + #powerList * (size + 6), 78)
 end
 UserInputService.InputBegan:Connect(function(input, typing)
 	if typing or input.UserInputType ~= Enum.UserInputType.Keyboard then
@@ -389,8 +409,12 @@ local function showToast(message, color, seconds)
 	toast.TextColor3 = color or SNOW
 	toast.TextTransparency = 0
 	toast.TextStrokeTransparency = 0.1
-	toast.Size = UDim2.fromOffset(toastWidth * 0.8, toastHeight * 0.8)
-	TweenService:Create(toast, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(toastWidth, toastHeight) }):Play()
+	if Settings.get("Calm") then
+		toast.Size = UDim2.fromOffset(toastWidth, toastHeight)
+	else
+		toast.Size = UDim2.fromOffset(toastWidth * 0.8, toastHeight * 0.8)
+		TweenService:Create(toast, TweenInfo.new(0.25, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(toastWidth, toastHeight) }):Play()
+	end
 	task.delay(seconds or 2.2, function()
 		if token == toastToken then
 			TweenService:Create(toast, TweenInfo.new(0.4), { TextTransparency = 1, TextStrokeTransparency = 1 }):Play()
@@ -493,8 +517,12 @@ local function showReveal(data)
 	text({ Name = "Powers", TextSize = 20, TextColor3 = SNOW, Size = UDim2.new(1, -24, 0, 76), Position = UDim2.fromOffset(12, 304), Text = detail }).Parent = card
 	card.Parent = revealHolder
 	revealHolder.Visible = true
-	revealHolder.Size = UDim2.fromOffset(REVEAL_W * 0.6, REVEAL_H * 0.6)
-	TweenService:Create(revealHolder, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(REVEAL_W, REVEAL_H) }):Play()
+	if Settings.get("Calm") then
+		revealHolder.Size = UDim2.fromOffset(REVEAL_W, REVEAL_H)
+	else
+		revealHolder.Size = UDim2.fromOffset(REVEAL_W * 0.6, REVEAL_H * 0.6)
+		TweenService:Create(revealHolder, TweenInfo.new(0.35, Enum.EasingStyle.Back, Enum.EasingDirection.Out), { Size = UDim2.fromOffset(REVEAL_W, REVEAL_H) }):Play()
+	end
 	task.delay(data.finished and 2.6 or 5.5, function()
 		if token == revealToken then
 			revealHolder.Visible = false
@@ -519,7 +547,7 @@ player:GetAttributeChangedSignal("RRInArena"):Connect(function()
 end)
 
 -- Pop-up panels (help, toy book, welcome, results) ---------------------------------------------
-local modal = new("Frame", { Name = "Modal", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(660, 470), Visible = false, ZIndex = 40 })
+local modal = new("Frame", { Name = "Modal", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(660, 470), Visible = false, ZIndex = 60 })
 modal.Parent = root
 local modalKind = nil
 local function closeModal()
@@ -546,6 +574,8 @@ local function openModal(kind, title, accent)
 	return card
 end
 
+local openMenu -- defined with the main menu, further down
+
 local HOW_TO = {
 	{ "🎁", "Follow the arrow. Sneak up and GRAB a present!" },
 	{ "🦌", "That wakes the reindeer. RUN back to the village!" },
@@ -567,7 +597,67 @@ end
 local function openHelp()
 	local card = openModal("help", "How to play", GOLD)
 	fillHowTo(card, 60, 66)
-	text({ Name = "Together", TextSize = 19, TextColor3 = Color3.fromRGB(150, 235, 175), AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -6), Size = UDim2.new(1, -40, 0, 48), Text = string.format("Playing together? Everyone should see the same sleigh name: %s. A different name means a different game.", tostring(remotes:GetAttribute("ServerName") or "?")) }).Parent = card
+	local back = new("TextButton", { Name = "MenuButton", Text = "Menu", Font = TITLE_FONT, TextSize = 24, TextColor3 = SNOW, BackgroundColor3 = BLUE, AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 16, 1, -6), Size = UDim2.fromOffset(130, 50) }, { corner(14) })
+	back.Activated:Connect(function()
+		closeModal()
+		openMenu()
+	end)
+	back.Parent = card
+	text({ Name = "Sleigh", TextSize = 19, TextColor3 = Color3.fromRGB(150, 235, 175), AnchorPoint = Vector2.new(1, 1), Position = UDim2.new(1, -16, 1, -6), Size = UDim2.new(1, -176, 0, 50), Text = string.format("Playing with friends? You are all in the same game if you all see the same sleigh name: %s", tostring(remotes:GetAttribute("ServerName") or "?")) }).Parent = card
+end
+
+-- How the buttons work on this device.
+local CONTROLS_TOUCH = {
+	{ "🕹", "MOVE: slide the thumbstick on the left." },
+	{ "⬆", "JUMP: the round button on the right." },
+	{ "🎁", "GRAB, OPEN, PET: tap the button that pops up." },
+	{ "⚡", "MAGIC: tap the big buttons next to your hearts." },
+	{ "👀", "LOOK AROUND: drag a finger across the screen." },
+}
+local CONTROLS_KEYS = {
+	{ "🕹", "MOVE: the W A S D keys, or the arrow keys." },
+	{ "⬆", "JUMP: the space bar." },
+	{ "🎁", "GRAB, OPEN, PET: press E when the button pops up." },
+	{ "⚡", "MAGIC: press 1, 2, 3, 4 or 5 - or click the buttons." },
+	{ "👀", "LOOK AROUND: hold the right mouse button and move." },
+}
+local function openControls()
+	local card = openModal("controls", "Controls", BLUE)
+	for i, row in ipairs(TOUCH and CONTROLS_TOUCH or CONTROLS_KEYS) do
+		local y = 62 + (i - 1) * 62
+		new("TextLabel", { Text = row[1], Font = TITLE_FONT, TextSize = 28, TextColor3 = NIGHT, BackgroundColor3 = GOLD, Position = UDim2.fromOffset(24, y + 5), Size = UDim2.fromOffset(50, 50) }, { corner(25) }).Parent = card
+		text({ TextSize = 22, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(90, y), Size = UDim2.new(1, -110, 0, 60), Text = row[2] }).Parent = card
+	end
+	text({ Name = "Other", TextSize = 19, TextColor3 = SUB_COLOR, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -8), Size = UDim2.new(1, -40, 0, 72), Text = "With a gamepad: left stick to move, A to jump, X to grab and open. You have 2 magic sparks for every present you carry - choose your moment!" }).Parent = card
+end
+
+local SETTINGS_ROWS = {
+	{ "Music", "Music", "Christmas tunes while you play." },
+	{ "Sound", "Sounds", "Jingles, stomps and whooshes." },
+	{ "Calm", "Fewer effects", "Less snow and sparkle, no confetti or flashing. Smoother on slow phones, gentler on the eyes." },
+}
+local function openSettings()
+	local card = openModal("settings", "Settings", BLUE)
+	for i, row in ipairs(SETTINGS_ROWS) do
+		local y = 62 + (i - 1) * 108
+		text({ Name = row[1] .. "Name", Font = TITLE_FONT, TextSize = 28, TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = false, Position = UDim2.fromOffset(28, y), Size = UDim2.fromOffset(400, 36), Text = row[2] }).Parent = card
+		text({ Name = row[1] .. "About", TextSize = 19, TextColor3 = SUB_COLOR, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Position = UDim2.fromOffset(28, y + 38), Size = UDim2.fromOffset(420, 66), Text = row[3] }).Parent = card
+		local toggle = new("TextButton", { Name = "Toggle_" .. row[1], Font = TITLE_FONT, TextSize = 30, TextColor3 = SNOW, AnchorPoint = Vector2.new(1, 0), Position = UDim2.new(1, -28, 0, y + 8), Size = UDim2.fromOffset(160, 72) }, { corner(18) })
+		stroke(SNOW, 2, 0.4).Parent = toggle
+		local function paint()
+			local on = Settings.get(row[1])
+			toggle.Text = on and "ON" or "OFF"
+			toggle.BackgroundColor3 = on and GREEN or Color3.fromRGB(86, 98, 122)
+		end
+		toggle.Activated:Connect(function()
+			Settings.set(row[1], not Settings.get(row[1]))
+			paint()
+			Sfx.tick()
+		end)
+		paint()
+		toggle.Parent = card
+	end
+	text({ Name = "Note", TextSize = 19, TextColor3 = DIM, AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -8), Size = UDim2.new(1, -40, 0, 52), Text = "These switches are for this visit, on this device. They change nothing about the race." }).Parent = card
 end
 
 local LIFETIME = {
@@ -590,7 +680,7 @@ local function openBook()
 		BorderSizePixel = 0,
 		Position = UDim2.fromOffset(14, 60),
 		Size = UDim2.new(1, -28, 0, 300),
-		CanvasSize = UDim2.fromOffset(0, math.ceil(#Config.TOYS / columns) * (cellH + 6)),
+		CanvasSize = UDim2.fromOffset(0, math.ceil(#Config.TOYS / columns) * (cellH + 6) + 34 + math.ceil(#Config.TROPHIES / 2) * 78),
 		ScrollBarThickness = 10,
 		ScrollBarImageColor3 = SNOW,
 		ScrollingDirection = Enum.ScrollingDirection.Y,
@@ -622,6 +712,25 @@ local function openBook()
 		local line = text({ Name = "Rarity", TextSize = 19, TextWrapped = false, TextTruncate = Enum.TextTruncate.AtEnd, TextColor3 = known and rarityColor(toy.rarity) or DIM, Position = UDim2.fromOffset(3, 102), Size = UDim2.new(1, -6, 0, 24), Text = known and string.format("%s x%d", table.concat(icons, ""), count) or toy.rarity })
 		line:SetAttribute("CanTruncate", true)
 		line.Parent = cell
+		cell.Parent = page
+	end
+	-- trophies, under the toys on the same scrolling page: pictures only, no powers
+	local top = math.ceil(#Config.TOYS / columns) * (cellH + 6) + 4
+	local held = 0
+	for _, trophy in ipairs(Config.TROPHIES) do
+		if (player:GetAttribute("RRLife_Ach_" .. trophy.key) or 0) > 0 then
+			held = held + 1
+		end
+	end
+	text({ Name = "TrophyTitle", Font = TITLE_FONT, TextSize = 21, TextColor3 = GOLD, TextXAlignment = Enum.TextXAlignment.Left, Position = UDim2.fromOffset(6, top), Size = UDim2.new(1, -24, 0, 26), Text = string.format("Trophies  %d of %d", held, #Config.TROPHIES) }).Parent = page
+	for i, trophy in ipairs(Config.TROPHIES) do
+		local has = (player:GetAttribute("RRLife_Ach_" .. trophy.key) or 0) > 0
+		local col, rowIndex = (i - 1) % 2, math.floor((i - 1) / 2)
+		local cell = panel({ Name = "Trophy_" .. trophy.key, Position = UDim2.fromOffset(2 + col * 310, top + 30 + rowIndex * 78), Size = UDim2.fromOffset(304, 72), BackgroundColor3 = PANEL }, {})
+		cell:FindFirstChildOfClass("UIStroke").Color = has and GOLD or DIM
+		text({ Name = "Icon", TextSize = 34, TextTransparency = has and 0 or 0.6, Position = UDim2.fromOffset(4, 10), Size = UDim2.fromOffset(52, 52), Text = trophy.icon }).Parent = cell
+		text({ Name = "TrophyName", Font = TITLE_FONT, TextSize = 19, TextColor3 = has and SNOW or DIM, TextXAlignment = Enum.TextXAlignment.Left, TextWrapped = false, Position = UDim2.fromOffset(60, 3), Size = UDim2.new(1, -66, 0, 24), Text = trophy.name }).Parent = cell
+		text({ Name = "TrophyText", TextSize = 19, TextColor3 = has and GOLD or DIM, TextXAlignment = Enum.TextXAlignment.Left, TextYAlignment = Enum.TextYAlignment.Top, Position = UDim2.fromOffset(60, 26), Size = UDim2.new(1, -66, 0, 44), Text = trophy.text }).Parent = cell
 		cell.Parent = page
 	end
 	page.Parent = card
@@ -661,6 +770,8 @@ bookButton.Activated:Connect(function()
 end)
 -- Lets other client scripts (and the automated tests) open or close a panel.
 local openResults
+local closeMenu
+local playNow
 local openPanel = Instance.new("BindableEvent")
 openPanel.Name = "OpenPanel"
 openPanel.Event:Connect(function(kind)
@@ -672,8 +783,18 @@ openPanel.Event:Connect(function(kind)
 		openWelcome()
 	elseif kind == "results" then
 		openResults()
+	elseif kind == "controls" then
+		openControls()
+	elseif kind == "settings" then
+		openSettings()
+	elseif kind == "menu" then
+		closeModal()
+		openMenu()
+	elseif kind == "play" then
+		playNow() -- the same thing the PLAY NOW button does
 	else
 		closeModal()
+		closeMenu()
 	end
 end)
 openPanel.Parent = gui
@@ -682,6 +803,9 @@ openPanel.Parent = gui
 local confettiFolder = new("Frame", { Name = "Confetti", BackgroundTransparency = 1, Size = UDim2.fromScale(1, 1), ZIndex = 35, ClipsDescendants = true })
 confettiFolder.Parent = root
 local function confetti(amount)
+	if Settings.get("Calm") then
+		return
+	end
 	local colors = { RED, GREEN, GOLD, BLUE, SNOW, Color3.fromRGB(255, 140, 220) }
 	for i = 1, amount do
 		local piece = new("Frame", {
@@ -735,8 +859,9 @@ function openResults()
 	if timeUp then
 		Sfx.results()
 	elseif winner == player.DisplayName and not practice then
-		confetti(90)
+		confetti(140)
 		Sfx.win()
+		task.delay(1.2, confetti, 80)
 	else
 		confetti(30)
 		Sfx.results()
@@ -767,6 +892,35 @@ local function secondsLeft()
 	return math.max(0, math.ceil((remotes:GetAttribute("Deadline") or 0) - now()))
 end
 
+-- Which of the players here are my Roblox friends? Asked once per player, from
+-- Roblox itself; shown as a little mark in the standings and listed in the menu.
+local friendOf = {} -- [UserId] = true / false
+local function isFriend(other)
+	if other == player then
+		return false
+	end
+	local known = friendOf[other.UserId]
+	if known == nil then
+		friendOf[other.UserId] = false
+		task.spawn(function()
+			local ok, result = pcall(function()
+				return player:IsFriendsWithAsync(other.UserId)
+			end)
+			if not ok then
+				ok, result = pcall(function()
+					return (player :: any):IsFriendsWith(other.UserId)
+				end)
+			end
+			if ok and result == true then
+				friendOf[other.UserId] = true
+			end
+		end)
+		return false
+	end
+	return known
+end
+local FRIEND_MARK = "🤝 "
+
 local boardRows = {}
 local boardSignature = nil
 local function refreshBoard(phase)
@@ -785,7 +939,7 @@ local function refreshBoard(phase)
 	end)
 	boardTitle.Text = phase == "Racing" and (remotes:GetAttribute("Practice") and "PRACTICE RUN" or "RACE STANDINGS") or "PLAYERS"
 	local everyone = Players:GetPlayers()
-	sessionLabel.Text = string.format("Sleigh %s · %d here", tostring(remotes:GetAttribute("ServerName") or "?"), #everyone)
+	sessionLabel.Text = string.format("%s %s · %d here", remotes:GetAttribute("PrivateServer") and "Private" or "Sleigh", tostring(remotes:GetAttribute("ServerName") or "?"), #everyone)
 	-- racers first, in race order; then anyone who is waiting for a turn
 	local list = racers
 	if phase ~= "Racing" and phase ~= "Results" then
@@ -800,7 +954,7 @@ local function refreshBoard(phase)
 	-- only rebuild the rows when something they show has changed
 	local signature = { phase, tostring(remotes:GetAttribute("Practice")) }
 	for i, other in ipairs(list) do
-		signature[#signature + 1] = string.format("%s:%s:%s:%s:%s", other.Name, tostring(other:GetAttribute("RRRacing")), tostring(other:GetAttribute("RRSlot")), tostring(other:GetAttribute("RRCompleted")), tostring(other:GetAttribute("RRLives")))
+		signature[#signature + 1] = string.format("%s:%s:%s:%s:%s:%s", other.Name, tostring(other:GetAttribute("RRRacing")), tostring(other:GetAttribute("RRSlot")), tostring(other:GetAttribute("RRCompleted")), tostring(other:GetAttribute("RRLives")), tostring(isFriend(other)))
 	end
 	local joined = table.concat(signature, "|")
 	if joined == boardSignature then
@@ -820,7 +974,7 @@ local function refreshBoard(phase)
 		local color = slot > 0 and Color3.fromRGB(colorTriple[1], colorTriple[2], colorTriple[3]) or DIM
 		local row = new("Frame", { Name = "Row_" .. other.Name, LayoutOrder = i, BackgroundColor3 = other == player and Color3.fromRGB(50, 80, 120) or NIGHT, BackgroundTransparency = 0.3, Size = UDim2.new(1, 0, 0, 34) }, { corner(8) })
 		new("Frame", { BackgroundColor3 = color, Position = UDim2.fromOffset(6, 9), Size = UDim2.fromOffset(16, 16) }, { corner(8) }).Parent = row
-		local who = text({ Name = "Who", TextSize = 19, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, TextWrapped = false, Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -134, 1, 0), Text = other.DisplayName })
+		local who = text({ Name = "Who", TextSize = 19, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, TextWrapped = false, Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -134, 1, 0), Text = (isFriend(other) and FRIEND_MARK or "") .. other.DisplayName })
 		who:SetAttribute("CanTruncate", true)
 		who.Parent = row
 		local detail = ""
@@ -836,6 +990,131 @@ local function refreshBoard(phase)
 	end
 	board.Size = UDim2.fromOffset(BOARD_WIDTH, 66 + math.max(1, #boardRows) * 38)
 	placeButtons()
+end
+
+-- Main menu -------------------------------------------------------------------------------------
+-- A dark sheet over the game with the menu card on top of it. Pop-up panels
+-- (how to play, controls, settings) open above the menu.
+local menuShade = new("Frame", { Name = "Menu", Active = true, BackgroundColor3 = NIGHT, BackgroundTransparency = 0.1, BorderSizePixel = 0, Size = UDim2.fromScale(1, 1), Visible = false, ZIndex = 50 })
+menuShade.Parent = root
+local menuCard = new("Frame", { Name = "MenuCard", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(660, 466), Visible = false, ZIndex = 51 })
+menuCard.Parent = root
+text({ Name = "Logo", Font = TITLE_FONT, TextSize = 70, TextColor3 = GOLD, TextStrokeColor3 = RED, TextStrokeTransparency = 0, TextWrapped = false, Position = UDim2.fromOffset(0, 0), Size = UDim2.new(1, 0, 0, 80), Text = "REINDEER RUN" }).Parent = menuCard
+text({ Name = "Tagline", TextSize = 22, TextWrapped = false, Position = UDim2.fromOffset(0, 80), Size = UDim2.new(1, 0, 0, 28), Text = "A Christmas race for presents and magic toys!" }).Parent = menuCard
+local menuStatus = text({ Name = "Status", Font = TITLE_FONT, TextSize = 22, TextColor3 = Color3.fromRGB(150, 235, 175), TextWrapped = false, Position = UDim2.fromOffset(0, 110), Size = UDim2.new(1, 0, 0, 28) })
+menuStatus.Parent = menuCard
+local function menuButton(name, label, color, x, y, width, height, textSize)
+	local b = new("TextButton", { Name = name, Text = label, Font = TITLE_FONT, TextSize = textSize, TextColor3 = SNOW, TextWrapped = false, BackgroundColor3 = color, AutoButtonColor = true, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, x, 0, y), Size = UDim2.fromOffset(width, height) }, { corner(18) })
+	stroke(SNOW, 3, 0.25).Parent = b
+	b.Parent = menuCard
+	return b
+end
+local playButton = menuButton("PlayNow", "PLAY NOW", GREEN, 0, 144, 400, 88, 44)
+local friendsButton = menuButton("PlayWithFriends", "PLAY WITH FRIENDS", BLUE, 0, 242, 400, 62, 26)
+local menuNote = text({ Name = "FriendsNote", TextSize = 19, TextColor3 = SUB_COLOR, TextTruncate = Enum.TextTruncate.AtEnd, Position = UDim2.fromOffset(16, 308), Size = UDim2.new(1, -32, 0, 48) })
+menuNote:SetAttribute("CanTruncate", true) -- a long list of friends' names
+menuNote.Parent = menuCard
+local howButton = menuButton("HowToPlay", "How to play", Color3.fromRGB(170, 100, 220), -222, 362, 206, 60, 24)
+local controlsButton = menuButton("Controls", "Controls", Color3.fromRGB(60, 140, 150), 0, 362, 206, 60, 24)
+local settingsButton = menuButton("Settings", "Settings", Color3.fromRGB(96, 108, 136), 222, 362, 206, 60, 24)
+local menuFoot = text({ Name = "Foot", TextSize = 19, TextColor3 = DIM, TextWrapped = false, Position = UDim2.fromOffset(0, 432), Size = UDim2.new(1, 0, 0, 26) })
+menuFoot.Parent = menuCard
+
+local menuOpen = false
+local inviteNote = nil -- shown instead of the list of friends after the invite button was pressed
+function openMenu()
+	menuOpen = true
+	menuShade.Visible = true
+	menuCard.Visible = true
+	gui:SetAttribute("MenuOpen", true)
+end
+function closeMenu()
+	menuOpen = false
+	menuShade.Visible = false
+	menuCard.Visible = false
+	gui:SetAttribute("MenuOpen", false)
+end
+function playNow()
+	Sfx.go()
+	closeModal()
+	closeMenu()
+end
+playButton.Activated:Connect(playNow)
+-- Roblox's own invitation window: Roblox decides who may be invited and who
+-- may accept, with every age, privacy and parental setting applied by Roblox.
+local canInvite = nil
+task.spawn(function()
+	local ok, result = pcall(function()
+		return SocialService:CanSendGameInviteAsync(player)
+	end)
+	canInvite = ok and result == true
+end)
+friendsButton.Activated:Connect(function()
+	Sfx.tick()
+	if canInvite then
+		local ok = pcall(function()
+			SocialService:PromptGameInvite(player)
+		end)
+		inviteNote = ok and "Pick friends in the Roblox window. They join YOUR game - look for them in the list on the right!" or nil
+		if ok then
+			return
+		end
+	end
+	inviteNote = "Invitations are not switched on for this account. Friends can still join from their Roblox Friends list - or ask a grown-up to help."
+end)
+howButton.Activated:Connect(openHelp)
+controlsButton.Activated:Connect(openControls)
+settingsButton.Activated:Connect(openSettings)
+
+local function refreshMenu(phase, racing)
+	if phase == "Countdown" then
+		menuStatus.Text = string.format("The next race starts in %d", secondsLeft())
+	elseif phase == "Racing" then
+		menuStatus.Text = racing and "Your race is on - jump in!" or "A race is on. You are in the next one!"
+	elseif phase == "Results" then
+		menuStatus.Text = string.format("The next race starts in %d", secondsLeft() + Config.COUNTDOWN_SECONDS)
+	else
+		menuStatus.Text = "Getting the sleigh ready..."
+	end
+	local everyone = Players:GetPlayers()
+	local friends = {}
+	for _, other in ipairs(everyone) do
+		if isFriend(other) then
+			table.insert(friends, other.DisplayName)
+		end
+	end
+	if inviteNote then
+		menuNote.Text = inviteNote
+	elseif #friends > 0 then
+		menuNote.Text = FRIEND_MARK .. "Friends in this game: " .. table.concat(friends, ", ")
+	elseif #everyone > 1 then
+		menuNote.Text = string.format("%d players are here. Race them - or invite your friends!", #everyone)
+	else
+		menuNote.Text = "Nobody else is here yet: you get a practice run. Invite a friend to race!"
+	end
+	menuFoot.Text = string.format("%s %s  ·  %d of %d players  ·  v%s", remotes:GetAttribute("PrivateServer") and "Private server" or "Sleigh", tostring(remotes:GetAttribute("ServerName") or "?"), #everyone, remotes:GetAttribute("ServerSize") or Config.MAX_RACERS, tostring(remotes:GetAttribute("Version") or Config.VERSION))
+end
+
+-- A player's first present on this visit is a guided one: numbered steps, and
+-- words that name the button to press on this device.
+local firstRun = true
+local FIRST_STEP = { GoToRegion = 1, GrabPresent = 2, Run = 3, Hiding = 3, OpenPresent = 4 }
+local FIRST_TEXT = {
+	GrabPresent = TOUCH and "Walk up to a present and tap GRAB!" or "Walk up to a present and press E!",
+	Run = "It is awake! RUN to the village!",
+	OpenPresent = TOUCH and "SAFE! Tap OPEN at YOUR toy chest!" or "SAFE! Press E at YOUR toy chest!",
+}
+local tipped = {}
+local trophiesWaiting = 0
+
+local function tipOnce(key, delay, message)
+	if tipped[key] then
+		return
+	end
+	tipped[key] = true
+	task.delay(delay, function()
+		showToast(message, GOLD, 4.5)
+	end)
 end
 
 local lastPhase = nil
@@ -866,11 +1145,21 @@ local function refresh()
 				showToast(practice and "Practice run - GO!" or "GO GO GO!", GOLD, 1.8)
 			end
 		end
-		if (phase == "Countdown" or phase == "Waiting") and not welcomed then
+		if not welcomed then
+			-- the main menu greets a new arrival, whatever the game is doing
+			-- (automated test sessions drive the screen themselves)
 			welcomed = true
-			openWelcome()
+			if remotes:GetAttribute("TestMode") ~= true or remotes:GetAttribute("TestMenu") == true then
+				openMenu()
+			end
 		end
 		lastPhase = phase
+	end
+	if menuOpen then
+		refreshMenu(phase, racing)
+	end
+	if completed > 0 then
+		firstRun = false
 	end
 
 	-- banner
@@ -934,6 +1223,17 @@ local function refresh()
 	livesLabel.Text = string.rep("♥", lives) .. '<font color="#51607A">' .. string.rep("♥", math.max(0, Config.LIVES - lives)) .. "</font>"
 	local owned = parsePairs(player:GetAttribute("RRPowers"))
 	local extras = {}
+	local sparks = player:GetAttribute("RRSparks") or Config.MAGIC_PER_PRESENT
+	local hasMagic = (owned.Shield or 0) > 0
+	for name in pairs(owned) do
+		if POWERS[name] and POWERS[name].button then
+			hasMagic = true
+		end
+	end
+	if hasMagic then
+		-- magic sparks, beside the hearts: how many more powers may be used on this present
+		livesLabel.Text = livesLabel.Text .. string.format(' <font color="%s">%s%d</font>', sparks > 0 and "#FFD250" or "#51607A", POWERS.Spark.icon, sparks)
+	end
 	local shield = player:GetAttribute("RRShield") or 0
 	if (owned.Shield or 0) > 0 then
 		table.insert(extras, string.format('<font color="%s">%s%d</font>', shield > 0 and "#FFD250" or "#51607A", POWERS.Shield.icon, shield))
@@ -957,17 +1257,30 @@ local function refresh()
 		buildPowerButtons(owned)
 	end
 	local resting = parsePairs(player:GetAttribute("RRResting"))
+	local spent = sparks <= 0 and player:GetAttribute("RRCarry") == "Carrying"
 	for name, entry in pairs(powerButtons) do
 		local left = (resting[name] or 0) - now()
-		entry.cover.Visible = left > 0
+		entry.cover.Visible = left > 0 or spent
 		if left > 0 then
 			entry.count.Text = tostring(math.ceil(left))
+		elseif spent then
+			entry.count.Text = "-" -- no magic sparks left for this present
 		end
 	end
 
 	-- objective
 	local info = OBJECTIVES[objectiveKey] or OBJECTIVES.None
-	objectiveLabel.Text = objectiveKey == "GoToRegion" and string.format(info[1], string.upper(LEVELS[level].name)) or info[1]
+	local guided = firstRun and racing and phase == "Racing" and completed == 0
+	local step = guided and FIRST_STEP[objectiveKey] or nil
+	objectiveStep.Visible = step ~= nil
+	if step then
+		objectiveStep.Text = string.format("%d/4", step)
+	end
+	if objectiveKey == "GoToRegion" then
+		objectiveLabel.Text = string.format(info[1], string.upper(LEVELS[level].name))
+	else
+		objectiveLabel.Text = guided and FIRST_TEXT[objectiveKey] or info[1]
+	end
 	objectiveLabel.TextColor3 = info[2]
 	objectiveArrow.TextColor3 = info[2]
 	if objectiveStroke then
@@ -1006,7 +1319,8 @@ local DENIED = {
 	NotRacing = "The race has not started yet.",
 	WrongRegion = "That present is for another level. Follow the arrow!",
 	NoSuchPresent = "That one is gone. Find another!",
-	NothingChasing = "Save the decoy for when the reindeer is chasing you!",
+	NothingChasing = "Save that for when the reindeer is chasing you!",
+	NoSparks = "No magic sparks left for this present!",
 	ReindeerAsleep = "The reindeer is asleep. Save it for the chase!",
 }
 
@@ -1020,6 +1334,7 @@ local POWER_TOAST = {
 	Dash = "WHOOSH!",
 	Decoy = "Decoy out! Keep running!",
 	Freeze = "Brrr! The reindeer is slow!",
+	Lullaby = "Hush-a-bye... it nods off! RUN!",
 }
 
 local counts = {} -- how many of each notification arrived (read by the automated test)
@@ -1038,20 +1353,39 @@ notifyEvent.OnClientEvent:Connect(function(kind, data)
 	elseif kind == "RacerJoined" then
 		Sfx.tick()
 		showToast((data.name or "A friend") .. (data.back and " is back in the race!" or " joined the race!"), GREEN, 2.6)
-	elseif kind == "Gathering" then
-		showToast("Taking you to your family's sleigh " .. tostring(data.name or "") .. " ...", GOLD, 8)
-	elseif kind == "GatherFailed" then
-		showToast("Could not reach the others. Ask them for their sleigh name!", SNOW, 5)
+	elseif kind == "Trophy" then
+		-- after the toy has been shown; two at once take turns
+		local trophy = nil
+		for _, entry in ipairs(Config.TROPHIES) do
+			if entry.key == data.key then
+				trophy = entry
+			end
+		end
+		if trophy then
+			trophiesWaiting = trophiesWaiting + 1
+			task.delay(1 + trophiesWaiting * 3.2, function()
+				trophiesWaiting = math.max(0, trophiesWaiting - 1)
+				Sfx.tick()
+				showToast(trophy.icon .. " Trophy: " .. trophy.name .. "!", GOLD, 3)
+			end)
+		end
+	elseif kind == "PutBack" then
+		Sfx.denied()
+		showToast("Whoa, too fast! Back you go.", SNOW, 2.2)
 	elseif kind == "Grabbed" then
 		Sfx.grab()
 		local grab = TIER_GRAB[data.tier] or TIER_GRAB.green
 		showToast(grab[1], grab[2], 1.6)
+		if #powerList > 0 then
+			tipOnce("magic", 1.8, TOUCH and "Tap a magic button when it chases you! 2 sparks per present." or "Press 1 for magic when it chases you! 2 sparks per present.")
+		end
 	elseif kind == "Escaped" then
 		Sfx.escaped()
 		showToast("SAFE! Open it at your toy chest!", GREEN, 2.2)
 	elseif kind == "Caught" then
 		Sfx.caught()
 		showToast(string.format("Caught! %d %s left", data.lives or 0, (data.lives == 1) and "life" or "lives"), RED, 2.4)
+		tipOnce("caught", 2.6, "Tip: green presents are the easiest. Jump out of red lanes and rings!")
 	elseif kind == "Timeout" then
 		Sfx.caught()
 		showToast("Caught! Time out...", RED, 2.4)
@@ -1113,11 +1447,33 @@ updateScale()
 if UserInputService.TouchEnabled then
 	gui:SetAttribute("Touch", true)
 end
+Music.start(Config)
+Settings.Changed:Connect(function(name, value, byItself)
+	if name == "Calm" and value and byItself then
+		showToast("Switched to fewer effects to keep the game smooth.", SNOW, 4)
+	end
+end)
+
+-- A device that cannot keep up gets "Fewer effects" by itself, once (the player
+-- can switch it back in Settings). Two slow ten-second stretches in a row.
+local fpsFrames, fpsTime, slowStretches, calmDecided = 0, 0, 0, remotes:GetAttribute("TestMode") == true
 
 local clock = 0
 local spin = 0
 RunService.RenderStepped:Connect(function(dt)
-	spin = spin + dt
+	if not calmDecided then
+		fpsFrames, fpsTime = fpsFrames + 1, fpsTime + dt
+		if fpsTime >= 10 then
+			slowStretches = (fpsFrames / fpsTime < 22) and slowStretches + 1 or 0
+			fpsFrames, fpsTime = 0, 0
+			if slowStretches >= 2 then
+				calmDecided = true
+				Settings.set("Calm", true, true)
+			end
+		end
+	end
+	local calm = Settings.get("Calm")
+	spin = spin + (calm and 0 or dt)
 	for cam in pairs(spinning) do
 		cam.CFrame = CFrame.Angles(0, spin * 1.6, 0) * CFrame.lookAt(Vector3.new(3.4, 3.4, -6), Vector3.new(0, 1.15, 0))
 	end
@@ -1146,7 +1502,7 @@ RunService.RenderStepped:Connect(function(dt)
 		objectiveArrow.Visible = false
 	end
 	-- pulse the objective while being chased
-	if objectiveKey == "Run" then
+	if objectiveKey == "Run" and not calm then
 		objective.BackgroundTransparency = 0.12 + (math.sin(spin * 10) + 1) * 0.15
 	else
 		objective.BackgroundTransparency = 0.12
