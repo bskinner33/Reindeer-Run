@@ -1,23 +1,31 @@
 # Reindeer Run
 
-A competitive Christmas loot-and-escape Roblox game for 1–6 players in one open North Pole world. Sneak up to a sleeping reindeer, grab a present, outrun the reindeer back to the village, then open the present at your own workshop to discover a magic toy with a power. The first player to beat all seven reindeer wins.
+A family-friendly competitive Christmas adventure on Roblox for 1–6 players. Sneak up to a sleeping reindeer, grab a present, outrun the reindeer back to the village, then open the present at your own workshop to discover a magic toy with a power. The first player to beat all seven reindeer wins.
 
 ## Status
 
-**Version 0.6 ("Multiplayer & Fun"), verified in Roblox Studio on one PC. Not published by the developer; the owner publishes it privately.** This version answers the first family playtest: everybody is in one world (no Travel Gates), a server name on every screen shows who is together, the world is about twice as big with seven different regions, presents move about, there are 30 toys with powers you press, and the reindeer are cleverer. Automated players have played whole races in real Studio sessions with two, three and four clients. It has **not** yet been played by people in this version, on a real phone or tablet, or on Roblox's own servers. See [TESTING.md](TESTING.md) for exactly what was and was not tested, and [GAME-DESIGN.md](GAME-DESIGN.md) for the rules and the decisions made while building. The earlier version is kept as the tag `v0.5-alpha`.
+**Version 1.0 release candidate 1. Not published, not merged.** It has passed every automated check in Roblox Studio on one PC, including full servers of six real clients and twelve races in a row. **It has not run on Roblox's own servers, has not run on a real phone or tablet, and nobody has played this version.** Those checks need the owner and are listed in [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md). Until they are done this is a candidate, not a release.
 
-Setting up a family game? Start with the one-page [QUICKSTART.md](QUICKSTART.md).
+| Read this | For |
+| --- | --- |
+| [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md) | What is done, what only the owner can do, how to deploy and roll back |
+| [PUBLISHING.md](PUBLISHING.md) | What Roblox requires of a public game for young children, and the settings to choose |
+| [SECURITY.md](SECURITY.md) | What the server checks, and what is not solved |
+| [TESTING.md](TESTING.md) | Every test result, by kind of evidence |
+| [GAME-DESIGN.md](GAME-DESIGN.md) | The rules and every design decision |
+| [RELEASE-NOTES.md](RELEASE-NOTES.md), [release/](release/) | What is new; the words and pictures for the game's page |
+| [QUICKSTART.md](QUICKSTART.md) | One page for a grown-up trying the game with a family |
 
-Everything in the game is original: shapes built by code, no free models, no paid assets, no uploaded sounds or images, no monetization.
+Everything in the game is original: shapes built by code, Roblox's built-in sounds and fonts, old Christmas melodies that belong to everybody. No free models, no paid assets, no uploaded images or audio, nothing to buy.
 
 ## How to play
 
-1. **Follow the arrow** (and the trail of sparkles on the ground) out of the village to your next reindeer's home. There are no gates: you just walk there.
+1. **Follow the arrow** (and the trail of sparkles on the ground) out of the village to your next reindeer's home.
 2. The reindeer is asleep. Sneak up and **grab a present** (press **E**, or tap the button on a phone or tablet). Green presents are the easier ones, red are a long run, gold is right beside the reindeer; red and gold hold better toys.
-3. Grabbing wakes the reindeer. **Run back to the village**: inside the glowing green ring you are safe. A warning on the screen means a special move is coming: step out of the red lane, or out of the ring on the ground. Walls with gaps, hiding places and slippery or deep ground can help or hinder you.
-4. Carry the present to **your** workshop and **open it at your Toy Chest** to get a magic toy and unlock the next reindeer. Some toys give a power button at the bottom of the screen (keys 1–4 on a keyboard).
+3. Grabbing wakes the reindeer. **Run back to the village**: inside the glowing green ring you are safe. A warning on the screen means a special move is coming: step out of the red lane, or out of the ring on the ground.
+4. Carry the present to **your** workshop and **open it at your Toy Chest** to get a magic toy and unlock the next reindeer. Some toys give a power button at the bottom of the screen (keys 1–5). While you carry a present you have two magic sparks: two button presses.
 5. Caught? You lose the present and one of your three hearts and pop back to the village edge. Lose all three and you sit out for 10 seconds, then get three hearts back and keep your progress.
-6. First to open the seventh present wins. A new race starts by itself.
+6. First to open the seventh present wins. A new race starts by itself, everybody equal again.
 
 Playing alone is a practice run. As soon as a second player arrives, a real race starts.
 
@@ -37,68 +45,50 @@ You need Roblox Studio (installed and signed in) and Python 3.9 or newer. Nothin
 
 After changing any file in `src/`, run step 1 again and reopen the file. Do not edit the game inside Studio: the place file is rebuilt from `src/` every time.
 
-## First private family playtest
+## Publishing
 
-Playing together on different devices needs the game to be on Roblox. Only the owner can do this; **nothing has been published so far**. The steps below were checked on 17 December 2026 against Roblox's current documentation, and the menu names up to the moment of publishing were checked in the installed Studio (0.751). Roblox changed publishing and private testing in October and November 2026, so older guides that mention "Publish to Roblox As…", "Game Settings → Permissions" or a "Private / Friends" playability switch no longer match.
-
-1. Build and open `build/ReindeerRun.rbxlx` as above.
-2. **File → Publish.** Create a new experience, give it a name, and save. A newly published experience can be opened only by you (and anyone you give edit access); it stays that way until you decide otherwise. Do not make it public.
-3. **Invite early testers.** Choose up to 10 people from your Roblox friends. Roblox's documentation puts this at **File → Invite early testers**. In the Studio installed here that part of the File menu reads **Manage Audience** (greyed out until the game is published), and the **Collaborate** button at the top right opens **Manage Collaborators**, which according to the documentation has an **Early testers** tab once the game is on Roblox; the Creator Hub has the same list under the experience's **Configure → Permissions**. Use whichever your Studio shows. Each invited player gets a notification in the Roblox app, or you can copy a link and send it yourself.
-4. Each player opens the experience on their PC, tablet or phone and presses **Play**.
-5. **Check that you are together:** every screen shows the server's "sleigh name" under the standings. The same name on two devices means the same game. Different names mean Roblox started two servers; within about 20 seconds the game should move the newer one across by itself. [QUICKSTART.md](QUICKSTART.md) has the exact steps and what to do if it does not.
-6. Play at least two full races. The checklist of things to watch for is in [TESTING.md](TESTING.md#second-family-playtest).
-
-Roblox's own conditions for early testers (they are Roblox's safety rules, not ours, and they are the usual reason an invited player cannot get in):
-
-- The owner must have completed Roblox's age check and be at least 9. Each tester must be on the owner's **Friends** list and must also have completed an age check.
-- Roblox only lets you invite friends of a similar age directly. An adult inviting a child (or the other way round) must also be **Trusted Friends** with them; for a child under 13 a parent approves that in Parental Controls.
-- Accounts of children under 9 have testing of unreleased games switched off until a parent switches it on in Parental Controls. A parent can also have blocked the game or restricted its content rating.
-- Chat inside the game is Roblox's own and follows each account's settings.
-
-What was and was not checked: **File → Open from File**, **File → Publish**, **File → Manage Audience**, **File → Experience Settings**, **Collaborate**, **Test → Device Simulator**, **Server & Clients** and **End Session** were all seen in the installed Studio. Everything after pressing Publish (the publish window itself, the invitation list, what a tester sees) comes from Roblox's documentation only, because trying it means publishing, which needs the owner's decision and real accounts. If a step looks different on your screen, follow Roblox's wording.
-
-To update the game later: rebuild, open the new file, then **File → Publish** again and choose the existing experience.
-
-### Saving the Toy Book between visits (switched off)
-
-Out of the box nothing is saved: the Toy Book and the lifetime numbers last for one visit. The saving code exists and is tested against a pretend data store, but it has never run against Roblox's real storage, so it is off until you have seen it work. To try it in your private experience:
-
-1. Set `Config.SAVE_LIFETIME_STATS = true` in [src/shared/Config.luau](src/shared/Config.luau), rebuild and publish.
-2. Play a race, win a toy, leave, wait a minute, join again: the Toy Book should still show the toy. The server's first log line says `lifetime stats saved between visits` when saving is on, and gives the reason when it is not.
-3. Saving never switches on in a file that has not been published, so the local test sessions above are unaffected. To test saving from inside Studio you would open the published place (**File → Open from Roblox**) and switch on **File → Experience Settings → Security → Enable Studio Access to API Services**. Leave that off unless you are testing saving; Roblox warns against it for live games.
-
-The saved numbers never give race power: every race starts everyone at the same speed with no toys.
+Only the owner publishes. The steps, Roblox's current requirements and the live checks are in [PUBLISHING.md](PUBLISHING.md) and [RELEASE-CHECKLIST.md](RELEASE-CHECKLIST.md). The most important finding is at the top of PUBLISHING.md: making a game public does not by itself let young children's accounts open it.
 
 ## Changing how it plays
 
-Every number lives in [src/shared/Config.luau](src/shared/Config.luau): lives, time-out length, speeds, each reindeer's behaviour, toy chances and powers, countdown lengths. Switches worth knowing:
+Every number lives in [src/shared/Config.luau](src/shared/Config.luau): lives, time-out length, speeds, each reindeer's behaviour, toy chances and powers, countdown lengths. Worth knowing:
 
-- `Config.LEVELS` — the seven reindeer in the approved order, each with its speed, special move and region. Dasher and Prancer live in the village as friendly reindeer you can pet (the owner's decision); the nine-level switch of v0.5 is gone, because every level now has its own region.
-- `Config.RACE_TIME_LIMIT_SECONDS` — a race ends with "Time's up!" after this long (default 25 minutes; 0 = never). Nobody wins a race that runs out of time.
-- `Config.RACE_IDLE_RESTART_SECONDS` — a race that nobody is playing restarts after this long (default 5 minutes, with a 30-second warning; 0 = never).
-- `Config.SAVE_LIFETIME_STATS` — keep the Toy Book between visits (default off, see above).
-- `Config.PLAY_TOGETHER` — gather everybody who opens the game into one server (default on; it only does anything in the published game).
-- `Config.TOYS`, `Config.RARITIES`, `Config.TIER_CHANCES`, `Config.POWERS` — the 30 toys, how rare each kind is, what each colour of present can hold, and what the powers do. Adding a toy is one line here plus a shape in `src/shared/ToyModels.luau`.
-- `Config.STUDIO_SELF_TEST` — runs the rule tests when the *test* build starts in Studio and prints the result to the Output window.
+- `Config.LEVELS` — the seven reindeer in order, each with its speed, special move, region and `magic` (how long toy magic lasts on it). Dasher and Prancer live in the village as friendly reindeer you can pet.
+- `Config.TOYS`, `Config.RARITIES`, `Config.TIER_CHANCES`, `Config.POWERS` — the 30 toys, how rare each kind is, what each colour of present can hold, and what the powers do. Adding a toy is one line plus a shape in `src/shared/ToyModels.luau`.
+- `Config.MAGIC_PER_PRESENT` — how many power buttons may be pressed while carrying one present (2).
+- `Config.TROPHIES` — the trophies in the Toy Book (pictures only).
+- `Config.RACE_TIME_LIMIT_SECONDS`, `Config.RACE_IDLE_RESTART_SECONDS` — a race ends with "Time's up!" after 25 minutes; a race nobody is playing restarts after 5.
+- `Config.MOVE_…` — the movement checks (SECURITY.md says what each number trades off).
+- `Config.MUSIC_SOUND_ID` — empty plays the built-in music box; an asset id plays that track instead.
+- `Config.SAVE_LIFETIME_STATS` — keep the Toy Book and trophies between visits. **Off, and to stay off until verified live** (RELEASE-CHECKLIST.md, section 8).
 
 ## Running the tests
 
 ```
-python tools/studio_test.py unit      # rule tests (race rules, saving, gathering, test switch) + a difficulty table
-python tools/studio_test.py release   # the file you would publish: no test code in it, test controls do nothing
+python tools/studio_test.py unit      # rule tests (race rules, saving, test switch) + a difficulty table
+python tools/studio_test.py release   # the file you would publish: no test code, nothing unwanted, attacked by two clients
 python tools/studio_test.py play      # real session: 1 server + 2 clients play a whole game
 python tools/studio_test.py hud       # screen layout on the PC window and eleven other screen sizes
 python tools/studio_test.py crowd4    # real session with 4 clients: same-moment grabs and finishes, leavers, rematch
 python tools/studio_test.py crowd3    # the same with 3 clients
 python tools/studio_test.py soak      # 4 clients, five races in a row: leaks, performance, time limit, idle restart
+python tools/studio_test.py all       # all of the above, about an hour
+
+python tools/studio_test.py crowd6    # a full server: 6 clients
+python tools/studio_test.py soak6     # 6 clients, twelve races in a row
+python tools/studio_test.py rc        # release candidate: `all`, then crowd6 and soak6 (about two hours)
+
 python tools/studio_test.py levels    # one real client plays all seven levels (difficulty probe)
-python tools/studio_test.py all       # everything except levels, about an hour
+python tools/studio_test.py balance   # tuning table: pretend players with different bags of toys
 
 python tools/studio_test.py hud --device iphone_13,ipad_10th_generation   # screen check inside Studio's Device Simulator
-python tools/studio_test.py play --shots                                  # also save pictures of the test windows to build/shots/
+python tools/studio_test.py play --tight-streaming                        # each device holds only what is very close to it
+python tools/studio_test.py play --shots --plain-avatars                  # also save pictures of the test windows to build/shots/
 ```
 
-Each command rebuilds both files (the game, and a separate test build that is never published), starts its own Studio in the background, and closes it when done. A Studio window you already have open is left alone. Do not click inside the test windows while a test runs.
+Each command rebuilds both files (the game, and a separate test build that is never published), starts its own Studio in the background, and closes it when done. A Studio window you already have open is left alone. Run one at a time, and do not click inside the test windows while a test runs.
+
+Pictures saved with `--shots` show Studio's window, which includes the avatar of the account signed in to Studio. Use `--plain-avatars` and crop to the game view before sharing any of them.
 
 `--device` makes the test clients run inside Studio's Device Simulator. Studio remembers the simulator's device in one registry value (`HKCU\Software\Roblox\RobloxStudio\emulationDevices\preferredDeviceId`); the tool sets it for the run and puts it back exactly as it was afterwards.
 
@@ -106,19 +96,19 @@ Each command rebuilds both files (the game, and a separate test build that is ne
 
 | Path | What it is |
 | --- | --- |
-| `src/shared/Config.luau` | Every rule and balance number, the toys and the powers |
+| `src/shared/Config.luau` | Every rule and balance number, the toys, powers and trophies |
 | `src/shared/Regions.luau` | The seven regions as data: walls, gaps, hiding places, ground, where presents can be |
 | `src/shared/Layout.luau`, `src/shared/Nav.luau` | Turns that data into places in the world, and the path-finding grid the reindeer use |
 | `src/server/RaceCore.luau` | The rules of the game. No Roblox calls, so it can be tested with a fake clock |
-| `src/server/Main.server.luau` | Connects the rules to Roblox: players, prompts, the power buttons, movement, saving |
-| `src/server/PlayTogether.luau` | Gathers everybody into one server and names it |
+| `src/server/Main.server.luau` | Connects the rules to Roblox: players, prompts, the power buttons, movement |
+| `src/server/PlayerData.luau`, `src/server/Achievements.luau` | Toy Book numbers and trophies (cosmetic only; saving off by default) |
 | `src/server/World/`, `src/shared/ToyModels.luau` | Builds the village, workshops, regions, reindeer and toys from code |
-| `src/server/PlayerData.luau` | Toy Book and lifetime numbers (cosmetic only; saving off by default) |
-| `src/client/` | Screen display, reindeer animation, snow, sounds |
+| `src/client/` | Menu and screen display, settings, reindeer animation, snow and fireworks, sounds, music |
+| `src/first/` | The loading card shown while the game arrives |
 | `src/server/Tests/`, `src/client/Tests/`, `tools/studio/` | Automated tests. Folders named `Tests` are left out of the file you play and publish |
 | `tools/build_place.py` | Builds the Studio place file from `src/` (`--with-tests` builds the test file) |
 | `tools/studio_test.py` | Runs the automated tests in Studio |
-| `QUICKSTART.md`, `docs/` | The parent's one-page guide and its pictures |
+| `release/` | Words and pictures for the game's Roblox page |
 | `default.project.json` | The place layout, in Rojo's format |
 
 ### Rojo
@@ -127,4 +117,4 @@ Each command rebuilds both files (the game, and a separate test build that is ne
 
 ## Rules for contributors
 
-This repository is public. Never commit personal names, photos, credentials, private notes or any real child's information. No third-party scripts, paid assets, monetization or public publishing without the owner's approval.
+This repository is public. Never commit personal names, photos, credentials, private notes or any real child's information. No third-party scripts, paid assets, monetization or publishing without the owner's approval.

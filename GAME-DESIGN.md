@@ -1,33 +1,42 @@
-# Reindeer Run — game design v0.6 "Multiplayer & Fun"
+# Reindeer Run — game design v1.0
 
 ## Approved rules (unchanged)
-Competitive multiplayer race. First to complete all seven levels wins: Comet, Cupid, Donner, Vixen, Rudolph, Blitzen, Dancer. Reindeer are recognizable regular four-legged animals, sleeping beside presents. Picking up a present wakes the reindeer, which chases the carrier. Escape beyond its reach, return to your own base and open the present to reveal a magical toy. One successful present escape per level unlocks the next reindeer. No stealing from players or their bases. Getting caught costs the carried present and one of three lives; after the third catch, sit out for ten seconds then return to play. Players and Comet begin relatively slow, with Comet slower. Common, rare, epic and other toy rarities grant magical powers. Equal starting abilities every race. Dasher and Prancer are friendly village reindeer. No monetization, no paid loot boxes, no permanent competitive advantages.
+Competitive multiplayer race. First to complete all seven levels wins: Comet, Cupid, Donner, Vixen, Nova, Blitzen, Dancer. (The designers' fifth reindeer was Rudolph. For the public game the name and look are original, because Rudolph is a protected character: see PUBLISHING.md, "Names and characters". Her place in the race and her behaviour are unchanged.) Reindeer are recognizable regular four-legged animals, sleeping beside presents. Picking up a present wakes the reindeer, which chases the carrier. Escape beyond its reach, return to your own base and open the present to reveal a magical toy. One successful present escape per level unlocks the next reindeer. No stealing from players or their bases. Getting caught costs the carried present and one of three lives; after the third catch, sit out for ten seconds then return to play. Players and Comet begin relatively slow, with Comet slower. Common, rare, epic and other toy rarities grant magical powers. Equal starting abilities every race. Dasher and Prancer are friendly village reindeer. No monetization, no paid loot boxes, no permanent competitive advantages.
 
 Everything below is a developer choice made to turn those rules into a game. All numbers are provisional and live in `src/shared/Config.luau`.
 
-## What the first family playtest said, and what v0.6 does about it
+## What changed for the public release (v1.0)
 
-| The family said | What changed |
+The owner decided to release publicly rather than wait for another private playtest. The rules above are untouched. These are the developer's decisions for a game that strangers can join:
+
+| Need | Decision |
 | --- | --- |
-| "Players joined but ended up in separate worlds instead of racing together" | One shared, open world; a late joiner joins the race that is running; servers gather players into one; a "sleigh name" on every screen shows whether you are in the same game. See "Playing together". |
-| Finding and entering the Travel Gate was confusing | There are no gates. You walk out of the village into the reindeer's home. An arrow on the screen, an arrow over the goal and a trail of sparkles on the ground always show where to go next. |
-| The world is too small | The racing ground is about two and a half times larger: seven regions round one village, each with its own look, walls, shortcuts and hiding places. |
-| Not enough presents | 14 places for presents in every region, 9 out at any time, in different places every race; when one is opened a new one appears somewhere else. |
-| The same toys too often | 30 toys in five rarities; toys you have not found this visit come first. |
-| Too easy | From the second level on the reindeer naps in the middle of its presents, finds its way round walls, gallops to catch up, and has its own special move. |
-| Should be more enjoyable and social | Toy powers you use with a button (Zoom, Dash, Decoy, Snow Flurry), friends' names over their heads wherever they are, everyone in the same places. |
+| Public multiplayer | Roblox's own matchmaking, friend invitations and private servers. The v0.6 system that moved everybody into the oldest server is removed: it would have moved strangers about and interrupted races. Each server runs its own race. |
+| A way in | A main menu (Play Now, Play With Friends, How to play, Controls, Settings) over the live game. The race never waits for it. |
+| First-time players | The objective bar counts the four steps of the first present and words them for the device in hand; one-time tips at the first catch and the first power. |
+| Rare toys must not decide the race | Magic sparks (two button presses per present carried), a one-charge shield that uses a spark, lower speed cap, later reindeer shake magic off sooner, and a new single Mythic power in place of the old bundle. See "Powers". |
+| Cheating | A movement check for every racer, not only carriers, in two parts (jumps, and lasting pace). See SECURITY.md. |
+| Phones | The world is streamed to each device; a "Fewer effects" setting that also switches itself on. |
+| Coming back | Trophies and a saved Toy Book: written, tested against a pretend store, and switched off until verified live. |
+| Names | Level five is Nova. |
 
-Whether these changes make the game fun is something only the second family playtest can say. The automated tests check that the rules hold; they do not check enjoyment.
+Earlier decisions (one open world without gates, the village as the safe place, late joiners join the running race, 30 toys in five rarities, six racers) stand. What the first family playtest said, and how v0.6 answered it, is in the history of this file at tag `v0.6`.
+
+Automated tests check that the rules hold. They do not check that the game is fun.
 
 ## Playing together
 
-- **One world.** Everybody is in the same village and walks to the same regions. In v0.5 each level was a separate far-away paddock reached by a gate, and anyone who joined during a race waited alone in the village: two ways of feeling "in separate worlds" even on the same server.
-- **Join the race that is running.** A player who arrives during a race starts at level one straight away, if a workshop is free (six workshops). A solo practice run becomes a real race, with a short countdown, when a second player arrives. If all six workshops are taken, the newcomer is first in line for the next race.
-- **Come back.** A player who drops out and returns during the same race carries on where they were (level, toys, hearts). Leaving while carrying a present costs what a catch costs, so leaving is never a way round a penalty.
-- **Gathering into one server** (`PLAY_TOGETHER`). On Roblox's own servers, if a second server of the game starts while the first still has room, the newer server sends its players to the older one. It is switched off automatically in Studio and in private servers, moves nobody more than twice, and gives up quietly if Roblox refuses. **This has only been tested against a pretend Roblox**; the owner's test in the published game is the first real one (steps in QUICKSTART.md).
-- **"Are we in the same game?"** Every server has a short name such as `HOLLY-42`, shown under the standings on every screen and in the Help panel. Same name on every screen means the same server. The server also writes one line to its log whenever somebody joins, leaves or a race starts.
-- **Seeing each other.** Every player has a name tag that can be seen from far away and through scenery, with their workshop colour, level and hearts during a race. The standings list everyone here, racing or waiting.
-- **Starting together.** One countdown, the same on every screen; everybody starts at their own workshop at the same moment; rematches start by themselves.
+- **Roblox decides who is in a server.** Pressing Play on the game's page puts a player into a server with room, as in any Roblox game. A server holds six (the owner sets "Maximum Visitor Count" to 6; see PUBLISHING.md). When a server is full Roblox starts another, and the two never interact.
+- **Play With Friends** opens Roblox's own invitation window (`SocialService:PromptGameInvite`), offered only when Roblox says this account may send invitations. A friend who accepts arrives in the inviter's server. Friends can also join from Roblox's Friends list. All age, privacy and parental settings are Roblox's and are not worked round.
+- **Private servers**, free, when the owner allows them: a server for one family. The session label says "Private".
+- **One world, one race per server.** Everybody is in the same village and walks to the same regions. One countdown, the same on every screen; rematches start by themselves.
+- **Join the race that is running.** A player who arrives during a race starts at level one straight away at a free workshop. A solo practice run becomes a real race, with a short countdown, when a second player arrives.
+- **Come back.** A player who drops out and returns to the same server during the same race carries on where they were (level, toys, hearts). Leaving while carrying a present costs what a catch costs.
+- **Who is here.** The standings list everyone in the server, racing or waiting, with friends marked 🤝. Every player has a name tag visible from far away. A short server name ("sleigh name", such as `HOLLY-42`) under the standings and on the menu lets two people check they are in the same game.
+- **States.** Waiting (an empty server), countdown (everybody in the village: this is the lobby), racing, results with the winner and standings, and the next countdown (the rematch, equal again). The menu's status line and the banner at the top say which one it is and how long is left.
+- **The server log** gets one line whenever somebody joins or leaves or a race starts: numbers only, no names.
+
+**None of this has run on Roblox's servers yet.** Studio has one server. RELEASE-CHECKLIST.md lists the live checks.
 
 ## The world
 
@@ -39,17 +48,17 @@ A round world. The **village** is in the middle: the big tree, the winners' podi
 | 2 | Cupid | Candy Cane Lane | A gingerbread village: streets and alleys between houses, a fountain. She naps in the village square. |
 | 3 | Donner | Thunder Ridge | A mountain path that zig-zags between rock walls, with a peak. He sleeps on the middle ledge. |
 | 4 | Vixen | Mischief Woods | Thick woods, hollow logs, a great tree, the most hiding places. She dozes in the clearing. |
-| 5 | Rudolph | Red-Nose Hollow | A cave with two mouths, pillars and glowing crystals. |
+| 5 | Nova | Glimmer Hollow | A cave with two mouths, pillars and glowing crystals. |
 | 6 | Blitzen | Lightning Lake | A frozen lake: open water to go round, bridges, smooth ice, a lighthouse. He sleeps on the island. |
 | 7 | Dancer | Starlight Stage | Curtains, giant presents, bright lights, a bandstand. She rests centre stage. |
 
 - **No gates, no loading.** You walk from your workshop along the ring road and through an archway with the reindeer's name and number. During a race only *your* next reindeer's name floats above its archway.
 - **Ways through.** Walls have wide openings that everybody (and the reindeer) can use, and narrow crawl-throughs marked with a green lamp that only players fit through: a shortcut the reindeer has to go round.
-- **Hiding places.** Step into one while the reindeer is not close and has not seen you go in, and it loses you: it looks about, then walks home. Stay too long and it sniffs you out (Rudolph almost at once).
+- **Hiding places.** Step into one while the reindeer is not close and has not seen you go in, and it loses you: it looks about, then walks home. Stay too long and it sniffs you out (Nova almost at once).
 - **Ground.** Deep snow slows you; smooth ice speeds you up.
 - **Getting home.** You are safe the moment you are inside the village circle, anywhere along its edge. Nobody is teleported: you carry the present to your own toy chest yourself.
 - **Caught.** You pop back to the edge of the village right beside that region, ready to try again. Only the third catch (the time-out) sends you to your workshop.
-- **Size.** Racing ground about 159,000 square studs against 63,000 in v0.5; the whole world reaches about 250 studs from the tree. Everything is built by code from simple shapes; streaming is off (see TESTING.md for the part count and frame rates measured).
+- **Size.** Racing ground about 159,000 square studs against 63,000 in v0.5; the whole world reaches about 250 studs from the tree. Everything is built by code from simple shapes. The world is streamed: a device holds what is within about 384 studs of its player (never less than 96), and Roblox pauses a player briefly rather than let them walk into a part of the world that has not arrived. Characters are always sent everywhere; each reindeer arrives whole or not at all. See TESTING.md for what was measured.
 
 ## Presents
 
@@ -83,17 +92,31 @@ A toy gives one or more powers. Powers last for the current race only: every rac
 
 | Power | How | What it does (level 1 → top) |
 | --- | --- | --- |
-| ⚡ Zoom | button | Much faster for 2 → 2.8 s; rests 18 → 14 s |
+| ⚡ Zoom | button | Faster by 5 → 7 for 2 → 2.8 s; rests 18 → 14 s |
 | 💨 Dash | button | A burst forward for about a third of a second; rests 14 → 10 s |
-| 🎭 Decoy | button | Drops a decoy the reindeer chases instead of you for 3 → 5 s; rests 40 → 28 s. Only while you are being chased |
+| 🎭 Decoy | button | Drops a decoy the reindeer chases instead of you for 2.5 → 4 s; rests 40 → 28 s. Only while you are being chased |
 | ❄ Snow Flurry | button | Slows your level's reindeer to half speed or less for 2.5 → 3.5 s; rests 36 → 26 s |
-| 🛡 Lucky Shield | by itself | Blocks one catch (two at top level); comes back when you open a present |
-| 👟 Swift | by itself | A little faster while carrying, up to +1.5 |
+| 🎵 Lullaby | button | **Mythic only.** Sings the reindeer chasing you back to sleep for 3.5 s; rests 50 s. Only while you carry a present and it is awake and after you |
+| 🛡 Lucky Shield | by itself | Blocks one catch, using one magic spark; comes back when you open a present. One charge at most |
+| 👟 Swift | by itself | A little faster while carrying: +0.25 → +1.0 |
 | 🤫 Head Start | by itself | The reindeer takes longer to wake, up to +0.95 s |
 | 🛷 Trail Boots | by itself | Faster whenever you are not carrying a present |
+| ✨ Extra Spark | by itself | **Legendary.** One more magic spark per present |
 | ❤ Warm Heart | at once | Gives back a lost heart |
 
-Button powers appear as big buttons at the bottom of the screen (number keys 1–4 on a keyboard) and show a countdown while they rest.
+Button powers appear as big buttons at the bottom of the screen (number keys 1–5 on a keyboard) and show a countdown while they rest.
+
+### Keeping rare toys from deciding the race
+
+With the v0.6 powers a lucky bag made every level automatic: in the first balance table of this work, a pretend beginner with three Epic toys brought home 21 of 21 green presents and 15 of 15 red ones on every level. v1.0 bounds what toys can add up to:
+
+- **Magic sparks.** While you carry a present you may press power buttons twice (three times with Santa's Sleigh Bell). Sparks come back with the next present. Buttons pressed with nothing in hand are free, except that a Zoom or Dash pressed just before a grab and still running counts as a press for that present. More toys give more *choice* of what to press, not more presses.
+- **The Lucky Shield** holds one charge and uses a spark when it blocks, so it competes with your buttons instead of adding to them.
+- **Later reindeer shake magic off sooner.** Decoy, Snow Flurry, Lullaby and the dizziness after a shield last 90% as long on Vixen, 80% on Nova, 65% on Blitzen and 55% on Dancer.
+- **Speed cap.** All Swift toys together add at most 1.0 to a carrier's 12 (it was 1.5).
+- **The Mythic toy** used to give Zoom, Dash, Decoy, Flurry and a shield at once. It now gives one thing nothing else gives: Lullaby.
+
+The same table after these changes is in TESTING.md. In short: the weakest bag still completes every level; the luckiest bag makes the early levels easy and leaves the last three a real chase.
 
 ## The reindeer
 
@@ -104,7 +127,7 @@ Reindeer speeds still rise from 10 to 13.5 as approved; a player carrying a pres
 - **Cupid** hops: she stops, a ring appears on the ground, and she pounces into it. Leave the ring.
 - **Donner** stomps, then charges down a glowing lane. Step aside.
 - **Vixen** runs to where you are going, not where you are, and pounces.
-- **Rudolph** notices you from far away, charges from further, and sniffs out a hiding player quickly.
+- **Nova** notices you from far away, charges from further, and sniffs out a hiding player quickly. Her antlers glow.
 - **Blitzen** charges twice in a row.
 - **Dancer** weaves as she chases and both pounces and charges.
 
@@ -117,30 +140,42 @@ Every special move is announced: the reindeer stops for about a second, the grou
 ## Lives, time-out and fair play
 
 - Three hearts. A catch costs the carried present and one heart. The third catch is a 10-second sit-out at the workshop, then three hearts again; level, toys and powers are kept.
-- Counted as a catch, so nobody can dodge a penalty: resetting or dying while carrying, leaving the region any way except into the village, moving impossibly fast (teleport cheats), leaving the game while carrying. Standing on top of scenery is no escape: the reindeer reaches you there.
-- The server decides everything. A player's device sends only two kinds of thing: Roblox's built-in prompt presses (grab, open), and "I pressed this power button". The server checks distance, ownership, whether you have that power and whether it has rested, every time.
+- Counted as a catch, so nobody can dodge a penalty: resetting or dying while carrying, leaving the region any way except into the village, moving faster than your legs allow while carrying, leaving the game while carrying. Standing on top of scenery is no escape: the reindeer reaches you there.
+- Moving impossibly with nothing in hand costs nothing: you are put back where you were a moment ago ("Whoa, too fast!").
+- Resetting your character with a present that is already safe keeps the present and brings you back where you were in the village, not to your workshop: the walk home is part of the race.
+- A race that had opponents counts as a race (and a win) for whoever finishes it, even if everyone else has left by then. A run that was solo from start to finish is practice.
+- The server decides everything. A player's device sends only two kinds of thing: Roblox's built-in prompt presses (grab, open), and "I pressed this power button". The server checks distance, ownership, whether you have that power, whether it has rested and whether you have a spark, every time. SECURITY.md has the full review.
 - A race ends after 25 minutes with "Time's up!" and no winner (only finishing level seven wins). A race nobody is playing restarts after five minutes.
 
 ## Screen and controls
 
 Made for children who do not read much yet.
 
-- **What to do next** is one short line at the bottom ("Follow the arrow to COMET!", "Sneak up and GRAB a present!", "RUN back to the village!", "SAFE! Open it at YOUR toy chest!") with an arrow beside it that turns to point the way.
+- **Main menu** on arrival: Play Now, Play With Friends, How to play, Controls, Settings, with the race's state and the server's name. A loading card covers the first seconds.
+- **What to do next** is one short line at the bottom ("Follow the arrow to COMET!", "Sneak up and GRAB a present!", "RUN back to the village!", "SAFE! Open it at YOUR toy chest!") with an arrow beside it that turns to point the way. During a player's first present it also counts the steps, 1/4 to 4/4.
 - In the world: a bouncing arrow over the goal ("THIS WAY!", "GRAB!", "SAFE HERE!", "OPEN HERE!") and a trail of sparkles along the ground leading to it.
-- Hearts and power buttons sit together at the bottom centre. Warnings appear large under the level banner.
-- The first visit shows a four-picture card (present, reindeer, toy chest, trophy). The same four steps are on a board at every workshop.
+- Hearts, sparks (✨2) and power buttons sit together at the bottom centre. Warnings appear large under the level banner.
+- **Toy Book**: all 30 toys with their powers, and twelve trophies. A collection only.
+- **Settings**: Music, Sounds, Fewer effects. For this visit, on this device; they change nothing about the race. Fewer effects (less snow and sparkle, no confetti, flashing or spinning, no shadows or bloom) switches itself on when the frame rate stays under 22 for twenty seconds.
 - Nothing of ours is on the left (Roblox's chat and thumbstick) or the bottom right (jump button).
-- One prompt button does grabbing and opening (E on a keyboard, tap on a touch screen).
+- One prompt button does grabbing and opening (E on a keyboard, tap on a touch screen, X on a gamepad).
+- When somebody wins: their name large on every screen, confetti, and fireworks over the village.
 
-## Not built yet
+## Trophies and the Toy Book
 
-- Uploaded art, music or richer sounds (sounds are jingles made from Roblox's built-in effects).
-- A real-device check of anything (the owner's second playtest is the first).
-- Private-server or friend-invite buttons inside the game: Roblox's own "Join friend" and the early-tester link are used instead.
-- Saving the Toy Book between visits is written but switched off (`SAVE_LIFETIME_STATS = false`) until the owner has verified it in the published game.
+Cosmetic only. Twelve trophies (`Config.TROPHIES`), each "a number the server counted reached a value": first present, 50 presents, a gold present, 25 escapes, all seven levels, finishing without being caught, staying to the end of a race, a win, ten wins, ten different toys, a Mythic toy, every toy. The server awards them; a device cannot claim one. They give no speed, hearts, powers or toys, and a test fails if a trophy is ever given any field other than a picture, a name, a sentence and a target.
+
+Saving these between visits is written and switched off (`SAVE_LIFETIME_STATS = false`). With saving off they last for the visit.
+
+## Not built
+
+- Uploaded art or recorded music. Sounds are jingles made from Roblox's built-in effects and the music is a music box of old tunes played on one of them. Nobody has listened to either yet.
+- Gamepad buttons for the powers.
+- Roblox badges (they are created on the Creator Hub by the owner; the trophies are inside the game).
+- Anything to buy.
 
 ## Milestones
 
-RR01–RR03 (playable race, seven levels, art and animation) and the family-playtest readiness work are done. RR04: first family playtest done by the owner; **v0.6 answers its feedback and is ready for the second playtest**, which needs the owner (see TESTING.md, "Second family playtest"). RR05: adult approval before any release. No monetization, paid models, public publishing or real personal information.
+RR01–RR03 (playable race, seven levels, art and animation), family-playtest readiness and v0.6 are done. **v1.0 release candidate 1** is this document. It has passed the automated and simulator checks; it has not run on Roblox's servers or been played by people. Publishing, payments, account settings and merging are the owner's (RELEASE-CHECKLIST.md, PUBLISHING.md).
 
-`v0.5-alpha` (git tag) is the version the first playtest used; it is kept as a rollback point.
+Rollback points: tags `v0.5-alpha` and `v0.6` (private testing only: do not make those public).

@@ -1,0 +1,142 @@
+# Reindeer Run 1.0 — release checklist
+
+For the owner. Work down the page. Each line says what kind of evidence it is, because they are not equally strong:
+
+- **Automated** — tests run by the developer in Roblox Studio on one Windows PC: a real Studio server with two to six real Roblox clients, or the rule engine with a fake clock.
+- **Simulator** — the same, with the clients inside Studio's phone and tablet simulator. Real screen shapes and touch controls, but this PC's speed and network.
+- **Live** — the published game on Roblox's own servers and real devices. Only you can do these.
+- **People** — somebody playing. Only people can say whether it is fun or clear.
+
+**Where things stand (19 December 2026):** everything marked Automated and Simulator below has been done and passed. **Nothing marked Live or People has been done.** The game has never run on Roblox's servers in this version, never on a real phone, and nobody has played this version. It is a release candidate, not a finished release, until section 3 is ticked.
+
+## 1. Done by the developer
+
+All on one Windows 11 PC, Roblox Studio 0.751, 19 December 2026, on the code of this candidate.
+
+| Done | Kind | Result |
+| --- | --- | --- |
+| [x] Rule tests: 72 race rules, 24 saving and trophies, 4 test switch | Automated | 100 passed, 0 failed |
+| [x] The publish file: no test code, one reader of players' messages, none of the unwanted services, saving off, then attacked by two clients | Automated | 33 passed, 0 failed |
+| [x] Two clients, a whole game with menu, streaming, cheating attempts, rematch | Automated | 120 passed, 0 failed |
+| [x] Screen layout, 18 states on the PC window and eleven modelled screens | Automated | 20 passed, 0 failed |
+| [x] Three clients; four clients | Automated | 38 and 41 passed, 0 failed |
+| [x] **Six clients, a full server** | Automated | 43 passed, 0 failed |
+| [x] Four clients, five races in a row | Automated | 45 passed, 0 failed |
+| [x] **Six clients, twelve races in a row** (18 minutes, 246 catches, 190 resets while carrying, nothing leaked) | Automated | 75 passed, 0 failed |
+| [x] The two- and four-client games with only 110 studs of the world on each device | Automated | 120 and 41 passed, 0 failed |
+| [x] One client, all seven levels | Automated | 9 passed, 0 failed |
+| [x] Screen layout on five simulated phones and tablets | Simulator | all passed |
+| [x] Adversarial clients: teleporting, speed, forged and flooded messages, far-away prompts, jump-and-press, positions that are not numbers, refusing to be moved | Automated | in the rule tests, `play` and `release` above |
+| [x] Test code kept out of the publish file | Automated | checked by the build and by `release` |
+| [x] Built from a clean checkout | Automated | a fresh clone builds the same publish file, byte for byte |
+| [x] Security review, and a second independent read of the code with every finding fixed | Review | SECURITY.md |
+| [x] Roblox's current publishing rules researched | Research | PUBLISHING.md |
+| [ ] Two independent servers of the published game | Live | **not possible before publishing** (section 5) |
+| [ ] Anything on Roblox's servers or a real device | Live | **not done** (section 3) |
+| [ ] Anybody playing this version | People | **not done** (section 4) |
+
+What these runs do and do not show is set out in [TESTING.md](TESTING.md). The security review is [SECURITY.md](SECURITY.md).
+
+## 2. Before you publish
+
+- [ ] Read the pull request and this page.
+- [ ] **Account** (PUBLISHING.md, step 1): age check and creator verification done; 2-step verification on.
+- [ ] **Listen to the game.** Open `build/ReindeerRun.rbxlx` in Studio, press Play, and listen for two minutes: the music box, the grab jingle, the warning sound, a toy opening. Nobody has heard them. Every player can switch music and sounds off in Settings. If the music is not pleasant enough to ship, set `VOLUME = 0` near the top of `src/client/Music.luau` and rebuild, or put the id of a Creator Store track in `Config.MUSIC_SOUND_ID`.
+- [ ] **Title.** Search Roblox for the exact title (PUBLISHING.md, "Names and characters").
+- [ ] **Decide** about the Kids and Select fee only after step 3.13 below.
+
+## 3. Publish privately, then check it live
+
+Build and publish exactly as in PUBLISHING.md, step 2. Leave the audience on **Playtest**. You need two devices and two accounts for most of these; a phone or tablet should be one of them.
+
+| # | Check (Live) | How | What you should see |
+| --- | --- | --- | --- |
+| 3.1 | The server starts | On a PC, in the game, press **F9**, choose **Server** | A line `[ReindeerRun] v1.0.0-rc1 ready: 7 reindeer levels, 6 workshops, … this visit only - saving switched off in Config` and no red lines |
+| 3.2 | Server size is six | Main menu, bottom line | `… of 6 players`. If it says another number, set it (PUBLISHING.md, step 3) |
+| 3.3 | Menu and loading | Join on each device | A loading card, then the main menu with Play Now, Play With Friends, How to play, Controls, Settings. Nothing cut off on the phone |
+| 3.4 | Two players, one race | Both press Play | The same sleigh name under the standings on both screens; both in the standings; a countdown; a race. If the names differ, the second player uses the Roblox menu → Friends → Join |
+| 3.5 | Play With Friends | Press it on one device | Roblox's invite window opens; the friend gets the invitation, accepts, and arrives in the same sleigh. On an account that Roblox does not let send invitations, a note under the button says so and suggests joining from the Friends list: that is Roblox's setting doing its job |
+| 3.6 | Joining late | A third person joins mid-race | They race at once, from level 1, at their own workshop |
+| 3.7 | Leaving and returning | One player closes the game mid-race and rejoins within a minute | They carry on at the level, toys and hearts they had |
+| 3.8 | The world arrives in time | On the phone, walk from the village into each of the seven regions | No "gameplay paused" overlay for more than a moment; the reindeer and presents are there when you arrive; the arrow always points somewhere sensible |
+| 3.9 | Speed on a real phone | Roblox menu → Settings → turn on **Performance Stats** | Frame rate while running through a region. Below about 25: tell me the device and the number. Note whether "Fewer effects" switched itself on (Settings in the game menu) |
+| 3.10 | Touch controls | Play a level on the phone | Grab and Open buttons easy to hit; power buttons under the right thumb; nothing under the thumbstick, the jump button or the chat |
+| 3.11 | Movement checks are quiet | After two races, F9 → Server → the newest `[ReindeerRun] sleigh …` line | It ends `Too fast: 0/0`. Any other numbers mean the game thought an honest player ran too fast: tell me the numbers and what the connection was like |
+| 3.12 | Chat | Type in Roblox's chat on an account allowed to chat | Messages appear as in any Roblox game; a restricted account cannot chat |
+| 3.13 | A child's own account | PUBLISHING.md, step 6 (needs the game public, so do it after section 5) | Whether the child can open the game, with or without the parent's Allow |
+
+- [ ] All of 3.1 to 3.12 done. Anything that failed is written down with the device and the exact message.
+
+## 4. People
+
+Play at least two whole races with two or more people, one of them a child who has not seen the game. Watch without helping.
+
+- [ ] Did every player find the first reindeer, and their own toy chest, without being told?
+- [ ] Did the first-present steps (1/4 to 4/4 in the bar at the bottom) help or get in the way?
+- [ ] Did the children understand the power buttons and the sparks (two uses per present)?
+- [ ] Which reindeer was too easy or too hard? Was a warning ever too late to dodge?
+- [ ] Did anyone lose a heart in a way that felt unfair?
+- [ ] Did the winner feel they had earned it, or had a lucky toy decided it?
+- [ ] Was anything frightening, confusing or boring?
+- [ ] What do the designers think of Nova?
+
+Levels, powers and chances are all numbers in `src/shared/Config.luau`; tell me what was wrong and by how much.
+
+## 5. Go public
+
+Only when sections 3 and 4 are done and you are content.
+
+- [ ] Content-ratings questionnaire filled in truthfully; result is Minimal or Mild (PUBLISHING.md, step 4).
+- [ ] Icon, thumbnails, title and description uploaded from `release/` (PUBLISHING.md, "The listing").
+- [ ] Private servers allowed and free; server size still six.
+- [ ] Audience set to **Public**.
+- [ ] **3.13:** try a child's account.
+- [ ] **Independent servers (Live).** Create a free private server from the game's page and join it on one device while another device presses Play on the public game. Expected: two different sleigh names (the private one says `Private`), two separate races that do not affect each other, nobody moved from one to the other. This is the first time two servers of this game exist at once; it cannot be tested before the game is public.
+- [ ] **Full server (Live), when you have seven people:** the seventh is put in a new server by Roblox, with its own race. Until that has been seen, it is Roblox's documented behaviour, not something this game has shown.
+
+## 6. Updating the live game
+
+1. `git pull`, then `python tools/studio_test.py release` (three minutes) and `python tools/build_place.py`.
+2. Open `build/ReindeerRun.rbxlx` in Studio, **File → Publish** to the existing experience.
+3. Creator Hub → the experience → **Restart servers for updates** (running races finish on the old version otherwise; a restart ends them).
+4. Join and read the version at the bottom of the main menu.
+
+Never publish `build/ReindeerRun-test.rbxlx`. The build prints which file is which, and the `release` test checks the right one.
+
+## 7. Rolling back
+
+From quickest to slowest:
+
+1. **Take it private.** Creator Hub → Audience → **Playtest**, then **Shut down all servers**. Nobody outside your testers can join. Use this first if something is wrong for children.
+2. **Previous version.** Creator Hub → the experience → Places → the place → **Version history** → choose the version before the bad one → restore it, then restart servers.
+3. **From the repository.** `git checkout <tag>`, build, publish over the top, restart servers. Tags: `v1.0.0-rc1` (this candidate), `v0.6` and `v0.5-alpha` (the family test versions). **Do not make v0.6 or v0.5 public:** they contain the server-gathering system, which moves players between servers, and the Rudolph name. They are safe as private playtest versions only.
+
+While saving is off, no rollback can lose player data: there is none. Once saving is on, a rolled-back game will show but never write records made by a newer version (tested against the pretend store).
+
+## 8. Saving the Toy Book (after launch, not before)
+
+Saving stays off for launch. To verify it against Roblox's real storage without risking anyone's data:
+
+1. Publish the build to a **second, private** experience used only for this. In `Config.luau` set `SAVE_LIFETIME_STATS = true` for that build only (do not commit it).
+2. Play a race there, open two presents, leave. Server log on joining must say `lifetime stats saved between visits`.
+3. Creator Hub → that experience → **Data stores manager** → `ReindeerRunLifetimeV1` → key `u<your user id>`: counters for what you did, and `_v` = 2.
+4. Rejoin: the Toy Book shows the toys. Leave and rejoin within five seconds, three times: nothing lost, nothing doubled.
+5. While in a race, press **Shut down all servers** in the Creator Hub, rejoin: what you had earned up to that moment is there.
+6. Edit your record in the data stores manager: delete `_v`. Rejoin, earn something, leave: `_v` is back and your numbers are intact (an old record brought up to date).
+7. Set `_v` to 9. Rejoin: the Toy Book shows your numbers, the server log warns that the record is from a newer version, and after leaving the record is unchanged.
+8. Join the same account from two devices (Roblox will drop the first): nothing lost.
+9. Watch the server log for any line about the Toy Book not being loaded or saved.
+
+What this cannot show: storage failures and slow responses, which only the pretend store can stage (24 rule tests cover them). If steps 2 to 9 pass, switch saving on in the real game in its own update, and keep the log open for the first day. If any step fails, leave it off.
+
+## 9. Known limitations at release
+
+- Not yet run on Roblox's servers or on a real phone in this version, and not yet played by people (sections 3 and 4).
+- Young children's accounts may not be able to open a public game until Roblox's Kids and Select evaluation is passed, unless a parent's Allow works (PUBLISHING.md).
+- The Toy Book and trophies last for one visit until saving has been verified.
+- A modified client can gain a small speed advantage or walk through scenery (SECURITY.md, "What is not solved").
+- A connection that freezes for more than about two and a half seconds while a present is being carried costs the present and a heart, as if caught. Shorter freezes are forgiven.
+- The music and sounds are simple and have not been heard by a person.
+- Power buttons have no game-controller bindings; keyboard and touch only.
+- A seventh player in a server (only possible if server size is not six) waits for the next race.
+- A race that reaches its 25-minute limit has no winner.
