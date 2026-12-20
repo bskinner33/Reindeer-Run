@@ -100,7 +100,7 @@ local function snapshot()
 			end
 		end
 	end
-	local animated, deerCount, sleepingLow = 0, 0, 0
+	local animated, deerCount, sleepingLow, asleep = 0, 0, 0, 0
 	for _, model in ipairs(CollectionService:GetTagged("ReindeerRunDeer")) do
 		deerCount = deerCount + 1
 		local root = model:FindFirstChild("Root")
@@ -108,6 +108,9 @@ local function snapshot()
 		local joint = root and root:FindFirstChild("BodyJoint")
 		if joint and joint.Transform ~= CFrame.new() then
 			animated = animated + 1
+		end
+		if model:GetAttribute("Mode") == "sleep" then
+			asleep = asleep + 1
 		end
 		if root and body and model:GetAttribute("Mode") == "sleep" and body.Position.Y - root.Position.Y < 2.4 then
 			sleepingLow = sleepingLow + 1
@@ -199,6 +202,7 @@ local function snapshot()
 		deer = deerCount,
 		deerAnimated = animated,
 		deerSleepingLow = sleepingLow,
+		deerAsleep = asleep,
 		marker = player.PlayerGui:FindFirstChild("ReindeerRunMarker") and player.PlayerGui.ReindeerRunMarker.Enabled or false,
 		viewport = workspace.CurrentCamera and tostring(workspace.CurrentCamera.ViewportSize) or "",
 		scale = root and root:FindFirstChildOfClass("UIScale") and root:FindFirstChildOfClass("UIScale").Scale or nil,

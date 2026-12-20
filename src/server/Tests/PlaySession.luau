@@ -279,7 +279,24 @@ local function main(args)
 		local snap = snapshot(P1)
 		check("start: client sees the speed, lives and what to do", snap ~= nil and snap.walkSpeed == config.TRAVEL_SPEED and snap.livesAttr == 3 and snap.objectiveAttr == "GoToRegion", snap and (tostring(snap.walkSpeed) .. "/" .. tostring(snap.objectiveAttr)))
 		check("start: HUD shows level 1, and an arrow and a trail lead to the first reindeer", snap ~= nil and snap.banner ~= nil and string.find(snap.banner, "Level 1") ~= nil and snap.marker == true and snap.hasTarget == true and snap.trail == true and snap.objective ~= nil and string.find(snap.objective, "COMET") ~= nil, snap and (tostring(snap.banner) .. " / " .. tostring(snap.objective)))
-		check("start: all reindeer are animated on the client and asleep ones lie down", snap ~= nil and snap.deerAnimated == snap.deer and snap.deerSleepingLow >= levelCount, snap and (snap.deerAnimated .. "/" .. snap.deer .. " low " .. snap.deerSleepingLow))
+		if args.tightStreaming then
+			-- with little of the world loaded only the reindeer near the player exist on the
+			-- device, and those have only just arrived: give them a moment to lie down
+			local function fine(s)
+				-- (the two friendly village reindeer are counted among the animated ones; they are awake)
+				return s ~= nil and s.deerAsleep >= 1 and s.deerAnimated == s.deer and s.deerSleepingLow == s.deerAsleep
+			end
+			local deerSnap = snap
+			local deadline = os.clock() + 4
+			while not fine(deerSnap) and os.clock() < deadline do
+				task.wait(0.5)
+				deerSnap = snapshot(P1)
+			end
+			check("start: every reindeer loaded on the client is animated and asleep ones lie down (little of the world is loaded)", fine(deerSnap), deerSnap and (deerSnap.deerAnimated .. "/" .. deerSnap.deer .. " low " .. deerSnap.deerSleepingLow .. " of " .. tostring(deerSnap.deerAsleep)))
+			info(string.format("with little of the world loaded, %d of the %d sleeping reindeer are on the client at the workshop", deerSnap and deerSnap.deerAsleep or -1, levelCount))
+		else
+			check("start: all reindeer are animated on the client and asleep ones lie down", snap ~= nil and snap.deerAnimated == snap.deer and snap.deerSleepingLow >= levelCount, snap and (snap.deerAnimated .. "/" .. snap.deer .. " low " .. snap.deerSleepingLow))
+		end
 		check("start: HUD standings list both racers", snap ~= nil and snap.standingsRows == 2, snap and snap.standingsRows)
 		check("start: no power buttons yet (nobody has a toy)", snap ~= nil and snap.powerButtons == "" and (snap.powersAttr or "") == "", snap and snap.powerButtons)
 		info("client viewport " .. tostring(snap and snap.viewport) .. ", HUD scale " .. tostring(snap and snap.scale))
@@ -309,7 +326,7 @@ local function main(args)
 	check("travel: reindeer is asleep until a present is taken", deer1.mode == "sleep", deer1.mode)
 	do
 		local snap = snapshot(P1)
-		check("travel: the hint changes to 'grab a present' and the arrow points at one", snap ~= nil and snap.objectiveAttr == "GrabPresent" and snap.hasTarget == true and snap.presentsShown == perRegion, snap and (tostring(snap.objectiveAttr) .. " / " .. tostring(snap.presentsShown)))
+		check("travel: the hint changes to 'grab a present' and the arrow points at one", snap ~= nil and snap.objectiveAttr == "GrabPresent" and snap.hasTarget == true and (snap.presentsShown == perRegion or (args.tightStreaming == true and snap.presentsShown >= 1 and snap.presentsShown <= perRegion)), snap and (tostring(snap.objectiveAttr) .. " / " .. tostring(snap.presentsShown)))
 	end
 
 	-- 6. Competing for one present ---------------------------------------------------------

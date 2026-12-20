@@ -219,6 +219,9 @@ def main() -> int:
                 text = text.replace("realOnly = false", "realOnly = true" + extra)
             if args.plain_avatars:
                 text = text.replace("reindeerRunTest = true,", "reindeerRunTest = true,\n\tplainAvatars = true,", 1)
+            if args.tight_streaming:
+                # the session is told, because a device then holds only what is near its player
+                text = text.replace("reindeerRunTest = true,", "reindeerRunTest = true,\n\ttightStreaming = true,", 1)
             use = script
             if text != script.read_text(encoding="utf-8"):
                 use = BUILD / ("run-" + script_name)
