@@ -2,7 +2,9 @@
 	Reindeer Run - configuration.
 
 	APPROVED RULES (from GAME-DESIGN.md, do not change without the designers):
-	  * seven levels in this order: Comet, Cupid, Donner, Vixen, Rudolph, Blitzen, Dancer
+	  * seven levels in this order: Comet, Cupid, Donner, Vixen, Nova, Blitzen, Dancer
+	    (level five was "Rudolph" up to v0.6; that character is not free to use in
+	    a public game - see PUBLISHING.md, "Names and characters")
 	  * taking a present wakes the reindeer; escape and open it to go up one level
 	  * getting caught loses the carried present and one of three lives;
 	    third catch = ten second time-out, then three lives again
@@ -16,7 +18,7 @@
 
 local Config = {}
 
-Config.VERSION = "0.6.0-alpha"
+Config.VERSION = "1.0.0-rc1"
 
 -- Race rules ---------------------------------------------------------------
 Config.MAX_RACERS = 6 -- one workshop each; more players than this wait for a turn
@@ -33,14 +35,9 @@ Config.RESULTS_SECONDS = 15
 -- connection dropped and who comes back during the same race carries on where
 -- they were. false = newcomers wait for the next race, as in v0.5.
 Config.LATE_JOIN = true
--- Roblox normally puts a family in one server, but does not promise it. With
--- this on, a newer server sends its players to the oldest server that has
--- players (see server/PlayTogether). Only on Roblox's own servers, never in
--- Studio or in private servers.
-Config.PLAY_TOGETHER = true
-Config.PLAY_TOGETHER_FIRST_LOOK_SECONDS = 4 -- after a player joins
-Config.PLAY_TOGETHER_LOOK_SECONDS = 15 -- afterwards
-Config.PLAY_TOGETHER_MEMORY_NAME = "ReindeerRunServersV1"
+-- Which server somebody lands in is decided by Roblox alone (its normal
+-- matchmaking, "Join friend", invitations and private servers). The game never
+-- moves anybody between servers.
 
 -- Races that never finish (developer decisions, provisional numbers) -------------
 -- A race ends by itself after this long. Nobody wins a race that runs out of
@@ -57,7 +54,7 @@ Config.IDLE_MOVE_STUDS = 4 -- how far a racer must walk to count as playing
 
 -- Player stats (identical for everybody at the start of every round) --------
 Config.BASE_SPEED = 12
-Config.MAX_SPEED = 13.5 -- running speed with every "Swift" toy (without a Zoom or Dash)
+Config.MAX_SPEED = 13.0 -- running speed with every "Swift" toy (without a Zoom or Dash)
 Config.LOBBY_SPEED = 18 -- walking around outside a race
 Config.TRAVEL_SPEED = 16 -- racers walk faster while they carry nothing they could lose
 Config.BASE_GRACE = 0.65 -- seconds of head start before the reindeer may chase
@@ -74,8 +71,8 @@ Config.HIDE_RADIUS = 4.5 -- size of a hiding place
 Config.HIDE_MIN_DISTANCE = 11 -- hiding only works if the reindeer is further away than this when you duck in
 Config.SEARCH_SECONDS = 3.5 -- how long a reindeer looks around after losing you, before it walks home
 Config.DECOY_POP_RADIUS = 4 -- a reindeer this close to a decoy pops it
-Config.DECOY_CONFUSED_SECONDS = 1.6
-Config.SHIELD_DIZZY_SECONDS = 2.6
+Config.DECOY_CONFUSED_SECONDS = 1.2 -- times the reindeer's `magic`
+Config.SHIELD_DIZZY_SECONDS = 1.6 -- times the reindeer's `magic`
 Config.NAV_CELL = 3 -- size of one square of the reindeer's map of its region, in studs
 
 -- Ground that changes how fast PLAYERS run (reindeer are not affected)
@@ -86,12 +83,29 @@ Config.SLIDE_FACTOR = 1.22 -- smooth ice
 Config.PROMPT_DISTANCE = 10 -- ProximityPrompt.MaxActivationDistance
 Config.INTERACT_RANGE = 15 -- server tolerance (prompt distance + lag allowance)
 
--- Anti-teleport "movement budget" while carrying an unsecured present. A
--- carrier may move at most speed * MOVE_SPEED_TOLERANCE + MOVE_SPEED_SLACK studs
--- per second, with MOVE_BUDGET_STUDS of burst allowance for lag spikes.
+-- Anti-teleport "movement budget" for every racer. A racer may move at most
+-- speed * MOVE_SPEED_TOLERANCE + MOVE_SPEED_SLACK studs per second, with a burst
+-- allowance for lag spikes. Going over it while carrying an unsecured present
+-- counts as a catch; with nothing in hand the racer is simply put back where
+-- they were a moment ago (nobody loses a heart to a bad connection).
 Config.MOVE_SPEED_TOLERANCE = 1.35
 Config.MOVE_SPEED_SLACK = 2
-Config.MOVE_BUDGET_STUDS = 30
+Config.MOVE_BUDGET_STUDS = 30 -- burst while carrying an unsecured present
+Config.MOVE_BUDGET_FREE_STUDS = 60 -- burst with nothing to lose (kinder to slow phones)
+Config.MOVE_ANCHOR_SECONDS = 1.5 -- how often "where they were a moment ago" is noted
+-- The budget above has to be generous, because a bad connection delivers a
+-- player's steps in lumps. On its own it would let a modified client run about
+-- half as fast again for ever. So there is a second, patient check: over any
+-- MOVE_PACE_SECONDS a racer cannot have covered more ground than their legs
+-- allow. A connection can delay steps but cannot add any, so this one can be
+-- strict. The count starts afresh at every grab, so over a whole run home a
+-- carrier gains at most 8% plus MOVE_PACE_SLACK studs (about 16 studs on a
+-- six-second run, where the budget alone allowed about 65). Same consequences
+-- as above.
+Config.MOVE_PACE_SECONDS = 8
+Config.MOVE_PACE_TOLERANCE = 1.08
+Config.MOVE_PACE_SLACK = 10 -- studs: steps taken just before the window that arrive inside it
+Config.MOVE_PACE_LAG = 0.6 -- seconds a change of speed (a Zoom ending) may take to reach a device
 Config.TELEPORT_ARRIVE_RADIUS = 16
 Config.TELEPORT_SETTLE_SECONDS = 0.35
 Config.TELEPORT_RETRY_SECONDS = 1
@@ -114,6 +128,31 @@ Config.SAVE_RETRIES = 3 -- tries for loading, and for the last save when leaving
 Config.SAVE_RETRY_SECONDS = 2 -- pause before the 2nd try; doubled before the 3rd
 Config.SHUTDOWN_SAVE_SECONDS = 20 -- how long a closing server waits for saves (Roblox allows 30)
 
+-- Trophies. Cosmetic only (server/Achievements). `stat` is a lifetime number
+-- counted by the rule engine; the trophy is earned when it reaches `at`.
+-- "ToysFound", "MythicsFound" and "AllToys" are worked out from the Toy Book.
+Config.TROPHIES = {
+	{ key = "FirstPresent", icon = "🎁", name = "First Present", text = "Open a present.", stat = "PresentsOpened", at = 1 },
+	{ key = "Presents50", icon = "🎄", name = "Present Pro", text = "Open 50 presents.", stat = "PresentsOpened", at = 50 },
+	{ key = "Gold", icon = "⭐", name = "Gold Rush", text = "Open a gold present.", stat = "GoldOpened", at = 1 },
+	{ key = "Escapes25", icon = "🦌", name = "Escape Artist", text = "Escape 25 times.", stat = "Escapes", at = 25 },
+	{ key = "AllSeven", icon = "🌟", name = "Seven Reindeer", text = "Finish all 7 levels.", stat = "Finishes", at = 1 },
+	{ key = "CleanWin", icon = "💨", name = "Never Caught", text = "Finish without being caught.", stat = "CleanFinishes", at = 1 },
+	{ key = "FirstRace", icon = "🏁", name = "Racer", text = "Stay to the end of a race.", stat = "RacesPlayed", at = 1 },
+	{ key = "FirstWin", icon = "🏆", name = "Champion", text = "Win a race.", stat = "Wins", at = 1 },
+	{ key = "Wins10", icon = "👑", name = "Sleigh Legend", text = "Win 10 races.", stat = "Wins", at = 10 },
+	{ key = "Toys10", icon = "🧸", name = "Toy Collector", text = "Find 10 different toys.", stat = "ToysFound", at = 10 },
+	{ key = "Mythic", icon = "✨", name = "Mythic!", text = "Find a Mythic toy.", stat = "MythicsFound", at = 1 },
+	{ key = "AllToys", icon = "📖", name = "Full Toy Book", text = "Find every toy.", stat = "AllToys", at = 1 },
+}
+
+-- Music -----------------------------------------------------------------------
+-- Empty: old Christmas tunes that belong to everybody are played like a music
+-- box on a sound that ships inside Roblox (see client/Music). To use a finished
+-- track instead, for example a free licensed one from Roblox's Creator Store,
+-- put its id here: "rbxassetid://1234567890".
+Config.MUSIC_SOUND_ID = ""
+
 -- Levels ---------------------------------------------------------------------
 -- speed   : chase speed close to you, in studs/second (approved range 10 - 13.5)
 -- gallop  : speed while it is still far away and catching up (it slows to `speed`
@@ -134,6 +173,9 @@ Config.SHUTDOWN_SAVE_SECONDS = 20 -- how long a closing server waits for saves (
 --           `air` seconds later; anybody carrying a present inside `radius` of
 --           the landing spot is caught. Leave the ring to dodge.
 -- sway    : optional zig-zag "dance" while chasing (angle in radians, freq in Hz)
+-- magic   : 0..1, how long toy magic works on this reindeer (decoys, snow flurries
+--           and lullabies last seconds * magic). The later reindeer shake magic
+--           off sooner, so toys help there but never do the running for you.
 Config.LEVELS = {
 	{
 		name = "Comet",
@@ -187,12 +229,13 @@ Config.LEVELS = {
 		cutoff = 0.45,
 		notice = 36,
 		hide = 7,
+		magic = 0.9,
 		leap = { range = 18, windup = 0.95, air = 0.5, radius = 5.5, recover = 1.7, cooldown = 4.6 },
 	},
 	{
-		name = "Rudolph",
-		place = "Red-Nose Hollow",
-		blurb = "His glowing nose finds you, even hiding.",
+		name = "Nova",
+		place = "Glimmer Hollow",
+		blurb = "Her glowing antlers find you, even hiding.",
 		theme = "hollow",
 		depth = 160,
 		speed = 12.0,
@@ -200,6 +243,7 @@ Config.LEVELS = {
 		lead = 0.5,
 		notice = 70,
 		hide = 2.5,
+		magic = 0.8,
 		charge = { range = 26, windup = 0.9, speed = 38, duration = 1.25, recover = 1.7, cooldown = 4.2 },
 	},
 	{
@@ -213,6 +257,7 @@ Config.LEVELS = {
 		lead = 0.6,
 		notice = 40,
 		hide = 5,
+		magic = 0.65,
 		charge = { range = 21, windup = 0.95, speed = 36, duration = 1.2, recover = 1.6, cooldown = 4.6, again = { pause = 0.5, windup = 0.8 } },
 	},
 	{
@@ -226,6 +271,7 @@ Config.LEVELS = {
 		lead = 0.6,
 		notice = 44,
 		hide = 4,
+		magic = 0.55,
 		charge = { range = 22, windup = 0.8, speed = 40, duration = 1.2, recover = 1.3, cooldown = 3.8 },
 		leap = { range = 20, windup = 0.85, air = 0.5, radius = 6, recover = 1.4, cooldown = 3.8 },
 		sway = { angle = 0.45, freq = 0.9 },
@@ -275,7 +321,18 @@ Config.TIER_CHANCES = {
 -- "button" powers are used with an on-screen button and then need a rest.
 -- Every power lasts for the current race only, and none of them can touch
 -- another player: they only ever change your own running or the reindeer.
-Config.POWER_ORDER = { "Zoom", "Dash", "Decoy", "Freeze", "Shield", "Swift", "HeadStart", "Trail", "Heart" }
+--
+-- Bounds on stacking (so a lucky bag of toys is never an automatic win):
+--   * MAGIC_PER_PRESENT: while you carry a present, you may press at most this
+--     many power buttons ("sparks"). More toys give more CHOICE, not more presses.
+--     The sparks are back for the next present. Buttons pressed with nothing in
+--     hand (a Zoom on the way out, say) cost no spark.
+--   * the Lucky Shield holds one charge at most, and blocking a catch uses up one
+--     of those sparks too (no spark left, no shield)
+--   * every power has a top level
+--   * later reindeer shake magic off sooner (LEVELS[n].magic)
+Config.MAGIC_PER_PRESENT = 2
+Config.POWER_ORDER = { "Zoom", "Dash", "Decoy", "Freeze", "Lullaby", "Shield", "Swift", "HeadStart", "Trail", "Spark", "Heart" }
 Config.POWERS = {
 	Zoom = {
 		button = true,
@@ -305,9 +362,9 @@ Config.POWERS = {
 		title = "DECOY",
 		how = "Tap to drop a decoy. The reindeer chases it instead of you!",
 		levels = {
-			{ cooldown = 40, seconds = 3.0 },
-			{ cooldown = 34, seconds = 4.0 },
-			{ cooldown = 28, seconds = 5.0 },
+			{ cooldown = 40, seconds = 2.5 },
+			{ cooldown = 34, seconds = 3.2 },
+			{ cooldown = 28, seconds = 4.0 },
 		},
 	},
 	Freeze = {
@@ -321,17 +378,27 @@ Config.POWERS = {
 			{ cooldown = 26, seconds = 3.5, factor = 0.4 },
 		},
 	},
+	Lullaby = {
+		-- the Mythic toy's own power: nothing else gives it
+		button = true,
+		icon = "🎵",
+		title = "LULLABY",
+		how = "Tap to sing the reindeer chasing you to sleep for a moment!",
+		levels = {
+			{ cooldown = 50, seconds = 3.5 },
+		},
+	},
 	Shield = {
 		icon = "🛡",
 		title = "LUCKY SHIELD",
-		how = "Blocks one catch all by itself! It comes back when you open a present.",
-		levels = { { charges = 1 }, { charges = 2 } },
+		how = "Blocks one catch all by itself, using one magic spark. It comes back when you open a present.",
+		levels = { { charges = 1 } },
 	},
 	Swift = {
 		icon = "👟",
 		title = "SWIFT",
 		how = "You run a little faster, always.",
-		levels = { { speed = 0.3 }, { speed = 0.6 }, { speed = 0.9 }, { speed = 1.2 }, { speed = 1.5 } },
+		levels = { { speed = 0.25 }, { speed = 0.5 }, { speed = 0.75 }, { speed = 1.0 } },
 	},
 	HeadStart = {
 		icon = "🤫",
@@ -344,6 +411,12 @@ Config.POWERS = {
 		title = "TRAIL BOOTS",
 		how = "You travel faster whenever you are not carrying a present.",
 		levels = { { speed = 2 }, { speed = 4 }, { speed = 6 } },
+	},
+	Spark = {
+		icon = "✨",
+		title = "EXTRA SPARK",
+		how = "One more magic spark for every present you carry.",
+		levels = { { sparks = 1 } },
 	},
 	Heart = {
 		icon = "❤",
@@ -388,11 +461,12 @@ Config.TOYS = {
 	{ key = "Mittens", name = "Lucky Mittens", rarity = "Epic", gives = { { "Shield", 1 } } },
 	{ key = "Dragon", name = "Ice Dragon", rarity = "Epic", gives = { { "Dash", 3 } } },
 	-- Legendary (3)
-	{ key = "Nutcracker", name = "Golden Nutcracker", rarity = "Legendary", gives = { { "Shield", 2 }, { "Heart", 1 } } },
-	{ key = "Bell", name = "Santa's Sleigh Bell", rarity = "Legendary", gives = { { "Zoom", 1 }, { "Dash", 1 }, { "Decoy", 1 }, { "Freeze", 1 } } },
-	{ key = "Lantern", name = "Aurora Lantern", rarity = "Legendary", gives = { { "Freeze", 2 }, { "Shield", 1 } } },
-	-- Mythic (1)
-	{ key = "Sack", name = "Santa's Magic Sack", rarity = "Mythic", gives = { { "Zoom", 2 }, { "Dash", 2 }, { "Decoy", 2 }, { "Freeze", 2 }, { "Shield", 1 }, { "Heart", 1 } } },
+	-- each does something no other toy does, and none of them wins by itself
+	{ key = "Nutcracker", name = "Golden Nutcracker", rarity = "Legendary", gives = { { "Shield", 1 }, { "Heart", 1 } } },
+	{ key = "Bell", name = "Santa's Sleigh Bell", rarity = "Legendary", gives = { { "Spark", 1 } } },
+	{ key = "Lantern", name = "Aurora Lantern", rarity = "Legendary", gives = { { "Freeze", 3 } } },
+	-- Mythic (1): one power of its own, strong for a moment, with a long rest
+	{ key = "Sack", name = "Santa's Magic Sack", rarity = "Mythic", gives = { { "Lullaby", 1 } } },
 }
 
 -- World layout ---------------------------------------------------------------

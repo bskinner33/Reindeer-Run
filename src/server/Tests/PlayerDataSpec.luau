@@ -12,6 +12,7 @@
 local ReplicatedStorage = game:GetService("ReplicatedStorage")
 local Config = require(ReplicatedStorage:WaitForChild("ReindeerRun"):WaitForChild("Config"))
 local PlayerData = require(script.Parent.Parent:WaitForChild("PlayerData"))
+local Achievements = require(script.Parent.Parent:WaitForChild("Achievements"))
 local TestKit = require(script.Parent:WaitForChild("TestKit"))
 
 local expect, eq = TestKit.expect, TestKit.eq
@@ -40,7 +41,11 @@ local function fakeStore(initial)
 			self.failUpdates = self.failUpdates - 1
 			error("fake data store: write failed")
 		end
-		self.data[key] = transform(TestKit.deepCopy(self.data[key]))
+		local value = transform(TestKit.deepCopy(self.data[key]))
+		if value ~= nil then -- like Roblox: returning nothing cancels the write
+			self.data[key] = value
+			self.written = (self.written or 0) + 1
+		end
 	end
 	-- let every held call carry on (calls that start afterwards are held again)
 	function store:letGo()
@@ -66,10 +71,10 @@ local function setup(initial, tweak)
 	local config = TestKit.deepCopy(Config)
 	config.SAVE_RETRIES = 3
 	config.SAVE_RETRY_SECONDS = 2
-	if tweak then
-		tweak(config)
-	end
 	local env = { store = fakeStore(initial), time = 0, waits = {}, warnings = {}, parkWaits = false, sleepers = {} }
+	if tweak then
+		tweak(config, env) -- may also set env.schema and env.migrations
+	end
 	function env.wakeSleepers()
 		local threads = env.sleepers
 		env.sleepers = {}
@@ -79,6 +84,8 @@ local function setup(initial, tweak)
 	end
 	env.data = PlayerData.new(config, {
 		store = env.store,
+		schema = env.schema,
+		migrations = env.migrations,
 		-- pauses take no real time: the fake clock simply jumps forward
 		wait = function(seconds)
 			table.insert(env.waits, seconds)
@@ -376,6 +383,202 @@ case("regular saves only write for players with something new", function()
 	eq(env.store.updates, 1, "one write for the one player who earned something")
 	eq(env.store.data.u1.Escapes, 1, "stored")
 	eq(env.store.data.u2, nil, "nothing written for the other player")
+end)
+
+-- Layout versions ---------------------------------------------------------------
+
+case("layout version: a first save is stamped; an old record is brought up to date in the same write", function()
+	local env = setup({ u7 = { Wins = 2, ["Toy:Star"] = 1 } }) -- an old record: no version number
+	local player = fakePlayer(7)
+	env.data:start(player)
+	eq(env.store.updates, 0, "reading never writes")
+	eq(env.store.data.u7._v, nil, "the stored record is untouched by reading")
+	eq(player.attrs.RRLife__v, nil, "the version number is not shown as a statistic")
+	env.data:apply(player, "Wins", 1)
+	eq(env.data:save(player), true, "saved")
+	eq(env.store.updates, 1, "one write: bringing up to date and adding happen together")
+	eq(env.store.data.u7._v, PlayerData.SCHEMA, "stamped with this version's layout")
+	eq(env.store.data.u7.Wins, 3, "old wins kept, the new one added")
+	eq(env.store.data.u7["Toy:Star"], 1, "old toys kept")
+	local newcomer = fakePlayer(8)
+	env.data:start(newcomer)
+	env.data:apply(newcomer, "Escapes", 1)
+	env.data:save(newcomer)
+	eq(env.store.data.u8._v, PlayerData.SCHEMA, "a first record is stamped too")
+	env.data:apply(player, "_v", 99)
+	env.data:save(player)
+	eq(env.store.data.u7._v, PlayerData.SCHEMA, "the game's own statistics cannot overwrite the version number")
+end)
+
+local function threeSteps(_, env)
+	env.runs = { 0, 0, 0 }
+	env.schema = 4
+	env.migrations = {
+		[1] = function(data) -- a toy was renamed
+			env.runs[1] = env.runs[1] + 1
+			data["Toy:Sleigh"], data["Toy:Sled"] = data["Toy:Sled"], nil
+			return data
+		end,
+		[2] = function(data) -- best time was kept in minutes, now in seconds
+			env.runs[2] = env.runs[2] + 1
+			if data.BestTime then
+				data.BestTime = data.BestTime * 60
+			end
+			return data
+		end,
+		-- no step from 3 to 4: nothing changed except the number
+	}
+end
+
+case("layout version: several steps run in order, each exactly once per record", function()
+	local env = setup({ u7 = { ["Toy:Sled"] = 3, BestTime = 5, Wins = 1 }, u8 = { _v = 2, BestTime = 4, ["Toy:Sled"] = 9 } }, threeSteps)
+	local old, newer = fakePlayer(7), fakePlayer(8)
+	env.data:start(old)
+	env.data:start(newer)
+	eq(old.attrs.RRLife_Toy_Sleigh, 3, "shown under the new name before anything is saved")
+	eq(old.attrs.RRLife_BestTime, 300, "shown in the new unit before anything is saved")
+	eq(newer.attrs.RRLife_BestTime, 240, "a record at layout 2 skips the first step and takes the second")
+	eq(newer.attrs.RRLife_Toy_Sled, 9, "the first step was not applied to a record that is past it")
+	eq(env.store.updates, 0, "still nothing written")
+	env.data:apply(old, "BestTime", 280, "min")
+	env.data:apply(old, "Toy:Sleigh", 1)
+	eq(env.data:save(old), true, "saved")
+	local stored = env.store.data.u7
+	eq(stored._v, 4, "stamped with the newest layout")
+	eq(stored["Toy:Sled"], nil, "old name gone")
+	eq(stored["Toy:Sleigh"], 4, "old count carried over and this visit's toy added")
+	eq(stored.BestTime, 280, "this visit's better time compared in the new unit")
+	eq(stored.Wins, 1, "untouched numbers kept")
+	env.data:apply(old, "Wins", 1)
+	env.data:save(old)
+	eq(env.store.data.u7.BestTime, 280, "a second save does not convert again")
+	eq(env.store.data.u7["Toy:Sleigh"], 4, "a second save does not rename again")
+	eq(env.store.data.u7.Wins, 2, "and still adds")
+end)
+
+case("layout version: a record saved by a NEWER version is shown but never written", function()
+	local future = { _v = 9, Wins = 5, Shape = { later = true } }
+	local env = setup({ u7 = TestKit.deepCopy(future) })
+	local player = fakePlayer(7)
+	env.data:start(player)
+	eq(player.attrs.RRLife_Wins, 5, "numbers this version understands are shown")
+	eq(#env.warnings, 1, "one warning in the server log")
+	env.data:apply(player, "Wins", 1)
+	eq(player.attrs.RRLife_Wins, 6, "this visit still counts on screen")
+	eq(env.data:save(player), false, "no save")
+	env.data:saveAll()
+	eq(env.data:release(player), true, "leaving is clean")
+	eq(env.data:shutdown(1), true, "closing is clean")
+	eq(env.store.updates, 0, "the store was never asked to write")
+	eq(env.store.data.u7._v, 9, "newer record untouched")
+	eq(env.store.data.u7.Wins, 5, "newer numbers untouched")
+	eq(env.store.data.u7.Shape.later, true, "newer contents untouched")
+end)
+
+case("layout version: a newer record found only when writing (the load had failed) is left alone", function()
+	local env = setup({ u7 = { _v = 9, Wins = 5 } })
+	env.store.failGets = 3 -- every try to load fails, so the game does not know the record is newer
+	local player = fakePlayer(7)
+	env.data:start(player)
+	env.data:apply(player, "Wins", 1)
+	eq(env.data:save(player), false, "the write is refused")
+	eq(env.store.updates, 1, "it was tried once")
+	eq(env.store.written or 0, 0, "and cancelled inside the store")
+	eq(env.store.data.u7.Wins, 5, "newer numbers untouched")
+	eq(player.attrs.RRLife_Wins, 1, "this visit's number stays on screen")
+	env.data:apply(player, "Wins", 1)
+	eq(env.data:save(player), false, "not tried again")
+	eq(env.data:release(player), true, "leaving is clean, without retries")
+	eq(env.store.updates, 1, "the store was asked only that once")
+	eq(#env.waits, 2, "the only pauses were between the tries to load")
+end)
+
+case("layout version: a step that breaks writes nothing at all", function()
+	local env = setup({ u7 = { Wins = 5 } }, function(_, e)
+		e.schema = 2
+		e.migrations = {
+			[1] = function()
+				error("broken step")
+			end,
+		}
+	end)
+	local player = fakePlayer(7)
+	env.data:start(player)
+	eq(player.attrs.RRLife_Wins, 5, "the old numbers are still shown")
+	env.data:apply(player, "Wins", 1)
+	eq(env.data:save(player), false, "no save")
+	eq(env.data:release(player), true, "leaving is clean")
+	eq(env.store.updates, 0, "nothing was written")
+	eq(env.store.data.u7.Wins, 5, "stored record exactly as it was")
+	eq(env.store.data.u7._v, nil, "and not stamped")
+end)
+
+-- Trophies -----------------------------------------------------------------------
+
+case("trophies: 1 once earned, whatever any other server writes", function()
+	local env = setup({ u7 = { ["Ach:FirstWin"] = 1 } })
+	local player = fakePlayer(7)
+	env.data:start(player)
+	env.data:apply(player, "Ach:FirstWin", 1, "max")
+	env.data:apply(player, "Ach:FirstWin", 1, "max")
+	env.data:apply(player, "Ach:Gold", 1, "max")
+	eq(player.attrs.RRLife_Ach_FirstWin, 1, "shown once")
+	env.data:save(player)
+	eq(env.store.data.u7["Ach:FirstWin"], 1, "still 1 in the store")
+	eq(env.store.data.u7["Ach:Gold"], 1, "new trophy stored")
+end)
+
+case("trophies: earned from the server's own counts, each one once", function()
+	local env = setup()
+	local player = fakePlayer(7)
+	env.data:start(player)
+	local function get(key)
+		return env.data:get(player, key)
+	end
+	local function award()
+		local keys = {}
+		for _, trophy in ipairs(Achievements.newlyEarned(Config, get)) do
+			env.data:apply(player, "Ach:" .. trophy.key, 1, "max")
+			table.insert(keys, trophy.key)
+		end
+		table.sort(keys)
+		return table.concat(keys, " ")
+	end
+	eq(award(), "", "a new player has no trophies")
+	env.data:apply(player, "PresentsOpened", 1)
+	env.data:apply(player, "Toy:" .. Config.TOYS[1].key, 1)
+	eq(award(), "FirstPresent", "first present")
+	eq(award(), "", "not awarded a second time")
+	env.data:apply(player, "Toy:" .. Config.TOYS[1].key, 20)
+	eq(Achievements.value(Config, get, "ToysFound"), 1, "the same toy twenty times is still one toy found")
+	for i = 2, 10 do
+		env.data:apply(player, "Toy:" .. Config.TOYS[i].key, 1)
+	end
+	eq(award(), "Toys10", "ten different toys")
+	for _, toy in ipairs(Config.TOYS) do
+		env.data:apply(player, "Toy:" .. toy.key, 1)
+	end
+	eq(award(), "AllToys Mythic", "every toy, which includes a Mythic one")
+	env.data:apply(player, "Wins", 10)
+	env.data:apply(player, "Finishes", 1)
+	eq(award(), "AllSeven FirstWin Wins10", "wins")
+end)
+
+case("trophies: every one is reachable, named once, and gives nothing", function()
+	local counted = { PresentsOpened = true, GoldOpened = true, Escapes = true, Finishes = true, CleanFinishes = true, RacesPlayed = true, Wins = true, ToysFound = true, MythicsFound = true, AllToys = true }
+	local allowed = { key = true, icon = true, name = true, text = true, stat = true, at = true }
+	local seen = {}
+	expect(#Config.TROPHIES >= 8, "a list of trophies")
+	for _, trophy in ipairs(Config.TROPHIES) do
+		expect(not seen[trophy.key], "trophy key used twice: " .. trophy.key)
+		seen[trophy.key] = true
+		expect(counted[trophy.stat], trophy.key .. " looks at a number the server does not count: " .. tostring(trophy.stat))
+		expect(type(trophy.at) == "number" and trophy.at >= 1, trophy.key .. " needs a target")
+		expect(#trophy.name <= 16 and #trophy.text <= 30, trophy.key .. " has text too long for its place in the Toy Book")
+		for field in pairs(trophy) do
+			expect(allowed[field], trophy.key .. " has a field that is not a picture, a name or a target: " .. tostring(field))
+		end
+	end
 end)
 
 local PlayerDataSpec = {}

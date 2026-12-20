@@ -176,7 +176,24 @@ function Sim:startRace()
 	self:advance(0.6) -- let the base teleports settle
 end
 
+-- A test placing its own player. With nothing in hand that is not what the
+-- anti-teleport check is for, so the engine is told. A player CARRYING a present
+-- is still judged by the movement budget (a short hop is fine, a long one is a
+-- catch), but the patient pace count starts afresh, because a test that sets a
+-- carrier down a few steps away is not pretending they ran there.
+-- Use Sim:hack to pretend to be a cheating client in any state.
 function Sim:put(id, spot)
+	self.pos[id] = { x = spot.x, y = spot.y or self.layout.spawnHeight, z = spot.z }
+	local p = self.core.players[id]
+	if p and not (p.gift and not p.secured) and not p.pending then
+		self.core:movedByGame(id)
+	elseif p and not p.pending then
+		self.core:_paceReset(p, self.config.MOVE_BUDGET_STUDS)
+	end
+end
+
+-- A cheating client: the position simply changes.
+function Sim:hack(id, spot)
 	self.pos[id] = { x = spot.x, y = spot.y or self.layout.spawnHeight, z = spot.z }
 end
 
@@ -329,10 +346,13 @@ function Sim:checkInvariants()
 		if p.speed > self.config.MAX_SPEED + 1e-6 or p.grace > self.config.MAX_GRACE + 1e-6 then
 			error("stat cap exceeded for " .. tostring(id), 2)
 		end
+		if (p.sparks or 0) < 0 or (p.sparks or 0) > self.config.MAGIC_PER_PRESENT + 1 then
+			error("sparks out of range for " .. tostring(id), 2)
+		end
 		if p.level < 1 or p.level > #self.config.LEVELS then
 			error("level out of range for " .. tostring(id), 2)
 		end
-		if p.shield < 0 or p.shield > 2 then
+		if p.shield < 0 or p.shield > 1 then
 			error("shield out of range for " .. tostring(id), 2)
 		end
 	end

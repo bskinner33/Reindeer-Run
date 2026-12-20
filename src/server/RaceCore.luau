@@ -80,6 +80,8 @@ function RaceCore.new(config, layout, random, seed)
 	self.found = {} -- [id] = { [toy key] = times found } during this visit (never read by the race rules except to avoid repeats)
 	self.joinCounter = 0
 	self.departed = {} -- [id] = what a racer who left during this race had (so they can come back)
+	-- how often the movement checks stepped in, and the most of the pace slack anyone used (for the server log and the tests)
+	self.tooFast = { budget = 0, pace = 0, worst = 0 }
 	self.events = {}
 	self.gifts = {} -- [level][index] = { level, index, owner, out, tier, x, z (world), lx, lz (region) }
 	self.deer = {} -- [level] = reindeer state (region coordinates)
@@ -189,6 +191,7 @@ function RaceCore:_resetDeer(level)
 	deer.searchUntil = nil
 	deer.lastX, deer.lastZ = nil, nil
 	deer.lastSpecial = nil
+	deer.dozeUntil = nil
 end
 
 function RaceCore:_releaseGift(p)
@@ -227,6 +230,84 @@ function RaceCore:_shieldMax(p)
 	return level > 0 and self.config.POWERS.Shield.levels[level].charges or 0
 end
 
+-- How many power buttons may be pressed while carrying one present.
+function RaceCore:sparkMax(p)
+	local level = self:powerLevel(p, "Spark")
+	return (self.config.MAGIC_PER_PRESENT or 2) + (level > 0 and self.config.POWERS.Spark.levels[level].sparks or 0)
+end
+
+-- The game itself is about to move this character (a test puppet being placed,
+-- for example): the next position report is not held against the player.
+function RaceCore:movedByGame(id)
+	local p = self.players[id]
+	if p then
+		p.lastX, p.lastZ = nil, nil
+		p.anchor = nil
+		p.budget = math.max(p.budget or 0, self.config.MOVE_BUDGET_STUDS)
+		self:_paceReset(p, self.config.MOVE_BUDGET_STUDS)
+	end
+end
+
+-- Sustained pace ------------------------------------------------------------------
+-- Ground covered and ground allowed are added up in half-second slices; only the
+-- slices of the last MOVE_PACE_SECONDS count. Ground covered in a slice is the
+-- straight line from where the racer was when the slice began, so that the
+-- small wobbles in how a position arrives over the network do not add up.
+local PACE_SLICE = 0.5
+
+-- Start counting afresh. `credit` is ground the racer may cover at once (the
+-- same allowance for a lumpy connection that the budget starts with).
+function RaceCore:_paceReset(p, credit)
+	p.pace = { moved = {}, allowed = {}, oldest = nil, credit = credit or 0 }
+	p.paceSpeed, p.paceSpeedUntil = nil, 0
+end
+
+-- Adds this step and returns true when the racer has covered more ground in
+-- the last few seconds than anyone running at their speed could.
+function RaceCore:_paceOver(p, now, dt, pos, lastX, lastZ)
+	local config = self.config
+	local window = config.MOVE_PACE_SECONDS or 0
+	if window <= 0 then
+		return false
+	end
+	local pace = p.pace
+	if not pace then
+		self:_paceReset(p, config.MOVE_BUDGET_STUDS)
+		pace = p.pace
+	end
+	-- the speed their device may still be using: a drop takes a moment to arrive
+	local speed = self:desiredSpeed(p.id, now)
+	if speed >= (p.paceSpeed or 0) or now >= (p.paceSpeedUntil or 0) then
+		p.paceSpeed, p.paceSpeedUntil = speed, now + (config.MOVE_PACE_LAG or 0)
+	end
+	local slice = math.floor(now / PACE_SLICE)
+	if pace.oldest == nil then
+		pace.oldest = slice
+		pace.allowed[slice] = pace.credit
+	end
+	if pace.slice ~= slice then
+		pace.slice = slice
+		pace.fromX, pace.fromZ = lastX, lastZ
+	end
+	pace.moved[slice] = distance(pos.x, pos.z, pace.fromX, pace.fromZ)
+	pace.allowed[slice] = (pace.allowed[slice] or 0) + p.paceSpeed * dt
+	local first = slice - math.ceil(window / PACE_SLICE) + 1
+	while pace.oldest < first do
+		pace.moved[pace.oldest], pace.allowed[pace.oldest] = nil, nil
+		pace.oldest = pace.oldest + 1
+	end
+	local sumMoved, sumAllowed = 0, 0
+	for index = pace.oldest, slice do
+		sumMoved = sumMoved + (pace.moved[index] or 0)
+		sumAllowed = sumAllowed + (pace.allowed[index] or 0)
+	end
+	local over = sumMoved - sumAllowed * (config.MOVE_PACE_TOLERANCE or 1.08)
+	if over > self.tooFast.worst then
+		self.tooFast.worst = over
+	end
+	return over > (config.MOVE_PACE_SLACK or 10)
+end
+
 function RaceCore:_resetRoundStats(p)
 	self:_releaseGift(p)
 	p.racing = false
@@ -238,6 +319,9 @@ function RaceCore:_resetRoundStats(p)
 	p.powers = {}
 	p.cooldowns = {}
 	p.shield = 0
+	p.sparks = self:sparkMax(p)
+	p.pushedBack = 0
+	p.anchor = nil
 	p.zoomUntil, p.zoomSpeed = 0, 0
 	p.dashUntil, p.dashSpeed = 0, 0
 	p.timeoutUntil = 0
@@ -246,6 +330,7 @@ function RaceCore:_resetRoundStats(p)
 	p.lastProgressAt = 0
 	p.pending = nil
 	p.budget = self.config.MOVE_BUDGET_STUDS
+	p.pace = nil
 	p.idleX, p.idleZ = nil, nil
 	p.joinedLate = false
 	p.ground = 1
@@ -275,6 +360,7 @@ function RaceCore:_teleport(p, spot, now, lookAt)
 	}
 	p.lastX, p.lastZ = nil, nil
 	p.vx, p.vz = 0, 0
+	p.anchor = nil
 	self:_emit({ type = "teleport", id = p.id, x = spot.x, y = spot.y, z = spot.z, lookAt = lookAt })
 end
 
@@ -623,6 +709,10 @@ function RaceCore:_endRace(now, winner, reason)
 			self:_stat(winner.id, "Wins", 1)
 		end
 		self:_stat(winner.id, "BestTime", seconds, "min")
+		self:_stat(winner.id, "Finishes", 1)
+		if winner.catches == 0 then
+			self:_stat(winner.id, "CleanFinishes", 1)
+		end
 	end
 	self:_resetWorld()
 	for _, p in ipairs(self:_sortedPlayers()) do
@@ -674,17 +764,20 @@ function RaceCore:_catch(p, now, cause)
 	end
 end
 
--- The reindeer reached this player. A Lucky Shield takes the hit instead.
+-- The reindeer reached this player. A Lucky Shield takes the hit instead - if
+-- there is a magic spark left for it: the shield counts towards the magic that
+-- may be used on one present, like the buttons do.
 function RaceCore:_reindeerCatch(p, deer, now, level, how)
-	if p.shield > 0 then
+	if p.shield > 0 and (p.sparks or 0) > 0 then
 		p.shield = p.shield - 1
+		p.sparks = p.sparks - 1
 		deer.mode = "recover"
-		deer.modeUntil = now + self.config.SHIELD_DIZZY_SECONDS
-		deer.cooldownUntil = math.max(deer.cooldownUntil, deer.modeUntil + 1)
+		deer.modeUntil = now + self.config.SHIELD_DIZZY_SECONDS * (self.config.LEVELS[level].magic or 1)
+		deer.cooldownUntil = math.max(deer.cooldownUntil, deer.modeUntil + 0.3)
 		deer.again = false
 		deer.second = false
 		deer.height = 0
-		self:_notify(p.id, "ShieldSaved", { left = p.shield })
+		self:_notify(p.id, "ShieldSaved", { left = p.shield, sparks = p.sparks })
 		return false
 	end
 	local region = self.layout.regions[level]
@@ -742,7 +835,11 @@ function RaceCore:requestGrab(id, level, index, pos, now)
 	p.gift = gift
 	p.secured = false
 	p.carryAt = now
-	p.budget = self.config.MOVE_BUDGET_STUDS
+	p.sparks = self:sparkMax(p)
+	p.budget = math.min(p.budget, self.config.MOVE_BUDGET_STUDS)
+	-- from this moment the pace is counted afresh: time spent standing about
+	-- before the grab does not buy a faster run home
+	self:_paceReset(p, 0)
 	p.lastX, p.lastZ = pos.x, pos.z
 	-- Taking a present wakes the reindeer. A reindeer that was fast asleep needs a moment longer.
 	local deer = self.deer[level]
@@ -852,6 +949,9 @@ function RaceCore:requestOpen(id, slot, pos, now)
 		p.level = p.level + 1 -- exactly one level per opened present
 	end
 	self:_stat(p.id, "PresentsOpened", 1)
+	if tier == "gold" then
+		self:_stat(p.id, "GoldOpened", 1)
+	end
 	self:_stat(p.id, "Toy:" .. toy.key, 1)
 	self:_notify(p.id, "ToyFound", {
 		toy = toy.key,
@@ -889,28 +989,47 @@ function RaceCore:requestPower(id, name, now)
 	if now < (p.cooldowns[name] or 0) then
 		return false, "PowerResting"
 	end
+	-- While a present is being carried, only so many buttons may be pressed.
+	local carrying = p.gift ~= nil and not p.secured
+	if carrying and (p.sparks or 0) <= 0 then
+		return false, "NoSparks"
+	end
 	local stats = power.levels[level]
+	local magic = self.config.LEVELS[p.level].magic or 1 -- later reindeer shake magic off sooner
+	local seconds = stats.seconds
 	if name == "Zoom" then
 		p.zoomUntil, p.zoomSpeed = now + stats.seconds, stats.speed
 	elseif name == "Dash" then
 		p.dashUntil, p.dashSpeed = now + stats.seconds, stats.speed
 	elseif name == "Decoy" then
-		if not (p.gift and not p.secured and p.x) then
+		if not (carrying and p.x) then
 			return false, "NothingChasing"
 		end
+		seconds = stats.seconds * magic
 		local region = self.layout.regions[p.level]
 		local lx, lz = region.toLocal(p.x, p.z)
-		p.decoy = { x = lx, z = lz, wx = p.x, wz = p.z, untilAt = now + stats.seconds, level = p.level }
+		p.decoy = { x = lx, z = lz, wx = p.x, wz = p.z, untilAt = now + seconds, level = p.level }
 	elseif name == "Freeze" then
 		local deer = self.deer[p.level]
 		if deer.mode == "sleep" then
 			return false, "ReindeerAsleep"
 		end
-		deer.slowUntil = math.max(deer.slowUntil, now + stats.seconds)
+		seconds = stats.seconds * magic
+		deer.slowUntil = math.max(deer.slowUntil, now + seconds)
 		deer.slowFactor = stats.factor
+	elseif name == "Lullaby" then
+		local deer = self.deer[p.level]
+		if not carrying or deer.mode == "sleep" or not deer.known[p.id] then
+			return false, "NothingChasing"
+		end
+		seconds = stats.seconds * magic
+		deer.dozeUntil = math.max(deer.dozeUntil or 0, now + seconds)
+	end
+	if carrying then
+		p.sparks = p.sparks - 1
 	end
 	p.cooldowns[name] = now + stats.cooldown
-	self:_notify(p.id, "PowerUsed", { power = name, seconds = stats.seconds, cooldown = stats.cooldown })
+	self:_notify(p.id, "PowerUsed", { power = name, seconds = seconds, cooldown = stats.cooldown, sparks = carrying and p.sparks or nil })
 	self:_touch(now)
 	return true
 end
@@ -926,6 +1045,7 @@ function RaceCore:_stepRacer(p, now, dt, pos)
 	end
 	if not p.alive or not pos then
 		p.x, p.y, p.z = nil, nil, nil
+		p.pace = nil -- a new character starts counting afresh
 		return
 	end
 
@@ -933,7 +1053,10 @@ function RaceCore:_stepRacer(p, now, dt, pos)
 		if self:_resolvePending(p, pos, now) then
 			return
 		end
-		p.budget = config.MOVE_BUDGET_STUDS
+		-- arrived. After being put back for moving too fast there is no fresh allowance.
+		p.budget = p.pushedNow and 0 or config.MOVE_BUDGET_STUDS
+		self:_paceReset(p, p.budget)
+		p.pushedNow = nil
 		p.lastX, p.lastZ = pos.x, pos.z
 		p.idleX, p.idleZ = pos.x, pos.z -- being moved by the game is not "playing"
 	end
@@ -958,6 +1081,39 @@ function RaceCore:_stepRacer(p, now, dt, pos)
 	p.x, p.y, p.z = pos.x, pos.y, pos.z
 	p.lastX, p.lastZ = pos.x, pos.z
 
+	-- Movement budget (anti-teleport / gross speed hacks): nobody crosses the
+	-- world faster than they can run, with or without a present.
+	local carrying = p.gift ~= nil and not p.secured
+	local speedLimit = self:desiredSpeed(p.id, now) * config.MOVE_SPEED_TOLERANCE + config.MOVE_SPEED_SLACK
+	local burst = carrying and config.MOVE_BUDGET_STUDS or (config.MOVE_BUDGET_FREE_STUDS or config.MOVE_BUDGET_STUDS)
+	p.budget = math.min(burst, p.budget + speedLimit * dt) - moved
+	local tooFastForLong = self:_paceOver(p, now, dt, pos, lastX, lastZ)
+	if p.budget < 0 or tooFastForLong then
+		if p.budget < 0 then
+			self.tooFast.budget = self.tooFast.budget + 1
+		else
+			self.tooFast.pace = self.tooFast.pace + 1
+		end
+		if carrying then
+			self:_catch(p, now, "MovedTooFast")
+		else
+			-- nothing to lose: no heart is taken, they are put back where they were a moment ago
+			local back = p.anchor or { x = lastX, y = pos.y, z = lastZ }
+			p.pushedBack = (p.pushedBack or 0) + 1
+			p.budget = 0
+			self:_notify(p.id, "PutBack", {})
+			self:_teleport(p, back, now)
+			if p.pending then
+				p.pending.strict = true -- stays "travelling" until really back there
+				p.pushedNow = true
+			end
+		end
+		return
+	end
+	if not p.anchor or now - p.anchor.at >= (config.MOVE_ANCHOR_SECONDS or 1.5) then
+		p.anchor = { x = pos.x, y = pos.y, z = pos.z, at = now }
+	end
+
 	-- Where is this racer?
 	local layout = self.layout
 	local inVillage = layout.inVillage(pos.x, pos.z, 0.5)
@@ -973,18 +1129,11 @@ function RaceCore:_stepRacer(p, now, dt, pos)
 		p.ground = 1
 	end
 
-	if not (p.gift and not p.secured) then
-		return -- nothing to lose: free to roam anywhere
+	if not carrying then
+		return -- nothing to lose: free to roam anywhere (on foot)
 	end
 
 	-- Carrying a present that is not safe yet.
-	-- movement budget (anti-teleport / gross speed hacks)
-	local speedLimit = self:desiredSpeed(p.id) * config.MOVE_SPEED_TOLERANCE + config.MOVE_SPEED_SLACK
-	p.budget = math.min(config.MOVE_BUDGET_STUDS, p.budget + speedLimit * dt) - moved
-	if p.budget < 0 then
-		self:_catch(p, now, "MovedTooFast")
-		return
-	end
 
 	if inVillage then
 		-- Home safe!
@@ -1212,6 +1361,24 @@ function RaceCore:_stepDeer(level, now, dt)
 		return "return"
 	end
 
+	-- Sung to sleep by a Lullaby: it dozes where it stands, whatever it was doing.
+	if deer.dozeUntil then
+		if now < deer.dozeUntil then
+			if deer.mode ~= "doze" then
+				deer.mode = "doze"
+				deer.height = 0
+				deer.again, deer.second = false, false
+				deer.path = nil
+			end
+			return
+		end
+		deer.dozeUntil = nil
+		if deer.mode == "doze" then
+			deer.cooldownUntil = math.max(deer.cooldownUntil, now + 1.2) -- no trick the moment it wakes
+			deer.mode = known > 0 and "waking" or idleMode()
+		end
+	end
+
 	if deer.mode == "sleep" and known > 0 then
 		deer.mode = "waking"
 	end
@@ -1294,7 +1461,7 @@ function RaceCore:_stepDeer(level, now, dt)
 			if decoy and dist <= config.DECOY_POP_RADIUS then
 				p.decoy = nil
 				deer.mode = "recover"
-				deer.modeUntil = now + config.DECOY_CONFUSED_SECONDS
+				deer.modeUntil = now + config.DECOY_CONFUSED_SECONDS * (cfg.magic or 1)
 				self:_notify(p.id, "DecoyPopped", {})
 			else
 				-- aim a little ahead of a running player, and (sneaky reindeer) at their way home
@@ -1642,7 +1809,7 @@ function RaceCore:_resolvePending(p, pos, now)
 	pending.arrivedAt = nil
 	if now >= pending.retryAt then
 		pending.tries = pending.tries + 1
-		if pending.tries > config.TELEPORT_MAX_TRIES then
+		if pending.tries > config.TELEPORT_MAX_TRIES and not pending.strict then
 			p.pending = nil -- give up; the normal zone checks take over
 			return false
 		end

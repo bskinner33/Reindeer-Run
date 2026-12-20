@@ -20,9 +20,19 @@
 	    The last save (player leaving, server closing) retries a few times.
 	  * shutdown() waits, up to a limit, for every write that is still running.
 
+	  * Every stored record carries the number of its layout ("_v"). An older
+	    record is brought up to date, step by step, inside the same write that
+	    adds this visit's numbers. A record written by a NEWER version of the
+	    game (the game was rolled back) is never written to: the visit simply
+	    is not saved, so old code cannot damage newer data.
+
 	Known limit: if Roblox reports a write as failed although it was stored, the
 	retry adds those numbers twice. These are cosmetic counters, so that rare
 	case is accepted rather than paying for a second read on every save.
+
+	What is stored: one record per Roblox account number ("u<UserId>") holding
+	plain counters only - toys found, races, wins, best time, trophies. No name,
+	no text, nothing typed by a player. PUBLISHING.md says how to delete one.
 
 	PlayerData.new(config, options) returns an independent object so the tests
 	can run against a fake data store without touching the running game.
@@ -32,6 +42,25 @@ local DataStoreService = game:GetService("DataStoreService")
 
 local PlayerData = {}
 PlayerData.__index = PlayerData
+
+-- The layout of a stored record. Raise it together with a new entry in
+-- MIGRATIONS whenever the meaning of a stored number changes.
+--   1  test versions 0.3 - 0.6 (saving was never switched on in a published game)
+--   2  version 1.0: the same counters; trophies ("Ach:<key>") are new keys
+PlayerData.SCHEMA = 2
+PlayerData.MIGRATIONS = {
+	[1] = function(data)
+		return data
+	end,
+}
+
+local function versionOf(data)
+	local v = data._v
+	if type(v) == "number" and v >= 1 and v == math.floor(v) then
+		return v
+	end
+	return 1
+end
 
 local function attributeName(key)
 	return "RRLife_" .. string.gsub(key, "[^%w]", "_")
@@ -59,6 +88,8 @@ function PlayerData.new(config, options)
 	self.records = {} -- [player] = record, for players who are here
 	self.flushing = {} -- [userId] = record of a player who left and is still being saved
 	self.inFlight = 0 -- data store writes running right now
+	self.schema = options.schema or PlayerData.SCHEMA
+	self.migrations = options.migrations or PlayerData.MIGRATIONS
 	self.store = nil
 	self.reason = "switched off in Config"
 	if options.store then
@@ -89,13 +120,40 @@ end
 
 local function total(record, key)
 	local stored, delta = record.stored[key], record.delta[key]
-	if record.modes[key] == "min" then
+	local mode = record.modes[key]
+	if mode == "min" or mode == "max" then
 		if stored and delta then
-			return math.min(stored, delta)
+			return mode == "min" and math.min(stored, delta) or math.max(stored, delta)
 		end
 		return stored or delta
 	end
 	return (stored or 0) + (delta or 0)
+end
+
+-- Bring a stored record up to this version's layout. Returns the record, or
+-- nil when it was written by a newer version and must be left alone.
+function PlayerData:_migrate(data)
+	local v = versionOf(data)
+	if v > self.schema then
+		return nil
+	end
+	while v < self.schema do
+		local step = self.migrations[v]
+		if step then
+			data = step(data) or data
+		end
+		v = v + 1
+	end
+	data._v = self.schema
+	return data
+end
+
+local function copyOf(data)
+	local copy = {}
+	for key, value in pairs(data) do
+		copy[key] = value
+	end
+	return copy
 end
 
 function PlayerData:_publish(record, key)
@@ -127,10 +185,11 @@ function PlayerData:start(player)
 	local record = {
 		player = player,
 		userId = player.UserId,
-		name = player.Name,
+		name = "a player", -- for the server log, which never names anybody
 		stored = {},
 		delta = {},
 		modes = { BestTime = "min" },
+		frozen = false, -- true: the stored record cannot be written by this version
 		loaded = false,
 		dirty = false,
 		saving = false,
@@ -170,8 +229,15 @@ function PlayerData:start(player)
 		end
 		if ok then
 			if type(result) == "table" then
-				for key, value in pairs(result) do
-					if type(key) == "string" and usable(value) then
+				-- shown as it will be after the next save; reading never writes
+				local fine, data = pcall(self._migrate, self, copyOf(result))
+				if not fine or data == nil then
+					record.frozen = true
+					self.warn("[ReindeerRun] Toy Book for " .. record.name .. " was " .. (fine and "saved by a newer version of the game" or ("not understood (" .. tostring(data) .. ")")) .. ": this visit will not be saved.")
+					data = result
+				end
+				for key, value in pairs(data) do
+					if type(key) == "string" and string.sub(key, 1, 1) ~= "_" and usable(value) then
 						record.stored[key] = value
 					end
 				end
@@ -189,15 +255,17 @@ function PlayerData:start(player)
 	end)
 end
 
--- mode "add" (default) accumulates; mode "min" keeps the smallest value (best time).
+-- mode "add" (default) accumulates; mode "min" keeps the smallest value (best
+-- time); mode "max" keeps the largest (a trophy is 1 once earned, never 2).
 function PlayerData:apply(player, key, amount, mode)
 	local record = self.records[player]
-	if not record or type(key) ~= "string" or not usable(amount) then
+	if not record or type(key) ~= "string" or string.sub(key, 1, 1) == "_" or not usable(amount) then
 		return
 	end
-	if mode == "min" then
-		record.modes[key] = "min"
-		record.delta[key] = record.delta[key] and math.min(record.delta[key], amount) or amount
+	if mode == "min" or mode == "max" then
+		record.modes[key] = mode
+		local pick = mode == "min" and math.min or math.max
+		record.delta[key] = record.delta[key] and pick(record.delta[key], amount) or amount
 	else
 		record.delta[key] = (record.delta[key] or 0) + amount
 	end
@@ -214,6 +282,8 @@ local function merge(into, delta, modes)
 	for key, value in pairs(delta) do
 		if modes[key] == "min" then
 			into[key] = usable(into[key]) and math.min(into[key], value) or value
+		elseif modes[key] == "max" then
+			into[key] = usable(into[key]) and math.max(into[key], value) or value
 		else
 			into[key] = (usable(into[key]) and into[key] or 0) + value
 		end
@@ -223,7 +293,7 @@ end
 -- Write what this record earned since its last successful write.
 -- Returns true when it is stored, or false plus "busy" / "nothing" / the error.
 function PlayerData:_write(record, tries)
-	if not self.store or record.userId <= 0 then
+	if not self.store or record.userId <= 0 or record.frozen then
 		return false, "nothing"
 	end
 	if record.saving then
@@ -239,14 +309,24 @@ function PlayerData:_write(record, tries)
 	record.delta = {}
 	record.dirty = false
 	local ok, err = false, nil
+	local refused = nil
 	for attempt = 1, math.max(1, tries) do
 		ok, err = pcall(function()
 			self.store:UpdateAsync("u" .. record.userId, function(old)
-				local data = type(old) == "table" and old or {}
+				local fine, data = pcall(self._migrate, self, type(old) == "table" and old or {})
+				if not fine or data == nil then
+					-- returning nothing cancels the write: the stored record stays as it is
+					refused = fine and "it was saved by a newer version of the game" or ("it was not understood (" .. tostring(data) .. ")")
+					return nil
+				end
 				merge(data, delta, modes)
 				return data
 			end)
 		end)
+		if refused then
+			ok, err = false, refused
+			break
+		end
 		if ok or attempt == tries then
 			break
 		end
@@ -254,6 +334,13 @@ function PlayerData:_write(record, tries)
 	end
 	if ok then
 		merge(record.stored, delta, modes)
+	elseif refused then
+		-- keep the numbers on screen for this visit, and never try again
+		merge(delta, record.delta, record.modes)
+		record.delta = delta
+		record.dirty = false
+		record.frozen = true
+		self.warn("[ReindeerRun] Toy Book for " .. record.name .. " was left untouched because " .. refused .. ": this visit is not saved.")
 	else
 		-- put it back (together with anything earned meanwhile) for the next save
 		merge(delta, record.delta, record.modes)
@@ -297,9 +384,9 @@ function PlayerData:release(player)
 		park(record.saveWaiters) -- a regular save is running: let it finish first
 	end
 	local ok = true
-	if record.dirty then
+	if record.dirty and not record.frozen then
 		ok = self:_write(record, math.max(1, self.config.SAVE_RETRIES or 3)) == true
-		if not ok then
+		if not ok and not record.frozen then
 			self.warn("[ReindeerRun] Giving up: this visit's Toy Book changes for " .. record.name .. " were not saved.")
 		end
 	end

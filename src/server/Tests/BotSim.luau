@@ -10,7 +10,9 @@
 	  * Tests/RaceCoreSpec  - whole races with every rule checked on every step
 	  * BotSim.report()     - the difficulty report printed by the rule tests:
 	    how often a beginner and a practised player get a present home on each
-	    level, WITHOUT any toy powers (the weakest possible toys).
+	    level WITHOUT any toy powers (the weakest possible toys), with a typical
+	    handful, with the luckiest bag there can be, and with the Mythic toy.
+	    Every power is fresh at the start of each chase, which flatters the toys.
 
 	It is a tuning aid. It does not show that the game is fun.
 ]]
@@ -250,7 +252,10 @@ function Bot:_usePowers(p, deer, lx, lz, dodging)
 	if dodging and core:powerLevel(p, "Dash") > 0 then
 		sim:power(self.id, "Dash")
 	end
-	if awake and d < 14 and not p.decoy then
+	if awake and d < 14 and not p.decoy and deer.mode ~= "doze" then
+		if core:powerLevel(p, "Lullaby") > 0 and sim:power(self.id, "Lullaby") then
+			return
+		end
 		if core:powerLevel(p, "Decoy") > 0 and sim:power(self.id, "Decoy") then
 			return
 		end
@@ -412,6 +417,9 @@ function BotSim.measure(options)
 	options = options or {}
 	local results = {}
 	for _, kind in ipairs(KINDS) do
+		if options.kind and options.kind ~= kind.name then
+			continue
+		end
 		local sim = TestKit.newSim({
 			seed = options.seed or 7,
 			override = function(config)
@@ -467,6 +475,46 @@ function BotSim.measure(options)
 	return results
 end
 
+-- Toy bags worth comparing when the powers are tuned: one lucky find by itself,
+-- then fuller bags. Printed by `python tools/studio_test.py balance`.
+BotSim.BAGS = {
+	{ "no toys", {} },
+	{ "Lucky Shield only (Epic)", { Shield = 1 } },
+	{ "Decoy 2 only (Epic)", { Decoy = 2 } },
+	{ "Snow Flurry 3 only (Legendary)", { Freeze = 3 } },
+	{ "Zoom 3 only (Epic)", { Zoom = 3 } },
+	{ "Dash 3 only (Epic)", { Dash = 3 } },
+	{ "Lullaby only (Mythic)", { Lullaby = 1 } },
+	{ "six Common toys (Zoom 2, Dash 2, Swift 1, Head Start 1)", { Zoom = 2, Dash = 2, Swift = 1, HeadStart = 1 } },
+	{ "typical (Zoom 1, Dash 1, Decoy 1, Swift 2)", { Zoom = 1, Dash = 1, Decoy = 1, Swift = 2 } },
+	{ "three Epics (Zoom 3, Decoy 2, Shield) + Swift 1, Dash 1", { Zoom = 3, Decoy = 2, Shield = 1, Swift = 1, Dash = 1 } },
+	{ "luckiest (Zoom 3, Dash 3, Decoy 3, Flurry 3, Shield, Swift 4, Bell)", { Zoom = 3, Dash = 3, Decoy = 3, Freeze = 3, Shield = 1, Swift = 4, Spark = 1 } },
+}
+
+-- One line per bag and kind of player: presents brought home on each level.
+function BotSim.compare(bags, kinds)
+	local lines = {}
+	local sim = TestKit.newSim({})
+	local config = sim.config
+	table.insert(lines, "BALANCE  presents brought home on levels 1-7 (green of 21 | red of 15 | gold of 6)")
+	for _, bag in ipairs(bags or BotSim.BAGS) do
+		for _, kindName in ipairs(kinds or { "beginner" }) do
+			local results = BotSim.measure({ powers = next(bag[2]) and bag[2] or nil, kind = kindName })
+			local parts = {}
+			for _, tier in ipairs(config.GIFT_TIERS) do
+				local cells = {}
+				for level in ipairs(config.LEVELS) do
+					local cell = results[kindName .. ":" .. level .. ":" .. tier]
+					table.insert(cells, cell and string.format("%2d", cell.escapes) or " -")
+				end
+				table.insert(parts, table.concat(cells, " "))
+			end
+			table.insert(lines, string.format("BALANCE  %-9s %s | %s | %s   %s", kindName, parts[1], parts[2], parts[3], bag[1]))
+		end
+	end
+	return lines
+end
+
 function BotSim.report()
 	local lines = {}
 	local sim = TestKit.newSim({})
@@ -506,6 +554,8 @@ function BotSim.report()
 	end
 	section("no toy powers, using hiding places", { hides = true })
 	section("with a typical handful of toys (Zoom 1, Dash 1, Decoy 1, Swift 2)", { powers = { Zoom = 1, Dash = 1, Decoy = 1, Swift = 2 } })
+	section("with a very lucky bag (Zoom 3, Dash 3, Decoy 3, Freeze 3, Lucky Shield, Swift 4, the Bell's extra spark)", { powers = { Zoom = 3, Dash = 3, Decoy = 3, Freeze = 3, Shield = 1, Swift = 4, Spark = 1 } })
+	section("with the Mythic toy and nothing else (Lullaby)", { powers = { Lullaby = 1 } })
 	return lines
 end
 
