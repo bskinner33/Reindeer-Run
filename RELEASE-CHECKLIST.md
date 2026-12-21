@@ -32,7 +32,7 @@ All on one Windows 11 PC, Roblox Studio 0.751, 20 December 2026, on the code of 
 | [x] How long races against AI racers last on each difficulty, and how three kinds of pretend player fare | Automated (simulation) | TESTING.md, "How fast the AI racers are" |
 | [x] Adversarial clients: teleporting, speed, forged and flooded messages, far-away prompts, jump-and-press, positions that are not numbers, refusing to be moved | Automated | in the rule tests, `play` and `release` above |
 | [x] Test code kept out of the publish file | Automated | checked by the build and by `release` |
-| [x] Built from a clean checkout | Automated | CLEANRESULT |
+| [x] Built from a clean checkout | Automated | a fresh clone builds the same publish file, byte for byte |
 | [x] Security review of what candidate 2 adds, and an independent read of the new code with every finding fixed | Review | SECURITY.md |
 | [x] Roblox's current publishing rules researched (candidate 1; not repeated) | Research | PUBLISHING.md |
 | [ ] Two independent servers of the published game | Live | **not possible before publishing** (section 5) |
