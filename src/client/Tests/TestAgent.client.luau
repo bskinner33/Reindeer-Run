@@ -140,6 +140,35 @@ local function snapshot()
 			end
 		end
 	end
+	-- the AI racers: are their figures here on this screen, named, marked as AI, and moving their limbs?
+	local rivalsSeen, rivalsTagged, rivalsAnimated, rivalsCarrying = 0, 0, 0, 0
+	for _, model in ipairs(CollectionService:GetTagged("ReindeerRunRival")) do
+		local rivalRoot = model:FindFirstChild("Root")
+		if rivalRoot and model:IsDescendantOf(workspace) then
+			rivalsSeen = rivalsSeen + 1
+			local tag = rivalRoot:FindFirstChild("ReindeerRunTag")
+			local label = tag and tag:FindFirstChild("Text")
+			if label and string.find(label.Text, "AI racer", 1, true) then
+				rivalsTagged = rivalsTagged + 1
+			end
+			local torso = model:FindFirstChild("Torso")
+			local leg = torso and torso:FindFirstChild("LegL")
+			local neck = torso and torso:FindFirstChild("NeckJoint")
+			if (leg and leg:IsA("Motor6D") and leg.Transform ~= CFrame.new()) or (neck and neck.Transform ~= CFrame.new()) then
+				rivalsAnimated = rivalsAnimated + 1
+			end
+			if model:FindFirstChild("CarriedPresent") then
+				rivalsCarrying = rivalsCarrying + 1
+			end
+		end
+	end
+	local aiRows = 0
+	local list = root and root:FindFirstChild("Standings") and root.Standings:FindFirstChild("List")
+	for _, row in ipairs(list and list:GetChildren() or {}) do
+		if row:GetAttribute("AI") == true then
+			aiRows = aiRows + 1
+		end
+	end
 	local presentsShown = 0
 	for _, prompt in ipairs(CollectionService:GetTagged("ReindeerRunPrompt")) do
 		if prompt:GetAttribute("Kind") == "Gift" and prompt:GetAttribute("Level") == player:GetAttribute("RRLevel") and prompt.Parent and prompt.Parent.Transparency < 0.5 then
@@ -170,6 +199,13 @@ local function snapshot()
 		serverName = remotes:GetAttribute("ServerName"),
 		othersSeen = othersSeen,
 		othersTagged = othersTagged,
+		rivalsSeen = rivalsSeen,
+		rivalsTagged = rivalsTagged,
+		rivalsAnimated = rivalsAnimated,
+		rivalsCarrying = rivalsCarrying,
+		aiRows = aiRows,
+		rivalsAttr = remotes:GetAttribute("Rivals"),
+		winnerId = remotes:GetAttribute("WinnerId"),
 		presentsShown = presentsShown,
 		trail = trail ~= nil and trail.Enabled or false,
 		roundId = remotes:GetAttribute("RoundId"),
@@ -394,8 +430,18 @@ local function photoCamera()
 		camera.FieldOfView = state.fov or 55
 		camera.CFrame = CFrame.lookAt(state.eye, state.target)
 	elseif state.cam == "chase" then
-		local subject = state.who and Players:GetPlayerByUserId(state.who) or player
-		local root = subject and subject.Character and subject.Character:FindFirstChild("HumanoidRootPart")
+		local root = nil
+		if type(state.who) == "string" then
+			-- an AI racer: follow its figure
+			for _, model in ipairs(CollectionService:GetTagged("ReindeerRunRival")) do
+				if model.Name == "Rival_" .. state.who and model:IsDescendantOf(workspace) then
+					root = model:FindFirstChild("Root")
+				end
+			end
+		else
+			local subject = state.who and Players:GetPlayerByUserId(state.who) or player
+			root = subject and subject.Character and subject.Character:FindFirstChild("HumanoidRootPart")
+		end
 		if not root then
 			return
 		end
@@ -445,7 +491,13 @@ local function photo(data)
 			gui.Enabled = data.hud
 		end
 		pcall(function()
-			game:GetService("StarterGui"):SetCoreGuiEnabled(Enum.CoreGuiType.All, data.hud)
+			local starterGui = game:GetService("StarterGui")
+			starterGui:SetCoreGuiEnabled(Enum.CoreGuiType.All, data.hud)
+			if data.hud then
+				-- The game keeps Roblox's own player list off (its race table is in that
+				-- corner); switching everything back on must not bring it back in pictures.
+				starterGui:SetCoreGuiEnabled(Enum.CoreGuiType.PlayerList, false)
+			end
 		end)
 	end
 	if data.tags ~= nil then

@@ -2,7 +2,8 @@
 	Reindeer Run - pictures for the game's page (real Roblox runtime).
 
 	Started by `python tools/studio_test.py photo --shots --plain-avatars`. Not a
-	test: it stages moments of the real game with four test clients and holds
+	test: it stages moments of the real game with four test clients (and the two
+	AI racers that fill the other workshops) and holds
 	each one long enough for tools/window_shots.py to photograph every client
 	window. Each client is given a different camera, some with the screen display
 	hidden and some with the game's title laid over the view.
@@ -12,6 +13,8 @@
 	  * Comet is made as fast as a carrier for the chase picture, so that she is
 	    in the frame; in the game she is slower
 	  * one puppet is moved to the last level to show the winner's fireworks
+	  * the AI racers are kept waiting at their workshops while the scenes with
+	    Comet are set up, then let go and photographed playing by themselves
 	Everything in view is drawn by the game itself.
 
 	Every scene writes a line with the wall-clock time, so that pictures can be
@@ -126,6 +129,17 @@ function PhotoSession.main(args)
 	for _, player in ipairs(players) do
 		settled(player)
 	end
+	-- (staged: the AI racers wait at their workshops until the scenes with Comet are done,
+	-- so that she is still asleep when the star of the pictures creeps up on her)
+	local rivals = Driver.Hooks.rivals
+	local function holdRivals(waiting)
+		for _, bot in pairs(rivals and rivals.bots or {}) do
+			bot.restUntil = waiting and math.huge or 0
+		end
+	end
+	task.wait(1.5)
+	holdRivals(true)
+	local comet = { speed = config.LEVELS[1].speed, gallop = config.LEVELS[1].gallop, yawn = config.LEVELS[1].yawn }
 
 	-- 2. The seven homes, each with its sleeping reindeer -------------------------------------------
 	for first = 1, #config.LEVELS, 4 do
@@ -270,6 +284,51 @@ function PhotoSession.main(args)
 		local opened = openPresent(P)
 		info(string.format("SCENE opening the present from %d (wall clock), %.0fs into the session; opened %s", os.time(), os.clock() - started, tostring(opened)))
 		task.wait(hold)
+	end
+
+	-- 5b. The AI racers, playing by themselves ---------------------------------------------------------------
+	-- (Comet is her usual self again; nothing about the AI racers is staged from here on)
+	config.LEVELS[1].speed, config.LEVELS[1].gallop, config.LEVELS[1].yawn = comet.speed, comet.gallop, comet.yawn
+	holdRivals(false)
+	local list = core:_rivalList()
+	if #list > 0 then
+		local function follow(seconds, name)
+			-- whoever is carrying a present is the one to watch
+			table.sort(list, function(a, b)
+				return (a.gift and 1 or 0) > (b.gift and 1 or 0)
+			end)
+			local setups = {}
+			for i = 1, #players do
+				local bot = list[(i - 1) % #list + 1]
+				local side = (i % 2 == 0) and -7 or 7
+				setups[i] = with(i == 1 and PLAY or PLAIN, { cam = "chase", who = bot.rival, back = 10 + i * 2, side = side, up = 4 + i, lean = 0.35 })
+			end
+			setups[#players] = with(setups[#players], { logo = { place = "top" } })
+			scene(name, setups, seconds)
+		end
+		task.wait(6)
+		follow(6, "AI racers setting off")
+		waitFor(function()
+			for _, bot in ipairs(list) do
+				if bot.gift and not bot.secured then
+					return true
+				end
+			end
+			return false
+		end, 40)
+		follow(7, "an AI racer running home with a present")
+		waitFor(function()
+			for _, bot in ipairs(list) do
+				if bot.gift and bot.secured then
+					return true
+				end
+			end
+			return false
+		end, 30)
+		follow(7, "an AI racer back at its workshop")
+		for _, player in ipairs(players) do
+			task.spawn(ask, player, "photo", with(PLAY, {}), 5)
+		end
 	end
 
 	-- 6. The Toy Book and a power button ----------------------------------------------------------------

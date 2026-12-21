@@ -9,6 +9,7 @@
 local Config = require(game:GetService("ReplicatedStorage"):WaitForChild("ReindeerRun"):WaitForChild("Config"))
 local Layout = require(game:GetService("ReplicatedStorage"):WaitForChild("ReindeerRun"):WaitForChild("Layout"))
 local RaceCore = require(script.Parent.Parent:WaitForChild("RaceCore"))
+local Rivals = require(script.Parent.Parent:WaitForChild("Rivals"))
 
 local TestKit = {}
 
@@ -67,10 +68,14 @@ Sim.__index = Sim
 	options.random   : a random function to use instead of `rolls`
 	options.override : function(config) to tweak the copied config
 	options.seed     : which presents are out
+	options.rivals   : true = with AI racers, as the game is played. Left out, there
+	                   are none: the rule tests written before them check the
+	                   rules for people exactly as they always did.
 ]]
 function TestKit.newSim(options)
 	options = options or {}
 	local config = deepCopy(Config)
+	config.RIVALS_ENABLED = options.rivals == true
 	if options.tame then
 		for _, level in ipairs(config.LEVELS) do
 			level.speed = 0.5
@@ -95,6 +100,8 @@ function TestKit.newSim(options)
 		return table.remove(rolls, 1) or 0
 	end, options.seed or 1)
 	self.rolls = rolls
+	self.rivals = config.RIVALS_ENABLED and Rivals.new(config, layout, self.core, options.seed or 1) or nil
+	self.rivalEvents = {}
 	self.now = 100
 	self.dt = 1 / 30
 	self.pos = {}
@@ -108,7 +115,15 @@ end
 
 function Sim:drain()
 	for _, e in ipairs(self.core:drainEvents()) do
-		if e.type == "teleport" then
+		if e.type == "rival" then
+			table.insert(self.rivalEvents, e)
+			if e.action == "left" then
+				self.pos[e.id] = nil
+			end
+		end
+		if self.rivals and self.rivals:handle(e) then
+			-- only for an AI racer (the game placing it somewhere)
+		elseif e.type == "teleport" then
 			if self.spawned[e.id] then
 				self.pos[e.id] = { x = e.x, y = e.y, z = e.z }
 				self.teleports[e.id] = (self.teleports[e.id] or 0) + 1
@@ -136,8 +151,18 @@ end
 function Sim:step(dt)
 	dt = dt or self.dt
 	self.now = self.now + dt
+	if self.rivals then
+		-- as in the server script: the AI racers decide and walk, then everybody's
+		-- position goes to the rules together
+		self.rivals:step(self.now, dt)
+		self:drain()
+		self.rivals:fill(self.pos)
+	end
 	self.core:step(self.now, dt, self.pos)
 	self:drain()
+	if self.rivals then
+		self.rivals:fill(self.pos)
+	end
 end
 
 function Sim:advance(seconds)
@@ -390,11 +415,24 @@ function Sim:lastNote(id, kind)
 end
 
 -- Runs a list of { name, fn } cases. Returns a summary table.
-function TestKit.run(suiteName, cases)
+-- `only`: run just the cases whose name contains this text, or one of several texts
+-- with | between them (for a quick look while working).
+function TestKit.run(suiteName, cases, only)
 	local summary = { suite = suiteName, passed = 0, failed = 0, failures = {}, lines = {} }
 	for _, case in ipairs(cases) do
-		local ok, err = pcall(case[2])
-		if ok then
+		local ok, err = true, nil
+		local wanted = only == nil
+		for part in string.gmatch(only or "", "[^|]+") do
+			wanted = wanted or string.find(case[1], part, 1, true) ~= nil
+		end
+		if not wanted then
+			ok = nil
+		else
+			ok, err = pcall(case[2])
+		end
+		if ok == nil then
+			summary.skipped = (summary.skipped or 0) + 1
+		elseif ok then
 			summary.passed = summary.passed + 1
 			table.insert(summary.lines, "PASS  " .. case[1])
 		else

@@ -284,7 +284,9 @@ local function main(args)
 			-- device, and those have only just arrived: give them a moment to lie down
 			local function fine(s)
 				-- (the two friendly village reindeer are counted among the animated ones; they are awake)
-				return s ~= nil and s.deerAsleep >= 1 and s.deerAnimated == s.deer and s.deerSleepingLow == s.deerAsleep
+				-- (in the bigger regions of 1.0-rc2 no sleeping reindeer is near enough to a workshop to be on
+				-- the device there: that is looked at again once the player has walked into the first region)
+				return s ~= nil and s.deerAnimated == s.deer and s.deerSleepingLow == s.deerAsleep
 			end
 			local deerSnap = snap
 			local deadline = os.clock() + 4
@@ -324,6 +326,24 @@ local function main(args)
 	end, 60)
 	check("travel: both players are in the same region and can see each other there", a.inArena and b.inArena and flat(here(P1), here(P2)) < 90, a.inArena and b.inArena)
 	check("travel: reindeer is asleep until a present is taken", deer1.mode == "sleep", deer1.mode)
+	if args.tightStreaming then
+		-- the first reindeer arrives on the device as the player comes near: animated, and lying down asleep
+		local seen = nil
+		local deadline = os.clock() + 6
+		repeat
+			local s = snapshot(P1)
+			if s and s.deerAsleep >= 1 then
+				seen = s
+			else
+				task.wait(0.5)
+			end
+		until seen or os.clock() > deadline
+		if seen then
+			check("travel: a sleeping reindeer that has just arrived on the device is animated and lying down (little of the world is loaded)", seen.deerAnimated == seen.deer and seen.deerSleepingLow == seen.deerAsleep, seen.deerAnimated .. "/" .. seen.deer .. " low " .. seen.deerSleepingLow .. " of " .. seen.deerAsleep)
+		else
+			info("from where the player came into the first region its reindeer is still too far away to be on the device")
+		end
+	end
 	do
 		local snap = snapshot(P1)
 		check("travel: the hint changes to 'grab a present' and the arrow points at one", snap ~= nil and snap.objectiveAttr == "GrabPresent" and snap.hasTarget == true and (snap.presentsShown == perRegion or (args.tightStreaming == true and snap.presentsShown >= 1 and snap.presentsShown <= perRegion)), snap and (tostring(snap.objectiveAttr) .. " / " .. tostring(snap.presentsShown)))
@@ -766,6 +786,8 @@ function PlaySession.run(args)
 		Driver.run(require(script.Parent:WaitForChild("HudSession")).main, args)
 	elseif scenario == "photo" then
 		Driver.run(require(script.Parent:WaitForChild("PhotoSession")).main, args)
+	elseif scenario == "rivals" then
+		Driver.run(require(script.Parent:WaitForChild("RivalSession")).rivals, args)
 	elseif scenario == "crowd" or scenario == "soak" then
 		Driver.run(require(script.Parent:WaitForChild("CrowdSession"))[scenario], args)
 	else

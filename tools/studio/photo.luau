@@ -1,5 +1,5 @@
 -- Run by `python tools/studio_test.py photo --shots --plain-avatars` inside Roblox Studio.
--- Not a test: four clients stage moments of the real game for the pictures on the
+-- Not a test: four clients (and two AI racers) stage moments of the real game for the pictures on the
 -- game's page (src/server/Tests/PhotoSession.luau).
 local HttpService = game:GetService("HttpService")
 local StudioTestService = game:GetService("StudioTestService")
@@ -7,7 +7,7 @@ local args = {
 	reindeerRunTest = true,
 	players = 4,
 	scenario = "photo",
-	maxSeconds = 520,
+	maxSeconds = 640,
 	hold = 7,
 	config = { COUNTDOWN_SECONDS = 24, CHALLENGER_COUNTDOWN_SECONDS = 4, RESULTS_SECONDS = 30, STUDIO_SELF_TEST = false },
 }

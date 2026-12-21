@@ -8,7 +8,7 @@ local args = {
 	players = 2,
 	maxSeconds = 900,
 	menu = true, -- arrive the way a real player does: at the main menu
-	config = {
+	config = { RIVALS_ENABLED = false,
 		COUNTDOWN_SECONDS = 10,
 		CHALLENGER_COUNTDOWN_SECONDS = 4,
 		RESULTS_SECONDS = 6,

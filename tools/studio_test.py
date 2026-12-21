@@ -5,10 +5,16 @@
     python tools/studio_test.py play    # real play session: 1 server + 2 clients
     python tools/studio_test.py levels  # balance probe: one bot plays every level
     python tools/studio_test.py balance # tuning table: pretend players with different bags of toys
+    python tools/studio_test.py rivals1 # one person and five AI racers: a whole race and the rematch
+    python tools/studio_test.py rivals3 # three people, with AI racers making way and filling in
+    python tools/studio_test.py rivals6 # six people: no AI racers until somebody leaves
+    python tools/studio_test.py soakai  # races in a row with two people and four AI racers
     python tools/studio_test.py crowd6  # a full server: 1 server + 6 clients
     python tools/studio_test.py soak6   # twelve races in a row with 6 clients
     python tools/studio_test.py all     # the regression suites
-    python tools/studio_test.py rc      # release candidate: `all`, then crowd6 and soak6
+    python tools/studio_test.py rc      # release candidate: `all`, then rivals6, crowd6 and soak6
+    python tools/studio_test.py unit --only "sledge run"   # a quick partial run of the rule tests
+    python tools/studio_test.py map     # every region as a map of letters, with plan mistakes listed
     python tools/studio_test.py levels --shots   # also save pictures of the test windows to build/shots/
 
 How it works: the place is rebuilt with tools/build_place.py, then Studio is
@@ -164,7 +170,7 @@ class SimulatedDevice:
 
 # name -> (script in tools/studio/, default timeout in seconds, place file)
 SUITES = {
-    "unit": ("unit.luau", 420, TEST_PLACE),
+    "unit": ("unit.luau", 2700, TEST_PLACE),
     "play": ("play.luau", 1080, TEST_PLACE),
     "levels": ("levels.luau", 1080, TEST_PLACE),
     "release": ("release.luau", 360, PLAY_PLACE),
@@ -175,14 +181,25 @@ SUITES = {
     "balance": ("balance.luau", 900, TEST_PLACE),
     "crowd6": ("crowd6.luau", 1680, TEST_PLACE),
     "soak6": ("soak6.luau", 1900, TEST_PLACE),
+    # the AI racers in real sessions: one person and five of them (a whole race), three people
+    # with AI racers making way and filling in, six people and none, and repeated races with both
+    "rivals1": ("rivals1.luau", 2500, TEST_PLACE),
+    "rivals3": ("rivals3.luau", 1900, TEST_PLACE),
+    "rivals6": ("rivals6.luau", 1300, TEST_PLACE),
+    "soakai": ("soakai.luau", 960, TEST_PLACE),
     # not a test: stages scenes for the pictures on the game's page (use with --shots --plain-avatars)
-    "photo": ("photo.luau", 660, TEST_PLACE),
+    "photo": ("photo.luau", 780, TEST_PLACE),
+    # not a test: prints every region as a map made of letters, and the first difficulty table
+    "map": ("map.luau", 900, TEST_PLACE),
 }
-# `all` = the regression suites. Not in it: the solo balance probe (`levels`), the
-# tuning table (`balance`), and the release-candidate runs with a full server of
-# six (`crowd6`, and `soak6`: twelve races in a row) - `rc` runs `all` plus those two.
-ALL = ["unit", "release", "play", "hud", "crowd4", "crowd3", "soak"]
-RC = ALL + ["crowd6", "soak6"]
+# `all` = the regression suites. The older sessions (play, hud, crowd, soak) run
+# with the AI racers switched off: they are the original game with people only.
+# The rivals suites and soakai run with them on. Not in `all`: the solo balance
+# probe (`levels`), the tuning table (`balance`), and the release-candidate runs
+# with a full server of six (`rivals6`, `crowd6`, and `soak6`: twelve races in a
+# row) - `rc` runs `all` plus those three.
+ALL = ["unit", "release", "play", "hud", "rivals1", "rivals3", "crowd4", "crowd3", "soak", "soakai"]
+RC = ALL + ["rivals6", "crowd6", "soak6"]
 
 
 def main() -> int:
@@ -197,6 +214,10 @@ def main() -> int:
                         "very close to them: checks that the game does not depend on far-away things being loaded")
     parser.add_argument("--device", default="", help="run the test clients inside Studio's Device Simulator as these devices "
                         "(comma separated, e.g. iphone_7,ipad_air_5th_generation). Known ids: " + ", ".join(DEVICES))
+    parser.add_argument("--only", default="", help="unit suite: run only the tests whose name contains this text, and no reports "
+                        "(a quick partial run while working - never a substitute for the whole suite)")
+    parser.add_argument("--reports", default="", choices=["", "all", "balance", "rivals", "none"], help="unit suite: which of the tuning "
+                        "tables to print (default: all, or none with --only)")
     args = parser.parse_args()
     devices = [d.strip() for d in args.device.split(",") if d.strip()]
 
@@ -217,6 +238,10 @@ def main() -> int:
                 # on a simulated device the device itself is the screen under test
                 extra = ", stateSeconds = 6" if args.shots else ""
                 text = text.replace("realOnly = false", "realOnly = true" + extra)
+            if name == "unit" and (args.only or args.reports):
+                if args.only:
+                    text = text.replace("local ONLY = nil", "local ONLY = " + json.dumps(args.only), 1)
+                text = text.replace('local REPORTS = "all"', 'local REPORTS = "%s"' % (args.reports or ("none" if args.only else "all")), 1)
             if args.plain_avatars:
                 text = text.replace("reindeerRunTest = true,", "reindeerRunTest = true,\n\tplainAvatars = true,", 1)
             if args.tight_streaming:

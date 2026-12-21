@@ -13,6 +13,7 @@
 
 local shared = game:GetService("ReplicatedStorage"):WaitForChild("ReindeerRun")
 local Nav = require(shared:WaitForChild("Nav"))
+local Layout = require(shared:WaitForChild("Layout"))
 local ToyModels = require(shared:WaitForChild("ToyModels"))
 local TestKit = require(script.Parent:WaitForChild("TestKit"))
 local BotSim = require(script.Parent:WaitForChild("BotSim"))
@@ -405,7 +406,7 @@ test("a carried (unsecured) present cannot be opened", function()
 	eq(why, "NoSecuredPresent", "reason")
 end)
 
-test("presents: nine out per region, a new one appears after one is opened, a different mix every race and server", function()
+test("presents: fourteen out per region, a new one appears after one is opened, a different mix every race and server", function()
 	local sim = twoPlayerRace()
 	local config = sim.config
 	local function outSet(core)
@@ -1079,11 +1080,11 @@ end
 -- Walk up and down a straight line near the mouth of a region for `seconds`,
 -- at `factor` times whatever speed the rules allow at that moment. Stops at a
 -- catch or when the game moves the player. Returns catches, times moved.
-local function paceUpAndDown(sim, id, factor, seconds)
+local function paceUpAndDown(sim, id, factor, seconds, farZ)
 	local p = sim:player(id)
 	local region = sim.layout.regions[p.level]
 	local startTeleports, catches = sim.teleports[id] or 0, p.catches
-	local near, far = region.toWorld(0, 0, -15), region.toWorld(0, 0, -85)
+	local near, far = region.toWorld(0, 0, -15), region.toWorld(0, 0, farZ or -85)
 	local goal = far
 	local deadline = sim.now + seconds
 	while sim.now < deadline and p.catches == catches and (sim.teleports[id] or 0) == startTeleports do
@@ -1136,8 +1137,12 @@ test("running faster than your legs allow is noticed within seconds, with or wit
 	expect(b.gift ~= nil, "and still has the present")
 	honest = sim.core:desiredSpeed(B, sim.now)
 	expect(honest * FAST < honest * sim.config.MOVE_SPEED_TOLERANCE + sim.config.MOVE_SPEED_SLACK, "this speed is inside the short allowance")
+	-- (one long straight run from the near end: turning round inside one of the
+	-- half-second pieces the check measures in would hide a little of the ground covered)
+	walkHonestly(sim, B, region.toWorld(0, 0, -15))
+	eq(b.catches, 0, "still not caught")
 	started = sim.now
-	caught = paceUpAndDown(sim, B, FAST, 40)
+	caught = paceUpAndDown(sim, B, FAST, 40, -(region.depth - 15))
 	eq(caught, 1, "a carrier going too fast is caught")
 	expect(sim.now - started <= 9, "within 9 seconds, even with everything an honest run had saved up: " .. tostring(sim.now - started))
 	eq(b.lastCatchCause, "MovedTooFast", "for moving too fast")
@@ -1680,7 +1685,23 @@ test("Donner telegraphs a charge along a lane; stepping aside dodges it; Blitzen
 		a.level = level
 		local region = sim.layout.regions[level]
 		local deer = sim.core.deer[level]
-		carry(sim, A, "green")
+		local index = nil
+		for i, gift in ipairs(sim.core.gifts[level]) do
+			local open = gift.out and gift.owner == nil and gift.tier == "green"
+			for _, hide in ipairs(region.hides) do
+				open = open and hypot(hide.x - gift.lx, hide.z - gift.lz) > 22
+			end
+			for _, rect in ipairs(region.walls) do
+				open = open and Layout.rectDistance(rect, gift.lx, gift.lz) > 14
+			end
+			if open then
+				index = i
+				break
+			end
+		end
+		expect(index ~= nil, name .. " has a green present out on open ground")
+		sim:goToGift(A, index)
+		expect(sim:grab(A, index), "grab")
 		local lx, lz = region.toLocal(sim.pos[A].x, sim.pos[A].z)
 		local dx, dz = Nav.nearestFree(region.nav, "deer", lx, lz - 12, 6)
 		deer.x, deer.z = dx, dz
@@ -1714,16 +1735,16 @@ test("Donner telegraphs a charge along a lane; stepping aside dodges it; Blitzen
 				break -- the charge is over; what happens next is another test's business
 			end
 		end
-		return a.lives, windups, charges
+		return a.lives, windups, charges, string.format("%d stomps, %d charges, reindeer %s, lives %d, hidden %s, carrying %s, secured %s, last catch %s, %.1fs left", windups, charges, tostring(deer.mode), a.lives, tostring(a.hidden), tostring(a.gift ~= nil), tostring(a.secured), tostring(a.lastCatchCause), limit - sim.now)
 	end
-	local lives, windups, charges = charge("Donner", false)
+	local lives, windups, charges, what = charge("Donner", false)
 	expect(windups >= 1 and charges >= 1, "Donner stomps, then charges")
 	eq(lives, 2, "standing in the lane: caught")
-	lives, windups, charges = charge("Donner", true, 1)
-	expect(charges >= 1, "charged")
+	lives, windups, charges, what = charge("Donner", true, 1)
+	expect(charges >= 1, "charged: " .. what)
 	eq(lives, 3, "stepping aside: safe")
-	lives, windups, charges = charge("Blitzen", true, 2)
-	expect(charges >= 2, "Blitzen charges twice in a row")
+	lives, windups, charges, what = charge("Blitzen", true, 2)
+	expect(charges >= 2, "Blitzen charges twice in a row: " .. what)
 	eq(lives, 3, "and both can be dodged")
 end)
 
@@ -2108,6 +2129,72 @@ test("world: every present, hiding place and den can be reached, by players and 
 	end
 end)
 
+test("world (rc2): every territory has over twice the ground it had, 24-32 places for presents, 12-18 of them out", function()
+	local sim = TestKit.newSim({})
+	local config = sim.config
+	local out = 0
+	for _, n in pairs(config.GIFTS_OUT) do
+		out = out + n
+	end
+	expect(out >= 12 and out <= 18, "12 to 18 presents out at once: " .. out)
+	eq(#config.RC1_DEPTHS, #config.LEVELS, "the old depths are on record for every level")
+	for level, region in ipairs(sim.layout.regions) do
+		local name = config.LEVELS[level].name
+		local was = config.RC1_DEPTHS[level]
+		local before = 2 * region.tan * (config.VILLAGE_RADIUS * was + was * was / 2) - 2 * region.border * was
+		expect(region.area >= 2 * before, string.format("%s has at least twice the ground: %.2f times", name, region.area / before))
+		expect(region.area <= 3.2 * before, string.format("%s is not so big that it is all walking: %.2f times", name, region.area / before))
+		expect(#region.gifts >= 24 and #region.gifts <= 32, name .. " has 24 to 32 places for presents: " .. #region.gifts)
+		eq(sim:countOut(level), out, name .. ": presents out")
+		-- spread out: some near the village, some in the middle, some at the far end; some on either side
+		local thirds, sides = { 0, 0, 0 }, { 0, 0 }
+		for _, gift in ipairs(region.gifts) do
+			local third = math.clamp(math.floor(-gift.z / region.depth * 3) + 1, 1, 3)
+			thirds[third] = thirds[third] + 1
+			sides[gift.x < 0 and 1 or 2] = sides[gift.x < 0 and 1 or 2] + 1
+		end
+		expect(thirds[1] >= 3 and thirds[2] >= 3 and thirds[3] >= 3, string.format("%s has presents near, in the middle and far: %d %d %d", name, thirds[1], thirds[2], thirds[3]))
+		expect(sides[1] >= 6 and sides[2] >= 6, string.format("%s has presents on both sides: %d %d", name, sides[1], sides[2]))
+		-- room for six: the places are not on top of each other, and there is somewhere to hide and something to see
+		expect(#region.hides >= 6, name .. " has at least six hiding places: " .. #region.hides)
+		local marks = 0
+		for _, o in ipairs(region.obstacles) do
+			if o.mark then
+				marks = marks + 1
+			end
+		end
+		expect(marks >= 3, name .. " has at least three landmarks: " .. marks)
+		-- more than one way through: open gaps for everybody, crawl gaps for players, and a sledge run
+		local open, crawl = 0, 0
+		for _, gap in ipairs(region.gaps) do
+			if gap.crawl then
+				crawl = crawl + 1
+			else
+				open = open + 1
+			end
+		end
+		-- (Donner's walls have no wide gaps at all: everybody goes round their ends, and only players through the cracks)
+		expect(open + crawl >= 6, string.format("%s has many ways through its walls: %d wide, %d narrow", name, open, crawl))
+		expect(crawl >= 3, name .. " has several short cuts only players can take: " .. crawl)
+		expect(#region.lanes >= 1, name .. " has a sledge run")
+		for index, lane in ipairs(region.lanes) do
+			eq(region.groundFactor(lane.x, lane.z), config.SLIDE_FACTOR, string.format("%s sledge run %d is fast ground", name, index))
+			for step = -4, 4 do
+				local x, z = lane.x + lane.dx * lane.hl * step / 4.2, lane.z + lane.dz * lane.hl * step / 4.2
+				expect(not Nav.blocked(region.nav, "player", x, z), string.format("%s sledge run %d has nothing standing on it", name, index))
+			end
+		end
+	end
+	-- a racer on a sledge run is allowed its speed by the rules, and no more
+	local race = twoPlayerRace()
+	local region = race.layout.regions[1]
+	local lane = region.lanes[1]
+	local world = region.toWorld(lane.x, 0, lane.z)
+	race:put(A, world)
+	race:advance(0.2)
+	near(race.core:desiredSpeed(A, race.now), race.config.TRAVEL_SPEED * race.config.SLIDE_FACTOR, "faster on the sledge run", 1e-6)
+end)
+
 -- Whole race ---------------------------------------------------------------------------------
 
 test("four bots race a full game against the real reindeer, every rule checked on every step", function()
@@ -2372,8 +2459,8 @@ end)
 
 local RaceCoreSpec = {}
 
-function RaceCoreSpec.run()
-	return TestKit.run("RaceCore rules", cases)
+function RaceCoreSpec.run(only)
+	return TestKit.run("RaceCore rules", cases, only)
 end
 
 return RaceCoreSpec

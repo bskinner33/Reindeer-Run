@@ -106,7 +106,7 @@ do
 	local okStream, detail = pcall(function()
 		return string.format("%s min %d target %d %s %s", tostring(w.StreamingEnabled), w.StreamingMinRadius, w.StreamingTargetRadius, w.StreamingIntegrityMode.Name, w.StreamOutBehavior.Name)
 	end)
-	check("file: instance streaming is on with the intended settings (min 96, target 384, pause outside the loaded area, drop things only when memory is low)", okStream and detail == "true min 96 target 384 PauseOutsideLoadedArea LowMemory", detail)
+	check("file: instance streaming is on with the intended settings (min 96, target 288, pause outside the loaded area, drop things only when memory is low)", okStream and detail == "true min 96 target 288 PauseOutsideLoadedArea LowMemory", detail)
 end
 check("file: the loading screen is in ReplicatedFirst", game:GetService("ReplicatedFirst"):FindFirstChild("Loading", true) ~= nil)
 

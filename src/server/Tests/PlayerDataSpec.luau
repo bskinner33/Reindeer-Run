@@ -583,8 +583,8 @@ end)
 
 local PlayerDataSpec = {}
 
-function PlayerDataSpec.run()
-	return TestKit.run("PlayerData", cases)
+function PlayerDataSpec.run(only)
+	return TestKit.run("PlayerData", cases, only)
 end
 
 return PlayerDataSpec

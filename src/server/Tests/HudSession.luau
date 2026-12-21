@@ -315,11 +315,16 @@ function HudSession.main(args)
 	if not check("the client reports its screen layout", first ~= nil) then
 		return
 	end
-	local rows = 0
-	for _ in ipairs(players) do
-		rows = rows + 1
+	local rows, aiRows = 0, 0
+	do
+		local snap = Driver.snapshot(player)
+		rows, aiRows = snap and snap.standingsRows or 0, snap and snap.aiRows or 0
 	end
-	info(string.format("real screen %dx%d, top bar %d px, touch controls %s, HUD scale %.2f, %d standings row(s)", first.viewport.x, first.viewport.y, first.inset.top, tostring(first.touch), first.scale, rows))
+	info(string.format("real screen %dx%d, top bar %d px, touch controls %s, HUD scale %.2f, %d standings row(s), %d of them AI racers", first.viewport.x, first.viewport.y, first.inset.top, tostring(first.touch), first.scale, rows, aiRows))
+	if core:rivalsOn() then
+		-- a full table is the hard case for a small screen: the two buttons under it must stay above Roblox's jump button
+		check("the standings are as long as they get: six racers, with the AI racers among them", rows == 6 and aiRows >= 1, string.format("%d rows, %d AI", rows, aiRows))
+	end
 	check("Roblox's chat window was made narrower so it stays clear of the level banner", first.chatNarrowed == true, tostring(first.chatNarrowed))
 	local measured = robloxMeasured(first)
 	for name, r in pairs(measured) do

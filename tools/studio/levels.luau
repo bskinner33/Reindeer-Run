@@ -8,7 +8,7 @@ local args = {
 	players = 1,
 	scenario = "levels",
 	maxSeconds = 900,
-	config = {
+	config = { RIVALS_ENABLED = false,
 		COUNTDOWN_SECONDS = 10,
 		CHALLENGER_COUNTDOWN_SECONDS = 4,
 		RESULTS_SECONDS = 6,

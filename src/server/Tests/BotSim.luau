@@ -60,6 +60,7 @@ function BotSim.bot(sim, id, options)
 	self.tier = options.tier or "green"
 	self.powers = options.powers == true
 	self.hides = options.hides == true
+	self.pace = options.pace or 1 -- how much of the speed it is allowed it really runs at
 	self.random = lcg(options.seed or (id * 977 + 13))
 	self.target = nil
 	self.path = nil
@@ -91,7 +92,7 @@ function BotSim.aim(state, region, lx, lz, tx, tz, clock)
 	elseif not Nav.clear(nav, "player", lx, lz, tx, tz) then
 		local path = state.path
 		if not path or state.pathRegion ~= region or clock >= (state.pathAt or 0) or hypot(tx - (state.goalX or tx), tz - (state.goalZ or tz)) > 2 then
-			path = Nav.path(nav, "player", lx, lz, tx, tz, 8000)
+			path = Nav.path(nav, "player", lx, lz, tx, tz, 20000)
 			state.path, state.pathRegion, state.pathAt, state.pathIndex = path, region, clock + 0.5, 1
 			state.goalX, state.goalZ = tx, tz
 		end
@@ -280,7 +281,7 @@ function Bot:step()
 		return
 	end
 	local config = sim.config
-	local speed = core:desiredSpeed(id, sim.now)
+	local speed = core:desiredSpeed(id, sim.now) * self.pace
 	local region = sim.layout.regions[p.level]
 	local lx, lz = region.toLocal(pos.x, pos.z)
 
@@ -456,6 +457,16 @@ function BotSim.measure(options)
 					local info = sim:player(1).lastCatchInfo or {}
 					table.insert(options.detail, string.format("%s L%d #%d %s go%d: %s after %.1fs, %d from home", kind.name, level, index, gift.tier, go, tostring(how), seconds, info.home or -1))
 				end
+				if escaped ~= nil and options.each then
+					-- present by present, for tuning where they are put
+					local rowKey = kind.name .. ":" .. level
+					local row = options.each[rowKey] or {}
+					options.each[rowKey] = row
+					local one = row[index] or { tier = gift.tier, v = -gift.lz / sim.layout.regions[level].depth, tries = 0, escapes = 0 }
+					row[index] = one
+					one.tries = one.tries + 1
+					one.escapes = one.escapes + (escaped and 1 or 0)
+				end
 				if escaped ~= nil then
 					local key = kind.name .. ":" .. level .. ":" .. gift.tier
 					local cell = results[key] or { tries = 0, escapes = 0, seconds = 0, how = {} }
@@ -496,7 +507,11 @@ function BotSim.compare(bags, kinds)
 	local lines = {}
 	local sim = TestKit.newSim({})
 	local config = sim.config
-	table.insert(lines, "BALANCE  presents brought home on levels 1-7 (green of 21 | red of 15 | gold of 6)")
+	local places = {}
+	for _, gift in ipairs(sim.layout.regions[1].gifts) do
+		places[gift.tier] = (places[gift.tier] or 0) + 3 -- three goes at every place
+	end
+	table.insert(lines, string.format("BALANCE  presents brought home on levels 1-7 (green of %d | red of %d | gold of %d)", places.green or 0, places.red or 0, places.gold or 0))
 	for _, bag in ipairs(bags or BotSim.BAGS) do
 		for _, kindName in ipairs(kinds or { "beginner" }) do
 			local results = BotSim.measure({ powers = next(bag[2]) and bag[2] or nil, kind = kindName })
@@ -515,7 +530,7 @@ function BotSim.compare(bags, kinds)
 	return lines
 end
 
-function BotSim.report()
+function BotSim.report(firstOnly)
 	local lines = {}
 	local sim = TestKit.newSim({})
 	local config = sim.config
@@ -548,9 +563,29 @@ function BotSim.report()
 		end
 	end
 	local detail = BotSim.DETAIL and {} or nil -- set BotSim.DETAIL = true to list every catch
-	section("no toy powers at all (the weakest possible toys)", { detail = detail })
+	local each = {}
+	section("no toy powers at all (the weakest possible toys)", { detail = detail, each = each })
+	-- the same, present by present for the beginner, nearest the village first:
+	-- kind (g/r/G), how far out (0 = village edge, 1 = far end), times home out of 3
+	for level, info in ipairs(config.LEVELS) do
+		local row = {}
+		for _, one in pairs(each["beginner:" .. level] or {}) do
+			table.insert(row, one)
+		end
+		table.sort(row, function(a, b)
+			return a.v < b.v
+		end)
+		local cells = {}
+		for _, one in ipairs(row) do
+			table.insert(cells, string.format("%s%.2f:%d", one.tier == "gold" and "G" or string.sub(one.tier, 1, 1), one.v, one.escapes))
+		end
+		table.insert(lines, string.format("DIFFICULTY-DEPTH  %d %-8s %s", level, info.name, table.concat(cells, " ")))
+	end
 	for _, line in ipairs(detail or {}) do
 		table.insert(lines, "DIFFICULTY-DETAIL  " .. line)
+	end
+	if firstOnly then
+		return lines
 	end
 	section("no toy powers, using hiding places", { hides = true })
 	section("with a typical handful of toys (Zoom 1, Dash 1, Decoy 1, Swift 2)", { powers = { Zoom = 1, Dash = 1, Decoy = 1, Swift = 2 } })

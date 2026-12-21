@@ -56,8 +56,8 @@ local cases = {
 
 local TestGateSpec = {}
 
-function TestGateSpec.run()
-	return TestKit.run("Test gate", cases)
+function TestGateSpec.run(only)
+	return TestKit.run("Test gate", cases, only)
 end
 
 return TestGateSpec
