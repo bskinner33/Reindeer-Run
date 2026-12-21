@@ -24,46 +24,82 @@ Earlier decisions (one open world without gates, the village as the safe place, 
 
 Automated tests check that the rules hold. They do not check that the game is fun.
 
+## What changed in release candidate 2
+
+The owner played release candidate 1 and asked for two things: much more room in the places where presents are taken, and opponents when nobody else is online. The rules above are untouched.
+
+| Need | Decision |
+| --- | --- |
+| Bigger territories | Every region is about 1.7 times as deep (208 to 290 studs; it was 122 to 170), which is 2.2 to 2.3 times the ground. Each has 28 places for a present (was 14) with 14 out at a time (was 9), spread over the whole depth; more walls with more gaps, six to ten hiding places, two sledge runs and three or four landmarks. See "The world". |
+| Nobody to race | AI racers take the workshops that people leave empty, up to six racers in all. To the rules they are ordinary racers. See "AI racers". |
+| Still a chase on the late levels | In a deeper region a present close to the village is out of the reindeer's reach. From Vixen's level on there are few of those or none: Nova's presents are all inside her cave, Dancer's all behind the front curtain, and Blitzen sleeps on the ice between the first two channels with the golden presents round him. |
+| Phones | The world is bigger, so each device is sent less of it at a time (288 studs round its player, from 384). |
+
 ## Playing together
 
 - **Roblox decides who is in a server.** Pressing Play on the game's page puts a player into a server with room, as in any Roblox game. A server holds six (the owner sets "Maximum Visitor Count" to 6; see PUBLISHING.md). When a server is full Roblox starts another, and the two never interact.
 - **Play With Friends** opens Roblox's own invitation window (`SocialService:PromptGameInvite`), offered only when Roblox says this account may send invitations. A friend who accepts arrives in the inviter's server. Friends can also join from Roblox's Friends list. All age, privacy and parental settings are Roblox's and are not worked round.
 - **Private servers**, free, when the owner allows them: a server for one family. The session label says "Private".
 - **One world, one race per server.** Everybody is in the same village and walks to the same regions. One countdown, the same on every screen; rematches start by themselves.
-- **Join the race that is running.** A player who arrives during a race starts at level one straight away at a free workshop. A solo practice run becomes a real race, with a short countdown, when a second player arrives.
+- **Join the race that is running.** A player who arrives during a race starts at level one straight away, at a free workshop or at one an AI racer gives up (see "AI racers").
 - **Come back.** A player who drops out and returns to the same server during the same race carries on where they were (level, toys, hearts). Leaving while carrying a present costs what a catch costs.
-- **Who is here.** The standings list everyone in the server, racing or waiting, with friends marked 🤝. Every player has a name tag visible from far away. A short server name ("sleigh name", such as `HOLLY-42`) under the standings and on the menu lets two people check they are in the same game.
+- **Who is here.** The standings list everyone in the server, racing or waiting, with friends marked 🤝, and the AI racers marked "AI". Every player has a name tag visible from far away. A short server name ("sleigh name", such as `HOLLY-42`) under the standings and on the menu lets two people check they are in the same game.
 - **States.** Waiting (an empty server), countdown (everybody in the village: this is the lobby), racing, results with the winner and standings, and the next countdown (the rematch, equal again). The menu's status line and the banner at the top say which one it is and how long is left.
 - **The server log** gets one line whenever somebody joins or leaves or a race starts: numbers only, no names.
 
 **None of this has run on Roblox's servers yet.** Studio has one server. RELEASE-CHECKLIST.md lists the live checks.
 
+## AI racers
+
+When fewer than six people are in a server, AI racers take the workshops that are left, so a child who plays when no friend is online still has a race. These are developer decisions; every number is in `Config.luau` under "AI racers".
+
+- **Who they are.** Five characters, each with its own name, coat, hat and habits. **Jingle**, a cautious beginner: slow, takes the nearest present, likes hiding places, often misses a warning. **Frost**, a balanced competitor. **Peppermint**, an unpredictable explorer who wanders off to presents all over the region. **Blizzard**, an aggressive risk-taker who goes for red and gold and hardly stops. **Snowball**, skilled and strategic: quick to react, remembers the short cuts and the toys. When fewer than five are needed, which ones turn up changes from race to race.
+- **Always marked as AI.** The name tag over each figure has a second line, "AI racer"; the figure has an "AI" badge on its back; the standings show "AI Frost" in pale blue; the results say "Frost (AI) wins!"; the menu and the countdown call them "AI racers (computer players, marked AI)". They are not Roblox players: no account, no avatar, no profile, no chat, not in Roblox's player list, and nothing about them is counted anywhere on the platform.
+- **The same rules.** To the rule engine an AI racer is an ordinary racer. It has three hearts, loses its present and a heart when caught, sits out ten seconds after the third catch, opens presents only at its own chest, gets one toy per present from the same chances, has the same two sparks per present, and every step it takes is judged by the same movement checks. `src/server/Rivals.luau` can do exactly what a person's device can: ask to take a present, ask to open the chest, ask to press a power button, and say where the racer walked. It walks at no more than the speed the rules allow that racer at that moment, times its `pace`, which is never above 1. It never writes to a racer's record, and nothing is advanced by a timer: an AI racer on level five walked out four times and carried four presents home past four reindeer.
+- **Not perfect, on purpose.** Each takes a moment to react, sometimes does not notice a warning at all, dithers after grabbing, fumbles at the present, forgets the crawl-throughs and its toys some of the time, stops to look about, takes a while choosing at the way in, and admires each new toy. Each likes a present that is further out than the easy one, and becomes more careful on a level after its reindeer has caught it.
+- **Three difficulties.** `Config.RIVAL_DIFFICULTY` is `"Gentle"` (the default), `"Normal"` or `"Tough"`. It changes how sharp they are and how much time they take over things, never their speed limit, hearts or toys. Against pretend players in the rule tests, Gentle is a close race for somebody who needs six to ten minutes for the seven levels, Normal for about five minutes, Tough for about three (TESTING.md). Gentle is the default because the game is for children and a first race should not be lost to a computer every time; a grown-up will find Gentle easy.
+- **Patience.** An AI racer that is ahead of the best person takes a longer look at each new toy: on Gentle 12 to 24 seconds for every level it is ahead, on Normal 5 to 9 seconds for every level beyond the first, on Tough none; never more than a minute in all (`Config.RIVAL_REST_MAX_SECONDS`). It is a handicap on the AI racer; no person is made faster or given anything, and an AI racer that is level or behind plays as it always does.
+- **People always come first.**
+  - Every race starts with six racers: the people who are there, and AI racers for the rest. Six people means no AI racers.
+  - A person who arrives during a race joins straight away at level one. If a workshop is free they get it. If AI racers have them all, the one furthest behind makes way at once (of two that are level, one with empty hands). The present it was carrying goes back to its place, its toys leave the shelf and its figure is removed. Nothing it had passes to the person, and the race is not restarted for anybody.
+  - A person who dropped out and comes back during the same race gets their own workshop, level, toys and hearts back, even if an AI racer moved in meanwhile.
+  - A workshop that comes free during a race stays free for 20 seconds in case its owner returns. Then an AI racer joins there at level one, as a late arrival would.
+  - When the last person leaves, the AI racers go too. They never keep a server or a race alive: a race in which no person moves for five minutes restarts as before, however busy the AI racers are.
+- **What counts.** AI racers have no Toy Book, no trophies and no saved data, and nothing they do is counted for anybody. For a person, a race against AI racers counts as a race and winning it as a win (`Config.RIVAL_RACES_COUNT`; set it to false and only races that had another person in them count). When an AI racer wins, the results say so and nobody's wins change.
+- **In the world.** Their figures are built from simple shapes like everything else. The server moves them; each device animates the arms and legs. Players walk through them, as they do through each other. A figure arrives on a device whole or not at all.
+- **What they cost the server.** At most one of them works out a new route in any one update, and each at most every 1.2 seconds. TESTING.md has the measured time.
+- **The switch.** `Config.RIVALS_ENABLED = false` gives the game exactly as it was in release candidate 1: a lone player gets a practice run.
+
+**Nobody has raced them yet.** The tests show that they follow the rules and finish races. Whether they are fun to race, and whether Gentle is right for the family's ages, is for the next playtest; the three difficulty lines and the five lists of habits are there to be changed.
+
 ## The world
 
-A round world. The **village** is in the middle: the big tree, the winners' podium, Santa's sleigh with Dasher and Prancer, and six workshops in a ring. The village is the safe zone, ringed by a glowing green line. Around it, side by side all the way round, are the seven reindeer's homes. Each is a wedge that starts at the village edge and gets wider as it goes out, 120 to 170 studs deep.
+A round world. The **village** is in the middle: the big tree, the winners' podium, Santa's sleigh with Dasher and Prancer, and six workshops in a ring. The village is the safe zone, ringed by a glowing green line. Around it, side by side all the way round, are the seven reindeer's homes. Each is a wedge that starts at the village edge and gets wider as it goes out, 208 to 290 studs deep.
 
 | Level | Reindeer | Home | What is there |
 | --- | --- | --- | --- |
-| 1 | Comet | Sleepy Meadow | Open snow, fences, hay bales, a barn and a windmill. The reindeer sleeps at the far end. |
-| 2 | Cupid | Candy Cane Lane | A gingerbread village: streets and alleys between houses, a fountain. She naps in the village square. |
-| 3 | Donner | Thunder Ridge | A mountain path that zig-zags between rock walls, with a peak. He sleeps on the middle ledge. |
-| 4 | Vixen | Mischief Woods | Thick woods, hollow logs, a great tree, the most hiding places. She dozes in the clearing. |
-| 5 | Nova | Glimmer Hollow | A cave with two mouths, pillars and glowing crystals. |
-| 6 | Blitzen | Lightning Lake | A frozen lake: open water to go round, bridges, smooth ice, a lighthouse. He sleeps on the island. |
-| 7 | Dancer | Starlight Stage | Curtains, giant presents, bright lights, a bandstand. She rests centre stage. |
+| 1 | Comet | Sleepy Meadow | Open snow. A paddock fence with plenty of gates, a sheep pen, an orchard hedge, a far fence; a windmill, a haystack and a barn. The presents nearest the village are a safe first try: Comet sleeps a long way back. |
+| 2 | Cupid | Candy Cane Lane | A gingerbread village of sixteen houses: streets, alleys and back gardens, a fountain and two candy towers. She naps in the village square. |
+| 3 | Donner | Thunder Ridge | A mountain path that zig-zags between five rock walls. The walls have no wide gaps at all: a reindeer goes round each one, a player squeezes through the cracks. Two peaks and a watchtower. He sleeps on the middle ledge. |
+| 4 | Vixen | Mischief Woods | Thickets with hollow logs to crawl through, ten hiding places, two great trees, a tree house and a secret glade in the far corner. She dozes in the big clearing. |
+| 5 | Nova | Glimmer Hollow | A cave. Three mouths, a first cavern, and behind it three chambers with cracks between them; crystal spires and a geode. Every present is inside. She sleeps in the middle chamber, whose only wide door is at the back. |
+| 6 | Blitzen | Lightning Lake | A frozen lake cut by channels of open water, with bridges for everybody and stepping stones for players; igloos, two lighthouses, a far island behind a moat. He sleeps on the ice between the first two channels, with the golden presents round him. |
+| 7 | Dancer | Starlight Stage | The front curtain, the main stage with its two wings, the back curtain, and behind it dressing rooms and prop stores; giant presents and a bandstand. Every present is behind the front curtain. She rests centre stage. |
 
 - **No gates, no loading.** You walk from your workshop along the ring road and through an archway with the reindeer's name and number. During a race only *your* next reindeer's name floats above its archway.
 - **Ways through.** Walls have wide openings that everybody (and the reindeer) can use, and narrow crawl-throughs marked with a green lamp that only players fit through: a shortcut the reindeer has to go round.
 - **Hiding places.** Step into one while the reindeer is not close and has not seen you go in, and it loses you: it looks about, then walks home. Stay too long and it sniffs you out (Nova almost at once).
 - **Ground.** Deep snow slows you; smooth ice speeds you up.
+- **Sledge runs.** Two strips of polished ice in every region, with nothing standing on them. Anybody on one runs 22% faster, with or without a present. They are a quicker way across, not always the shortest.
+- **Landmarks.** Three or four big things per region that can be seen from far off (a windmill, a watchtower, a tree house, a lighthouse...), so that "the present behind the igloo" means something.
 - **Getting home.** You are safe the moment you are inside the village circle, anywhere along its edge. Nobody is teleported: you carry the present to your own toy chest yourself.
 - **Caught.** You pop back to the edge of the village right beside that region, ready to try again. Only the third catch (the time-out) sends you to your workshop.
-- **Size.** Racing ground about 159,000 square studs against 63,000 in v0.5; the whole world reaches about 250 studs from the tree. Everything is built by code from simple shapes. The world is streamed: a device holds what is within about 384 studs of its player (never less than 96), and Roblox pauses a player briefly rather than let them walk into a part of the world that has not arrived. Characters are always sent everywhere; each reindeer arrives whole or not at all. See TESTING.md for what was measured.
+- **Size.** Racing ground about 357,000 square studs (159,000 in release candidate 1, 63,000 in v0.5): from 36,400 in Comet's meadow to 62,200 on Dancer's stage. The whole world reaches about 375 studs from the tree. With six racers spread over seven regions there is room: a region is 80 studs wide at the village and 280 to 360 at its far end. Everything is built by code from simple shapes. The world is streamed: a device holds what is within about 288 studs of its player (never less than 96), and Roblox pauses a player briefly rather than let them walk into a part of the world that has not arrived. Characters are always sent everywhere; each reindeer arrives whole or not at all. See TESTING.md for what was measured.
 
 ## Presents
 
-- Every region has 14 places a present can be; 9 are out at a time (5 green, 3 red, 1 gold). Which nine changes every race and from server to server.
-- **Green**: the shorter runs. On Comet's level they are well away from the reindeer; from the second level on, the reindeer sleeps among them, so every present starts a real chase.
+- Every region has 28 places a present can be (13 green, 10 red, 5 gold); 14 are out at a time (7 green, 5 red, 2 gold). Which fourteen changes every race and from server to server. They are spread over the whole region: at least three in the near third, the middle and the far third, and at least six on either side.
+- **Green**: the shorter runs. On the early levels some are close enough to the village to be safe; the later the level, the fewer of those, and from Nova on a present is never just outside the village.
 - **Red**: deep in the region, beyond the reindeer. A long run home.
 - **Gold**: right beside the sleeping reindeer.
 - Red and gold presents are luckier (better toy chances), so risk is rewarded, but any present completes the level.
@@ -143,7 +179,7 @@ Every special move is announced: the reindeer stops for about a second, the grou
 - Counted as a catch, so nobody can dodge a penalty: resetting or dying while carrying, leaving the region any way except into the village, moving faster than your legs allow while carrying, leaving the game while carrying. Standing on top of scenery is no escape: the reindeer reaches you there.
 - Moving impossibly with nothing in hand costs nothing: you are put back where you were a moment ago ("Whoa, too fast!").
 - Resetting your character with a present that is already safe keeps the present and brings you back where you were in the village, not to your workshop: the walk home is part of the race.
-- A race that had opponents counts as a race (and a win) for whoever finishes it, even if everyone else has left by then. A run that was solo from start to finish is practice.
+- A race that had opponents counts as a race (and a win) for whoever finishes it, even if everyone else has left by then. AI racers are opponents (`Config.RIVAL_RACES_COUNT`). A run that was solo from start to finish, which only happens with the AI racers switched off, is practice.
 - The server decides everything. A player's device sends only two kinds of thing: Roblox's built-in prompt presses (grab, open), and "I pressed this power button". The server checks distance, ownership, whether you have that power, whether it has rested and whether you have a spark, every time. SECURITY.md has the full review.
 - A race ends after 25 minutes with "Time's up!" and no winner (only finishing level seven wins). A race nobody is playing restarts after five minutes.
 
@@ -176,6 +212,6 @@ Saving these between visits is written and switched off (`SAVE_LIFETIME_STATS = 
 
 ## Milestones
 
-RR01–RR03 (playable race, seven levels, art and animation), family-playtest readiness and v0.6 are done. **v1.0 release candidate 1** is this document. It has passed the automated and simulator checks; it has not run on Roblox's servers or been played by people. Publishing, payments, account settings and merging are the owner's (RELEASE-CHECKLIST.md, PUBLISHING.md).
+RR01–RR03 (playable race, seven levels, art and animation), family-playtest readiness, v0.6 and v1.0 release candidate 1 are done. The owner played candidate 1 in Studio. **v1.0 release candidate 2** is this document: bigger territories and AI racers. It has passed the automated and simulator checks; it has not run on Roblox's servers, and nobody has played this version. Publishing, payments, account settings and merging are the owner's (RELEASE-CHECKLIST.md, PUBLISHING.md).
 
-Rollback points: tags `v0.5-alpha` and `v0.6` (private testing only: do not make those public).
+Rollback points: tag `v1.0.0-rc1` (the candidate the owner played: smaller territories, no AI racers), and tags `v0.5-alpha` and `v0.6` (private testing only: do not make those public).

@@ -1,6 +1,6 @@
 # Reindeer Run — security and child-safety review (v1.0)
 
-Reviewed on 19 December 2026 against the code of this branch. This file says what the server checks, how each check is tested, and what is **not** solved. It follows the list in the v1.0 brief. A second, independent read of the changed code was made the same day; what it found and what was changed is at the end.
+Reviewed on 19 December 2026 against the code of release candidate 1, and again on 20 December 2026 for what candidate 2 adds (the section "AI racers"). This file says what the server checks, how each check is tested, and what is **not** solved. It follows the list in the v1.0 brief. A second, independent read of the changed code was made the same day; what it found and what was changed is at the end.
 
 ## How the game is built to resist cheating
 
@@ -39,13 +39,30 @@ These are real limits. None lets a cheater take another player's progress, creat
 5. **Refusing to be moved.** A modified client can ignore the server's "go home" after a catch. It gains nothing (it cannot grab, open or use powers until it is really there, and its character is replaced every few seconds), but it can stand in a region looking as if it were playing.
 6. **Exploits in Roblox itself** are outside the game's control.
 
+## AI racers (added in release candidate 2)
+
+Release candidate 2 adds computer-controlled racers for the places people have not taken (GAME-DESIGN.md, "AI racers"). Reviewed 20 December 2026. What matters for security and child safety:
+
+- **No new way in.** The AI racers run entirely on the server. No device sends anything about them, and no new message was added: the server still reads what devices send in exactly one place. The build and the `release` test still enforce that.
+- **They cannot be impersonated or steered.** A person's record is kept under their Roblox account number; an AI racer's under a text name the server makes up (`AI:Frost`). The power-button message is always handled for the account that sent it. A device can see the AI racers' figures and can do nothing to them: they are anchored parts that belong to the server, with no prompts on them.
+- **They are not accounts.** They are not in Roblox's player list, have no avatar, profile, chat, friends or invitations, and never appear in Roblox's own menus. Nothing is recorded for them: no saved data, no Toy Book, no trophies, no counters. A server with no people in it has no AI racers and does no AI work, so they generate no visits or play time.
+- **Their names and words are fixed.** Five names written by the developer, each shown with "AI". They never say or write anything. No text from a player reaches them.
+- **Same rules, enforced by the same code.** The module that decides what an AI racer does (`src/server/Rivals.luau`) has no access to a racer's record. It calls the same three requests a person's prompts and button call (take, open, use a power) and reports a position, which goes through the same distance, movement and catch checks. An AI racer that moved faster than the rules allow would be caught by the pace check like anybody else; the real sessions check that this count stays at zero.
+- **People cannot be pushed out by them.** A person who arrives always gets a workshop while there are fewer than six people. An AI racer never takes a place from a person, and never holds a present that a person had: when it is removed, its present goes back to where it lay.
+- **A person replacing an AI racer inherits nothing.** Level, toys, hearts and cooldowns start new. A person who returns gets back only their own record.
+- **Do they give anybody an advantage?** A race against AI racers counts for a person's Toy Book counters (races and wins). These are pictures and counts only and give no power. A child could collect wins against Gentle AI racers more easily than against people; `Config.RIVAL_RACES_COUNT = false` makes only races with another person count, if that matters to the owner.
+- **Test controls.** The tests reach the AI racers through the same test-only hooks as everything else, which exist only in the test file. The publish file is checked for them as before.
+
+Tested by: the AI racers' rule tests (same checks refused for them as for people, nothing counted, replacement, return, refill, no AI racers without people) and three real sessions with one, three and six clients (TESTING.md).
+
 ## Child safety
 
 - **Talking.** The only way players can communicate is Roblox's own chat, with Roblox's filtering, age rules and parental controls. The game adds no chat of its own, no private messages, no text boxes, no signs or names written by players. The `release` test fails if a `TextBox` appears in any script.
-- **Text on screen** is written by the developer, apart from players' Roblox names, which Roblox moderates and which are shown as plain text.
+- **Text on screen** is written by the developer (the AI racers' five names included), apart from players' Roblox names, which Roblox moderates and which are shown as plain text.
 - **Friends.** "Play With Friends" opens Roblox's own invite window, and only if Roblox says this account may send invites. The game marks friends in the standings using Roblox's own friend list; it does not store or send it anywhere.
 - **Nothing leaves Roblox.** No web requests, no links, no requests for contact details, no moving players between servers or to other games. The `release` test fails if the services for those are mentioned in any script.
 - **Nothing to buy.** No game passes, products, adverts or paid random items; the `release` test fails on the purchase services too.
+- **AI racers are labelled.** A child is never left to think a computer player is a person: "AI" is over each one's head, on its back, in the standings and in the results.
 - **Personal data.** None collected at launch. The server log holds counts only, no names or account numbers. With saving on (later, after it has been verified) the game stores gameplay counters against the Roblox account number and nothing else; PUBLISHING.md explains deletion.
 - **Content.** No violence, no frightening imagery; being caught is a pop back to the village. A "Fewer effects" switch (less snow and sparkle, no confetti or flashing) is in Settings, and switches itself on when a device struggles.
 - **Private servers** are free when the owner allows them (PUBLISHING.md), so a family can race with nobody else present.

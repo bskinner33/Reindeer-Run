@@ -1,6 +1,37 @@
 # Reindeer Run — release notes
 
+## 1.0.0 release candidate 2 — 20 December 2026
+
+The owner played candidate 1 and asked for two things: more room where the presents are, and somebody to race when no friend is online. No rule of the game has changed.
+
+### For players
+
+- **Much bigger reindeer homes.** Each of the seven is about 2.3 times the size it was. There are 28 places a present can be in each (14 before), with 14 out at a time (9 before), spread from the village edge to the far corners.
+- **More ways through.** More walls with more gaps, crawl-throughs that only a player fits through, six to ten hiding places in every home, and two **sledge runs** of polished ice in each: run along one and you go faster.
+- **Landmarks.** A windmill, candy towers, a watchtower, a tree house, a geode, lighthouses, a bandstand: three or four in every home, so you can tell where you are.
+- **Later homes are cleverer.** Comet's meadow still has safe presents near the village for a first try. Nova's presents are all inside her cave; Dancer's are all behind the curtain; Blitzen sleeps on the ice in the middle of the golden ones.
+- **AI racers.** When fewer than six people are playing, Jingle, Frost, Peppermint, Blizzard and Snowball take the other places. They are computer players, marked "AI" over their heads, on their backs and in the standings. They walk out, grab presents, get chased and caught, lose hearts, sit out time-outs, open presents at their own workshops, find toys and use them, and they can win. They follow exactly the same rules as people and have no secret advantages.
+- **People come first.** A person who arrives takes an AI racer's place straight away, at level one, without the race stopping for anybody else. Six people means no AI racers.
+- **Races against AI racers count.** They are races, not practice, and winning one is a win.
+- **The race table fits six names on small phones.** With six racers always in it, the table's rows now get shorter on a short screen so the Help and Toy Book buttons stay clear of Roblox's jump button.
+
+### Under the bonnet
+
+- **One set of rules.** To the rule engine an AI racer is an ordinary racer. The part that decides what it does can only ask for what a player's device can ask for, and every step it takes goes through the same movement checks.
+- **Three difficulties** (`Config.RIVAL_DIFFICULTY`: Gentle, which is the default, Normal and Tough) and a list of habits for each of the five, all in `Config.luau`. On Gentle and Normal an AI racer that gets ahead of the best person takes longer rests, so a child who keeps going can catch up; it never gets slower feet or easier reindeer, and on Tough it does not wait at all. `Config.RIVALS_ENABLED = false` gives the game as it was.
+- **Nothing counted for an AI racer**: no saved data, no Toy Book, no trophies, no platform activity. A server with no people in it has no AI racers either.
+- **Phones.** The world is bigger, so less of it is sent to a device at a time (288 studs round the player instead of 384). The AI racers' figures are built from simple shapes; the server moves one part of each and every device animates the rest.
+- **New tests**: the AI racers' own rule tests, three real sessions (one person with five AI racers, three with three, six people), five races in a row with two people and four AI racers, and a map check that every gap, crawl-through and sledge run is clear. TESTING.md has the results.
+
+### Not yet
+
+- Played by anybody. Whether the AI racers are fun to race, and whether Gentle suits the family's ages, is what the next playtest is for.
+- Run on a real phone or on Roblox's servers. See RELEASE-CHECKLIST.md.
+- Gamepad buttons for the powers.
+
 ## 1.0.0 release candidate 1 — 19 December 2026
+
+(Tag `v1.0.0-rc1`. Played by the owner in Studio.)
 
 The first version meant for the public. It keeps every rule of the game the designers made (seven reindeer, grab and run, open at your own workshop, three hearts, a ten-second rest, no stealing, magic toys, everyone equal at the start) and changes what a public game needs.
 

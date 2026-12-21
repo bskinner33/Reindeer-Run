@@ -2,11 +2,11 @@
 
 One page for the grown-up who is setting up a game. No programming needed.
 
-**What it is.** A Christmas race for 1–6 players in one snowy world. Follow the arrow to a sleeping reindeer, grab a present, run back to the village before the reindeer catches you, and open the present at your own toy chest to find a magic toy with a power. First to beat all seven reindeer wins. There is nothing to buy, no adverts and no fighting. Being caught is a gentle pop back to the village.
+**What it is.** A Christmas race for six in one snowy world: up to six people, with AI racers (computer players, marked "AI") in any place a person has not taken, so there is a race even when no friend is online. Follow the arrow to a sleeping reindeer, grab a present, run back to the village before the reindeer catches you, and open the present at your own toy chest to find a magic toy with a power. First to beat all seven reindeer wins. There is nothing to buy, no adverts and no fighting. Being caught is a gentle pop back to the village.
 
-![Moments from automated test races](docs/demo-storyboard.jpg)
+![Moments from a staged session with four players and two AI racers](docs/demo-storyboard.jpg)
 
-*Moments from automated test races in Roblox Studio (test players shown as plain figures). Each picture is what one player sees on their own screen.*
+*Moments from a staged test session in Roblox Studio (test players shown as plain figures). Each picture is what the first player sees on their own screen.*
 
 ## 1. Try it on your own PC first (5 minutes)
 
@@ -14,7 +14,8 @@ You need Roblox Studio (free, signed in) and Python 3.
 
 1. In this folder run `python tools/build_place.py`. It writes `build/ReindeerRun.rbxlx`.
 2. In Roblox Studio: **File → Open from File…** and choose that file.
-3. Next to the blue Play button, open the little list and choose **Server & Clients**, set **2** players, and press Play. Two game windows open: that is two players on one PC. Click in a window to play that player. Stop with the red **End Session** button.
+3. Press the blue **Play** button to play by yourself against five AI racers. Stop with the red **Stop** button.
+4. For two people on one PC: next to the Play button, open the little list and choose **Server & Clients**, set **2** players, and press Play. Two game windows open, and four AI racers make up the six. Click in a window to play that player. Stop with the red **End Session** button.
 
 Listen while you are there: nobody has heard the music or the sounds yet.
 
@@ -52,14 +53,16 @@ On a phone or tablet: move with the thumbstick on the left, jump with the button
 
 ## 5. Good to know
 
-- Playing alone is a practice run. When a second player arrives, a real race starts after a short countdown.
-- Up to six race at once. Someone who joins during a race starts racing straight away; someone who drops out and comes back carries on where they were.
+- **AI racers.** Six race at a time. Places that people have not taken go to AI racers: Jingle, Frost, Peppermint, Blizzard and Snowball. They are computer players, not people: "AI" is written over their heads, on their backs and beside their names in the standings. They play by exactly the same rules as you, get caught, make mistakes, and sometimes win. They cannot chat.
+- **People come first.** When a person arrives, an AI racer gives up its place straight away; the race carries on for everybody else.
+- **Too hard or too easy?** One line in `src/shared/Config.luau`, `Config.RIVAL_DIFFICULTY`, is `"Gentle"`, `"Normal"` or `"Tough"`. It is set to Gentle, which is meant for children; a grown-up will probably win easily and should try Normal or Tough. Change it and build again. `Config.RIVALS_ENABLED = false` switches the AI racers off.
+- Someone who joins during a race starts racing straight away; someone who drops out and comes back carries on where they were.
 - A race ends by itself after 25 minutes, and starts again if everybody stops playing for 5 minutes.
 - Toy powers last for that race only. Every race starts everybody equal.
 - The Toy Book and its trophies are emptied when you leave the game. Keeping them between visits is built but switched off until it has been checked on Roblox.
 - **Settings** (on the menu) has switches for music, sounds and "Fewer effects". Fewer effects is gentler on the eyes and on slow phones.
 - The chat window is Roblox's own and follows each player's Roblox account settings.
-- This version has been tested by automated players on one PC and in Studio's phone and tablet simulator. **It has not been played by people, on a real phone or tablet, or on Roblox's own servers yet.**
+- This version (release candidate 2) has been tested by automated players on one PC and in Studio's phone and tablet simulator. **Nobody has played it, and it has not run on a real phone or tablet or on Roblox's own servers yet.** The version before it, with smaller reindeer homes and no AI racers, was played by its owner in Studio.
 
 ## 6. If something goes wrong
 
