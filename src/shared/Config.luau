@@ -18,7 +18,7 @@
 
 local Config = {}
 
-Config.VERSION = "1.0.0-rc1"
+Config.VERSION = "1.0.0-rc2"
 
 -- Race rules ---------------------------------------------------------------
 Config.MAX_RACERS = 6 -- one workshop each; more players than this wait for a turn
@@ -38,6 +38,112 @@ Config.LATE_JOIN = true
 -- Which server somebody lands in is decided by Roblox alone (its normal
 -- matchmaking, "Join friend", invitations and private servers). The game never
 -- moves anybody between servers.
+
+-- AI racers (developer decisions, provisional numbers) ---------------------------
+-- Nobody has to race alone: workshops that no person is using are given to
+-- computer-controlled racers, so that a race always has RIVAL_TARGET_RACERS in it.
+-- They are ordinary racers to the rule engine: the same presents, reindeer,
+-- hearts, time-outs, toys, powers, speeds and movement checks as people, and no
+-- others. They are marked "(AI)" wherever their names are shown. A person always
+-- comes first: somebody who arrives when every workshop is taken gets the
+-- workshop of the AI racer who is furthest behind (its present goes back, its
+-- progress is not passed on). They are not Roblox accounts and nothing about
+-- them is ever saved. false = no AI racers (somebody alone gets a practice run).
+Config.RIVALS_ENABLED = true
+Config.RIVAL_TARGET_RACERS = 6 -- people plus AI racers in one race (never more than MAX_RACERS)
+-- One of the names in RIVAL_DIFFICULTIES. Gentle is a close race for somebody who
+-- takes six to ten minutes over the seven levels; Normal for about five minutes;
+-- Tough for about three (measured against pretend players: TESTING.md).
+Config.RIVAL_DIFFICULTY = "Gentle"
+Config.RIVAL_REFILL_SECONDS = 20 -- a workshop that came free during a race gets an AI racer after this long
+-- true: a race against AI racers counts as a race in the Toy Book ("Races", "Wins"
+-- and their trophies). false: only races against other people do.
+Config.RIVAL_RACES_COUNT = true
+Config.RIVAL_REST_MAX_SECONDS = 60 -- the longest an AI racer ever stands admiring a toy (its rest and its patience together)
+Config.RIVAL_THINK_SECONDS = 0.2 -- how often an AI racer looks around and changes its mind
+Config.RIVAL_REPATH_SECONDS = 1.2 -- how often one may work out a new way round the walls
+-- Who they are. Every number is a habit, never an advantage:
+--   pace       0..1, how much of the speed the rules allow them they really run at
+--   reaction   seconds before they react to a warning (a stomp, a pounce ring)
+--   notice     0..1, how often they notice such a warning at all
+--   hesitation seconds they stand there after grabbing ("I've got it! ...which way?")
+--   fumble     seconds they take to pick a present up or open the chest once they are there
+--   rest       seconds they admire a new toy before setting off again
+--   ponder     seconds they stand at the way into a region, choosing a present
+--   dawdle     0..1, how often (every few seconds of walking) they stop to look about
+--   shortcuts  0..1, how often they remember the crawl-through gaps
+--   hides      0..1, how often they duck into a hiding place that is on their way
+--   magic      0..1, how often they remember a toy power when it would help
+--   reach      studs further than the nearest present that they like to go for one (0 =
+--              always the easy one). Being caught on a level makes them more careful there.
+--   whim       studs of pure fancy when choosing a present (0 = always the sensible one)
+--   wants      studs added to the length of an outing when it weighs up a red / gold
+--              present against a green one (positive: would rather not; negative: goes
+--              out of its way for one), and `deer`: the same for a present that is
+--              close to a reindeer that is already awake
+--   patience   seconds of extra rest for every level they are ahead of the best person,
+--              beyond the difficulty's `lead` (kind to beginners; a handicap on the AI
+--              racer only: no person is made faster or given anything)
+--   look       colours and hat of their figure (server/World/RivalModel)
+Config.RIVAL_ROSTER = {
+	{
+		key = "Frost",
+		name = "Frost",
+		about = "balanced competitor",
+		pace = 0.94, reaction = 0.5, notice = 0.8, hesitation = 0.7, fumble = 0.6, rest = 8, ponder = 3, dawdle = 0.25, shortcuts = 0.55, hides = 0.2, magic = 0.7, reach = 90, whim = 40,
+		wants = { red = 40, gold = 70, deer = 40 },
+		patience = 5,
+		look = { coat = { 96, 170, 235 }, trim = { 240, 248, 255 }, hat = "bobble", skin = { 236, 200, 170 } },
+	},
+	{
+		key = "Jingle",
+		name = "Jingle",
+		about = "cautious beginner",
+		pace = 0.86, reaction = 0.8, notice = 0.6, hesitation = 1.3, fumble = 1.0, rest = 12, ponder = 5, dawdle = 0.4, shortcuts = 0.2, hides = 0.8, magic = 0.4, reach = 15, whim = 25,
+		wants = { red = 400, gold = 600, deer = 150 },
+		patience = 6,
+		look = { coat = { 70, 170, 96 }, trim = { 250, 214, 80 }, hat = "elf", skin = { 244, 214, 190 } },
+	},
+	{
+		key = "Blizzard",
+		name = "Blizzard",
+		about = "aggressive risk-taker",
+		pace = 0.98, reaction = 0.45, notice = 0.75, hesitation = 0.35, fumble = 0.35, rest = 5, ponder = 1.5, dawdle = 0.1, shortcuts = 0.5, hides = 0, magic = 0.8, reach = 140, whim = 50,
+		wants = { red = -40, gold = -90, deer = -10 },
+		patience = 3,
+		look = { coat = { 214, 64, 69 }, trim = { 40, 44, 60 }, hat = "flaps", skin = { 214, 170, 140 } },
+	},
+	{
+		key = "Peppermint",
+		name = "Peppermint",
+		about = "unpredictable explorer",
+		pace = 0.92, reaction = 0.6, notice = 0.7, hesitation = 0.8, fumble = 0.6, rest = 8, ponder = 4, dawdle = 0.45, shortcuts = 0.8, hides = 0.5, magic = 0.6, reach = 70, whim = 200,
+		wants = { red = 10, gold = 30, deer = 20 },
+		patience = 5,
+		look = { coat = { 250, 250, 250 }, trim = { 220, 50, 70 }, hat = "stripe", skin = { 170, 120, 90 } },
+	},
+	{
+		key = "Snowball",
+		name = "Snowball",
+		about = "skilled strategic racer",
+		pace = 0.98, reaction = 0.32, notice = 0.93, hesitation = 0.3, fumble = 0.3, rest = 6, ponder = 2, dawdle = 0.08, shortcuts = 0.95, hides = 0.4, magic = 0.95, reach = 50, whim = 20,
+		wants = { red = 80, gold = 140, deer = 80, plan = true },
+		patience = 4,
+		look = { coat = { 150, 110, 210 }, trim = { 255, 255, 255 }, hat = "earmuffs", skin = { 250, 224, 196 } },
+	},
+}
+-- How good they are, for tuning after playing. Each line changes the habits above:
+-- `pace` is multiplied in (and can never go above 1); `slow` multiplies reaction,
+-- hesitation and fumble; `rest` multiplies the time they take over things (rest,
+-- ponder, dawdle); `whim` and `reach` multiply those; `notice`, `shortcuts` and
+-- `magic` are multiplied in (never above 0.98); `patience` multiplies the patience,
+-- and `lead` is how many levels they may be ahead of the best person before they
+-- start to wait (0: as soon as they are ahead at all).
+Config.RIVAL_DIFFICULTIES = {
+	Gentle = { pace = 0.9, slow = 1.5, rest = 1.8, whim = 1.2, reach = 1.0, notice = 0.75, shortcuts = 0.6, magic = 0.6, patience = 4, lead = 0 },
+	Normal = { pace = 0.93, slow = 1.15, rest = 1.25, whim = 1.0, reach = 1.0, notice = 1.0, shortcuts = 1.0, magic = 1.0, patience = 1.5, lead = 1 },
+	Tough = { pace = 1.0, slow = 0.7, rest = 0.35, whim = 0.5, reach = 0.35, notice = 1.15, shortcuts = 1.3, magic = 1.2, patience = 0 },
+}
 
 -- Races that never finish (developer decisions, provisional numbers) -------------
 -- A race ends by itself after this long. Nobody wins a race that runs out of
@@ -161,7 +267,9 @@ Config.MUSIC_SOUND_ID = ""
 -- speed   : chase speed close to you, in studs/second (approved range 10 - 13.5)
 -- gallop  : speed while it is still far away and catching up (it slows to `speed`
 --           once it is within GALLOP_FROM studs, so it never simply outruns you)
--- depth   : how far the reindeer's region reaches out from the village
+-- depth   : how far the reindeer's region reaches out from the village. From rc2
+--           these are 1.7 times what they were (Config.RC1_DEPTHS, kept for the
+--           tests and the documents): well over twice the ground in every region.
 -- lead    : 0..1, how much it aims ahead of a running player
 -- cutoff  : 0..1, how much it aims at your way home instead of at you
 -- notice  : how close an awake reindeer must be to spot a carrier who had hidden
@@ -180,13 +288,14 @@ Config.MUSIC_SOUND_ID = ""
 -- magic   : 0..1, how long toy magic works on this reindeer (decoys, snow flurries
 --           and lullabies last seconds * magic). The later reindeer shake magic
 --           off sooner, so toys help there but never do the running for you.
+Config.RC1_DEPTHS = { 122, 134, 146, 154, 160, 166, 170 }
 Config.LEVELS = {
 	{
 		name = "Comet",
 		place = "Sleepy Meadow",
 		blurb = "A slow sleepyhead. Perfect for learning!",
 		theme = "meadow",
-		depth = 122,
+		depth = 208,
 		speed = 10.0,
 		gallop = 13,
 		lead = 0,
@@ -199,7 +308,7 @@ Config.LEVELS = {
 		place = "Candy Cane Lane",
 		blurb = "Sweet, but she hops! Leave the ring.",
 		theme = "candy",
-		depth = 134,
+		depth = 228,
 		speed = 10.5,
 		gallop = 15,
 		lead = 0.3,
@@ -213,7 +322,7 @@ Config.LEVELS = {
 		place = "Thunder Ridge",
 		blurb = "Stomps, then CHARGES. Step aside!",
 		theme = "ridge",
-		depth = 146,
+		depth = 248,
 		speed = 11.0,
 		gallop = 16,
 		lead = 0.3,
@@ -226,7 +335,7 @@ Config.LEVELS = {
 		place = "Mischief Woods",
 		blurb = "Sneaky! She cuts you off and pounces.",
 		theme = "woods",
-		depth = 154,
+		depth = 262,
 		speed = 11.5,
 		gallop = 17,
 		lead = 0.5,
@@ -241,7 +350,7 @@ Config.LEVELS = {
 		place = "Glimmer Hollow",
 		blurb = "Her glowing antlers find you, even hiding.",
 		theme = "hollow",
-		depth = 160,
+		depth = 272,
 		speed = 12.0,
 		gallop = 18,
 		lead = 0.5,
@@ -255,7 +364,7 @@ Config.LEVELS = {
 		place = "Lightning Lake",
 		blurb = "Lightning strikes twice: two charges!",
 		theme = "lake",
-		depth = 166,
+		depth = 282,
 		speed = 12.8,
 		gallop = 19,
 		lead = 0.6,
@@ -269,7 +378,7 @@ Config.LEVELS = {
 		place = "Starlight Stage",
 		blurb = "The grand finale. She twirls, leaps AND charges!",
 		theme = "stage",
-		depth = 170,
+		depth = 290,
 		speed = 13.5,
 		gallop = 20,
 		lead = 0.6,
@@ -289,15 +398,16 @@ Config.LEVELS = {
 Config.VILLAGE_REINDEER = { "Dasher", "Prancer" }
 
 -- Presents -----------------------------------------------------------------------
--- Every region has at least 14 places where a present can be. Nine are out at
--- any one time; when a present is opened, a new one appears somewhere else.
+-- Every region has 28 places where a present can be. Fourteen are out at any
+-- one time; when a present is opened, a new one appears somewhere else.
 --   green : the shorter runs home. On the first level they are well away from
 --           the reindeer; from the second level on, the reindeer naps in the
 --           middle of its presents, so every present starts a real chase.
---   red   : deep in the region, beyond the reindeer. A long run home, but luckier.
+--   red   : deep in the region, beyond the reindeer, with more walls to get
+--           through on the way back. A long run home, but luckier.
 --   gold  : right beside the sleeping reindeer. Riskiest, luckiest.
 Config.GIFT_TIERS = { "green", "red", "gold" }
-Config.GIFTS_OUT = { green = 5, red = 3, gold = 1 } -- how many of each are out at once
+Config.GIFTS_OUT = { green = 7, red = 5, gold = 2 } -- how many of each are out at once
 Config.GIFT_RETURN_SECONDS = 3 -- a new present appears this long after one is opened
 
 -- Magic toys -----------------------------------------------------------------

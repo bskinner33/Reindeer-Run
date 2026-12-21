@@ -4,7 +4,9 @@
 
 	Every reindeer region has one grid. A square is either free or blocked,
 	separately for reindeer ("deer") and for people ("player"): a crawl-through
-	gap is free for players and blocked for reindeer.
+	gap is free for players and blocked for reindeer. A third layer, "walker",
+	is the players' map without the crawl-through gaps: the way somebody goes
+	who has forgotten the short cuts (AI racers do, now and then).
 
 	Coordinates are the region's own (x, z). Squares are stored row by row in
 	plain arrays of booleans (true = blocked).
@@ -21,11 +23,13 @@ function Nav.new(minX, minZ, maxX, maxZ, cell)
 		nz = math.max(1, math.ceil((maxZ - minZ) / cell)),
 		deer = {},
 		player = {},
+		walker = {},
 	}
 	local count = grid.nx * grid.nz
 	for i = 1, count do
 		grid.deer[i] = false
 		grid.player[i] = false
+		grid.walker[i] = false
 	end
 	return grid
 end

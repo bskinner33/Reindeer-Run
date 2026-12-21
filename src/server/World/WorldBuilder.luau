@@ -485,6 +485,14 @@ local function buildRegion(folder, config, layout, index)
 	for _, slide in ipairs(region.slides) do
 		Props.slide(model, frame * CFrame.new(slide.x, 0, slide.z), slide.r)
 	end
+	for _, lane in ipairs(region.lanes) do
+		-- its arrows point at whichever end is nearer the village
+		local dx, dz = lane.dx, lane.dz
+		if dz < 0 then
+			dx, dz = -dx, -dz
+		end
+		Props.lane(model, along(lane.x, lane.z, dx, dz), lane.hl * 2, lane.ht)
+	end
 
 	-- scenery. Landmarks are solid all the way through, so nobody can stand
 	-- inside one where the reindeer cannot follow.

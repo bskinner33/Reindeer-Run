@@ -11,6 +11,11 @@
 	remote event, "UsePower" (a power button was pressed). It carries only the
 	name of the power; the rule engine decides whether that player has the
 	power, whether it has rested, and what it does.
+
+	AI racers (server/Rivals) fill the workshops no person is using. They are
+	not Roblox players: each is a figure made of parts that this script moves to
+	where Rivals says it is, and its position goes to the rule engine together
+	with the players' positions. No client can speak for one.
 ]]
 
 local Players = game:GetService("Players")
@@ -23,12 +28,14 @@ local shared = ReplicatedStorage:WaitForChild("ReindeerRun")
 local Config = require(shared:WaitForChild("Config"))
 local Layout = require(shared:WaitForChild("Layout"))
 local RaceCore = require(script.Parent:WaitForChild("RaceCore"))
+local Rivals = require(script.Parent:WaitForChild("Rivals"))
 local PlayerData = require(script.Parent:WaitForChild("PlayerData"))
 local Achievements = require(script.Parent:WaitForChild("Achievements"))
 local worldFolder = script.Parent:WaitForChild("World")
 local WorldBuilder = require(worldFolder:WaitForChild("WorldBuilder"))
 local ToyModels = require(shared:WaitForChild("ToyModels"))
 local Props = require(worldFolder:WaitForChild("Props"))
+local RivalModel = require(worldFolder:WaitForChild("RivalModel"))
 local Build = require(shared:WaitForChild("Build"))
 
 -- Automated tests. Everything they need lives in the "Tests" folders, which
@@ -57,6 +64,12 @@ local core = RaceCore.new(Config, layout, function()
 	return rng:NextNumber()
 end, seed)
 local playerData = PlayerData.new(Config)
+-- the AI racers: what they decide and where they walk (their figures are further down)
+local rivals = Rivals.new(Config, layout, core, seed)
+local rivalViews = {} -- [id] = the figure of one AI racer
+local rivalFolder = Instance.new("Folder")
+rivalFolder.Name = "ReindeerRunRivals"
+rivalFolder.Parent = workspace
 
 local remotes = Instance.new("Folder")
 remotes.Name = "ReindeerRunRemotes"
@@ -72,6 +85,8 @@ remotes:SetAttribute("Phase", "Waiting")
 remotes:SetAttribute("Saving", playerData:isSaving())
 remotes:SetAttribute("TestMode", testArgs ~= nil)
 remotes:SetAttribute("TestMenu", testArgs ~= nil and testArgs.menu == true) -- test sessions skip the main menu unless they ask for it
+remotes:SetAttribute("RivalsOn", core:rivalsOn()) -- are workshops without a person given to AI racers?
+remotes:SetAttribute("Rivals", "[]") -- the AI racers that are here, for the standings on every screen
 
 -- Which server a player lands in is Roblox's business alone: its normal
 -- matchmaking, "Join friend", invitations and private servers. This script never
@@ -168,10 +183,45 @@ local function teleport(session, e)
 	end
 end
 
+-- AI racers' figures -----------------------------------------------------------------
+
+local function addRivalFigure(e)
+	if rivalViews[e.id] then
+		return
+	end
+	for _, entry in ipairs(Config.RIVAL_ROSTER) do
+		if entry.key == e.key then
+			-- built out of sight; it is moved to where the racer is in the same step
+			local view = RivalModel.build(rivalFolder, entry, CFrame.new(0, -60, 0))
+			view.entry = entry
+			view.toys = 0
+			rivalViews[e.id] = view
+			return
+		end
+	end
+end
+
+local function removeRivalFigure(id)
+	local view = rivalViews[id]
+	if view then
+		rivalViews[id] = nil
+		view.model:Destroy() -- (a present it was carrying is part of the figure, and goes with it)
+	end
+end
+
 local function applyEvents()
 	for _, e in ipairs(core:drainEvents()) do
 		local session = e.id and byId[e.id]
-		if e.type == "teleport" then
+		if e.type == "rival" then
+			rivals:handle(e)
+			if e.action == "joined" then
+				addRivalFigure(e)
+			else
+				removeRivalFigure(e.id)
+			end
+		elseif rivals:handle(e) then
+			-- the game placing an AI racer somewhere: Rivals knows, the figure follows
+		elseif e.type == "teleport" then
 			if session then
 				teleport(session, e)
 			end
@@ -434,10 +484,22 @@ local function onCharacter(session, character)
 	applyEvents()
 end
 
+-- How long the rules take (see the heartbeat at the end of this script).
+local perf = { steps = 0, total = 0, worst = 0, allSteps = 0, allTotal = 0, allWorst = 0, searches = 0, rivalErrors = 0 }
+
+-- The AI racers must never stop the race for people: if their code fails, the
+-- failure is counted and written to the log (three times at most) and the rules carry on.
+local function rivalsFailed(err)
+	perf.rivalErrors = perf.rivalErrors + 1
+	if perf.rivalErrors <= 3 then
+		warn("[ReindeerRun] AI racers: " .. tostring(err))
+	end
+end
+
 -- One line in the server log whenever somebody comes or goes or a race starts.
 -- Numbers only: no names or ids of players are written to the log.
 local function logSession(what)
-	local here, racing = 0, 0
+	local here, racing, ai = 0, 0, 0
 	for _, player in ipairs(Players:GetPlayers()) do
 		here = here + 1
 		local p = core.players[player.UserId]
@@ -445,9 +507,16 @@ local function logSession(what)
 			racing = racing + 1
 		end
 	end
+	for _ in pairs(rivalViews) do
+		ai = ai + 1
+	end
 	-- "too fast" counts how often the movement checks stepped in since this server
 	-- started (teleport check / pace check). With honest players both stay at 0.
-	print(string.format("[ReindeerRun] sleigh %s: %s. %d here, %d racing. Race %d, %s. Too fast: %d/%d.", SERVER_NAME, what, here, racing, core.roundId, core.phase, core.tooFast.budget, core.tooFast.pace))
+	-- "Rules" is how long one step of the rules and the AI racers took on this server
+	-- since the last line: the average and the longest, in thousandths of a second.
+	local average = perf.steps > 0 and perf.total / perf.steps * 1000 or 0
+	print(string.format("[ReindeerRun] sleigh %s: %s. %d here, %d racing, %d AI racers. Race %d, %s. Too fast: %d/%d. Rules: %.2f ms, longest %.1f ms.", SERVER_NAME, what, here, racing, ai, core.roundId, core.phase, core.tooFast.budget, core.tooFast.pace, average, perf.worst * 1000))
+	perf.steps, perf.total, perf.worst = 0, 0, 0
 end
 
 local function onPlayerAdded(player)
@@ -617,6 +686,86 @@ local function syncCarryVisual(session, p)
 	end
 end
 
+-- The AI racers' figures go where server/Rivals says the racers are (every step).
+local function syncRivalFigures()
+	for id, view in pairs(rivalViews) do
+		local bot = rivals:view(id)
+		if bot and bot.x then
+			if view.x ~= bot.x or view.z ~= bot.z or view.y ~= bot.y or view.fx ~= bot.fx or view.fz ~= bot.fz then
+				view.x, view.y, view.z, view.fx, view.fz = bot.x, bot.y, bot.z, bot.fx, bot.fz
+				local position = Vector3.new(bot.x, bot.y - layout.spawnHeight + 0.1, bot.z)
+				view.root.CFrame = CFrame.lookAt(position, position + Vector3.new(bot.fx, 0, bot.fz))
+			end
+			if view.mode ~= bot.mode then
+				view.mode = bot.mode
+				view.model:SetAttribute("Mode", bot.mode)
+			end
+		end
+	end
+end
+
+-- Their name tags, the presents they carry, and the list every screen shows (ten times a second).
+local rivalsJson = "[]"
+local function syncRivalInfo()
+	local rows = {}
+	for id, view in pairs(rivalViews) do
+		local p = core.players[id]
+		if p then
+			local racing = p.racing == true and core.phase == "Racing"
+			table.insert(rows, { name = p.name, racing = p.racing == true, slot = p.slot or 0, level = p.level, completed = p.completed, lives = p.lives, seq = p.joinSeq })
+			-- the present it is carrying, held over its head
+			local tier = (p.gift and not p.secured) and p.gift.tier or nil
+			if view.carryTier ~= tier then
+				view.carryTier = tier
+				if view.carryVisual then
+					view.carryVisual:Destroy()
+					view.carryVisual = nil
+				end
+				if tier then
+					local look = WorldBuilder.TIER_LOOK[tier] or WorldBuilder.TIER_LOOK.green
+					local present = Props.present(nil, view.root.CFrame * CFrame.new(0, 6.2, -0.3), 1.9, look.box, look.ribbon)
+					present.model.Name = "CarriedPresent"
+					for _, part in ipairs(present.parts) do
+						part.Anchored = false
+						part.Massless = true
+						part.CanCollide = false
+						part.CanQuery = false
+						Build.weld(view.root, part)
+					end
+					present.model.Parent = view.model
+					view.carryVisual = present.model
+				end
+			end
+			-- a new toy: the same burst of sparkles a player's chest gives
+			if #p.toys > view.toys and p.slot and world.bases[p.slot] then
+				world.bases[p.slot].burst:Emit(60)
+			end
+			view.toys = #p.toys
+			local text = plainName(view.entry.name)
+			if racing then
+				local triple = Config.BASE_COLORS[((p.slot or 1) - 1) % #Config.BASE_COLORS + 1]
+				text = string.format('<font color="#%02X%02X%02X">●</font> %s  <font color="#FFD250">%d</font> <font color="#FF5A6A">%s</font>', triple[1], triple[2], triple[3], text, p.level, string.rep("♥", p.lives))
+			end
+			text = text .. '<br/><font color="#A8D8FF">AI racer</font>'
+			if view.tagText ~= text then
+				view.tagText = text
+				view.label.Text = text
+			end
+		end
+	end
+	table.sort(rows, function(a, b)
+		return a.seq < b.seq
+	end)
+	local okJson, json = pcall(function()
+		return HttpService:JSONEncode(rows)
+	end)
+	json = okJson and json or "[]"
+	if json ~= rivalsJson then
+		rivalsJson = json
+		remotes:SetAttribute("Rivals", json)
+	end
+end
+
 local function syncBases()
 	local owners = {}
 	for _, p in pairs(core.players) do
@@ -695,7 +844,9 @@ local function syncGlobals()
 		lastPhase = core.phase
 		logSession("now " .. core.phase)
 		remotes:SetAttribute("WinnerName", core.winnerName or "")
-		remotes:SetAttribute("WinnerId", core.phase == "Results" and core.winnerId or 0)
+		-- (an AI racer has no Roblox account number: 0, and its name says "(AI)")
+		local winnerIsPlayer = core.phase == "Results" and type(core.winnerId) == "number"
+		remotes:SetAttribute("WinnerId", winnerIsPlayer and core.winnerId or 0)
 		remotes:SetAttribute("EndReason", core.endReason or "")
 		local okJson, json = pcall(function()
 			return HttpService:JSONEncode(core.standings or {})
@@ -802,16 +953,37 @@ RunService.Heartbeat:Connect(function(dt)
 	for _, session in pairs(sessions) do
 		positions[session.id] = positionOf(session)
 	end
-	core:step(now(), dt, positions)
+	local t = now()
+	local started = os.clock()
+	-- the AI racers decide and take their step, then everybody's position goes to the rules together
+	local ok, err = pcall(rivals.step, rivals, t, dt)
+	if not ok then
+		rivalsFailed(err)
+	end
 	applyEvents()
+	ok, err = pcall(rivals.fill, rivals, positions)
+	if not ok then
+		rivalsFailed(err)
+	end
+	core:step(t, dt, positions)
+	applyEvents()
+	local took = os.clock() - started
+	perf.steps, perf.total, perf.worst = perf.steps + 1, perf.total + took, math.max(perf.worst, took)
+	if took > perf.allWorst then
+		perf.allWorstPhase = core.phase -- when the longest one was, for the tests' report
+	end
+	perf.allSteps, perf.allTotal, perf.allWorst = perf.allSteps + 1, perf.allTotal + took, math.max(perf.allWorst, took)
+	perf.searches = rivals.counts.searches
 	syncSpeeds()
 	syncDeer()
+	syncRivalFigures()
 	slowClock = slowClock + dt
 	if slowClock >= 0.1 then
 		slowClock = 0
 		syncGlobals()
 		syncGifts()
 		syncPlayers()
+		syncRivalInfo()
 		syncBases()
 	end
 end)
@@ -847,10 +1019,17 @@ if Hooks then
 	Hooks.actions = actions
 	Hooks.notifyEvent = notifyEvent
 	Hooks.seed = seed
+	Hooks.rivals = rivals
+	Hooks.rivalViews = rivalViews
+	Hooks.perf = perf
 	Hooks.serverName = SERVER_NAME
+	Hooks.now = now
+	-- (a test session cannot add or bring back a client, so the tests call these two themselves)
+	Hooks.playerAdded = onPlayerAdded
+	Hooks.playerRemoving = onPlayerRemoving
 end
 
-print(string.format("[ReindeerRun] v%s ready: %d reindeer levels, %d workshops, %d parts in the world, lifetime stats %s.", Config.VERSION, #Config.LEVELS, #world.bases, world.partCount or 0, playerData:isSaving() and "saved between visits" or ("this visit only - saving " .. playerData.reason)))
+print(string.format("[ReindeerRun] v%s ready: %d reindeer levels, %d workshops, %d parts in the world, AI racers %s, lifetime stats %s.", Config.VERSION, #Config.LEVELS, #world.bases, world.partCount or 0, core:rivalsOn() and string.format("on (%s, up to %d racers)", tostring(Config.RIVAL_DIFFICULTY), math.min(Config.RIVAL_TARGET_RACERS or Config.MAX_RACERS, Config.MAX_RACERS)) or "off", playerData:isSaving() and "saved between visits" or ("this visit only - saving " .. playerData.reason)))
 
 if testArgs then
 	local okTest, err = pcall(function()

@@ -1,7 +1,7 @@
 --[[
 	Reindeer Run - client-side world effects (all cosmetic).
 
-	  * animates every reindeer (DeerAnimator)
+	  * animates every reindeer (DeerAnimator) and every AI racer's figure (RivalAnimator)
 	  * gentle snowfall around the camera
 	  * shows only the prompts that matter to you right now
 	  * a floating arrow over the thing you should go to next, and a sparkling
@@ -25,11 +25,13 @@ local player = Players.LocalPlayer
 local remotes = ReplicatedStorage:WaitForChild("ReindeerRunRemotes")
 local Config = require(ReplicatedStorage:WaitForChild("ReindeerRun"):WaitForChild("Config"))
 local DeerAnimator = require(script.Parent:WaitForChild("DeerAnimator"))
+local RivalAnimator = require(script.Parent:WaitForChild("RivalAnimator"))
 local Sfx = require(script.Parent:WaitForChild("Sfx"))
 local Settings = require(script.Parent:WaitForChild("Settings"))
 local Lighting = game:GetService("Lighting")
 
 DeerAnimator.start()
+RivalAnimator.start()
 
 -- Snow ------------------------------------------------------------------------------
 local snowPart = Instance.new("Part")
@@ -368,6 +370,7 @@ end
 local clock = 0
 RunService.RenderStepped:Connect(function(dt)
 	DeerAnimator.step(dt, os.clock())
+	RivalAnimator.step(dt, os.clock())
 	local camera = workspace.CurrentCamera
 	if camera then
 		snowPart.CFrame = CFrame.new(camera.CFrame.Position + Vector3.new(0, 38, 0))

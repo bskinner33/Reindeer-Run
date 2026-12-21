@@ -480,7 +480,7 @@ end
 -- ---------------------------------------------------------------------------
 
 local LANDMARKS = {}
-local LANDMARK_RADIUS = { barn = 9, windmill = 6, fountain = 5, peak = 8, greattree = 6, geode = 6, lighthouse = 5, bandstand = 7 }
+local LANDMARK_RADIUS = { barn = 9, windmill = 6, fountain = 5, peak = 8, greattree = 6, geode = 6, lighthouse = 5, bandstand = 7, haystack = 5, candytower = 5, watchtower = 5, treehouse = 5, crystalspire = 5, igloo = 5, giantgift = 5 }
 
 -- Red barn, snowy roof, big doors (on the local -Z end) and a wreath.
 function LANDMARKS.barn(model, at, radius)
@@ -686,6 +686,115 @@ function LANDMARKS.bandstand(model, at, radius)
 	Build.cylinder(model, "Roof", at * CFrame.new(0, 14.1, 0), 1, 3.2 * s, RED, nil, SOFT)
 	Build.cylinder(model, "Spire", at * CFrame.new(0, 15.3, 0), 1.4, 0.4, GOLD, nil, DECOR)
 	star(model, at * CFrame.new(0, 16.9, 0), 2.2, GOLD)
+end
+
+-- A big round haystack with a snowy top and a pitchfork.
+function LANDMARKS.haystack(model, at, radius)
+	local s = radius / 5
+	Build.cylinder(model, "Hay", at * CFrame.new(0, 3 * s, 0), 6 * s, 9.2 * s, STRAW, Enum.Material.Grass)
+	Build.cylinder(model, "Hay", at * CFrame.new(0, 7.2 * s, 0), 2.6 * s, 7.4 * s, STRAW:Lerp(WHITE, 0.1), Enum.Material.Grass, SOFT)
+	Build.ball(model, "HayTop", at * CFrame.new(0, 8.2 * s, 0), 6.4 * s, STRAW, Enum.Material.Grass, SOFT)
+	Build.ball(model, "HaySnow", at * CFrame.new(0, 9.6 * s, 0), 4.6 * s, SNOW, Enum.Material.Snow, DECOR)
+	Build.cylinder(model, "Band", at * CFrame.new(0, 4 * s, 0), 0.4 * s, 9.4 * s, WOOD, Enum.Material.Wood, DECOR)
+	Build.block(model, "Pitchfork", at * CFrame.new(4.9 * s, 3.2 * s, 0) * CFrame.Angles(0, 0, math.rad(-14)), Vector3.new(0.3, 6.4 * s, 0.3), WOOD, Enum.Material.Wood, DECOR)
+end
+
+-- A tall striped candy tower with a glowing sweet on top.
+function LANDMARKS.candytower(model, at, radius)
+	local s = radius / 5
+	Build.cylinder(model, "Base", at * CFrame.new(0, 1 * s, 0), 2 * s, 9.4 * s, GINGER, Enum.Material.Sand)
+	Build.cylinder(model, "Icing", at * CFrame.new(0, 2.1 * s, 0), 0.3 * s, 9.8 * s, WHITE, nil, DECOR)
+	for i = 0, 5 do
+		Build.cylinder(model, "Stripe", at * CFrame.new(0, (3.5 + i * 3) * s, 0), 3 * s, (6 - i * 0.5) * s, i % 2 == 0 and SWEETS[1] or WHITE, nil, i > 1 and SOFT or nil)
+	end
+	Build.cylinder(model, "Brim", at * CFrame.new(0, 20.3 * s, 0), 0.6 * s, 5.6 * s, GINGER, Enum.Material.Sand, SOFT)
+	local sweet = Build.ball(model, "Sweet", at * CFrame.new(0, 22.6 * s, 0), 4 * s, SWEETS[3], Enum.Material.Neon, DECOR)
+	Build.light(sweet, SWEETS[3], 30, 1.6)
+	for i = 0, 3 do
+		Build.ball(model, "Gumdrop", at * CFrame.Angles(0, math.rad(45 + i * 90), 0) * CFrame.new(0, 2.8 * s, 4.3 * s), 1.6 * s, SWEETS[(i % #SWEETS) + 1], nil, DECOR)
+	end
+end
+
+-- A wooden look-out tower on four legs with a lantern.
+function LANDMARKS.watchtower(model, at, radius)
+	local s = radius / 5
+	Build.block(model, "Footing", at * CFrame.new(0, 1.5 * s, 0), Vector3.new(7 * s, 3 * s, 7 * s), STONE, Enum.Material.Slate)
+	for _, x in ipairs({ -1, 1 }) do
+		for _, z in ipairs({ -1, 1 }) do
+			Build.block(model, "Leg", at * CFrame.new(x * 2.8 * s, 9 * s, z * 2.8 * s), Vector3.new(0.9 * s, 12 * s, 0.9 * s), WOOD, Enum.Material.Wood, SOFT)
+		end
+	end
+	Build.block(model, "Deck", at * CFrame.new(0, 15.3 * s, 0), Vector3.new(8.4 * s, 0.6 * s, 8.4 * s), WOOD:Lerp(WHITE, 0.1), Enum.Material.WoodPlanks, SOFT)
+	Build.block(model, "Rail", at * CFrame.new(0, 16.6 * s, -4 * s), Vector3.new(8.4 * s, 2 * s, 0.4 * s), WOOD, Enum.Material.Wood, DECOR)
+	Build.block(model, "Rail", at * CFrame.new(0, 16.6 * s, 4 * s), Vector3.new(8.4 * s, 2 * s, 0.4 * s), WOOD, Enum.Material.Wood, DECOR)
+	pitchedRoof(model, at, 19.6 * s, 9 * s, 9 * s, RED)
+	local lamp = Build.ball(model, "Lamp", at * CFrame.new(0, 17.4 * s, 0), 1.6 * s, WINDOW, Enum.Material.Neon, DECOR)
+	Build.light(lamp, WINDOW, 34, 1.6)
+end
+
+-- A little house high up in a tree, with a ladder.
+function LANDMARKS.treehouse(model, at, radius)
+	local s = radius / 5
+	local bark = Color3.fromRGB(96, 66, 46)
+	Build.cylinder(model, "Trunk", at * CFrame.new(0, 7 * s, 0), 14 * s, 6 * s, bark, Enum.Material.Wood)
+	Build.block(model, "Floor", at * CFrame.new(0, 13.6 * s, 0), Vector3.new(11 * s, 0.7 * s, 11 * s), WOOD, Enum.Material.WoodPlanks, SOFT)
+	Build.block(model, "Cabin", at * CFrame.new(0, 17 * s, 0), Vector3.new(8 * s, 6 * s, 8 * s), WOOD:Lerp(WHITE, 0.12), Enum.Material.WoodPlanks, SOFT)
+	pitchedRoof(model, at, 20 * s, 9.4 * s, 9.4 * s, PINE)
+	local window = Build.block(model, "Window", at * CFrame.new(0, 17.4 * s, -4.05 * s), Vector3.new(2.2 * s, 2.2 * s, 0.2 * s), WINDOW, Enum.Material.Neon, DECOR)
+	Build.light(window, WINDOW, 26, 1.4)
+	Build.block(model, "Ladder", at * CFrame.new(0, 6.8 * s, -3.5 * s) * CFrame.Angles(math.rad(-8), 0, 0), Vector3.new(1.8 * s, 13.6 * s, 0.3 * s), WOOD, Enum.Material.Wood, DECOR)
+	Build.ball(model, "Leaves", at * CFrame.new(0, 24 * s, 0), 13 * s, PINE, Enum.Material.Grass, SOFT)
+	Build.ball(model, "LeavesSnow", at * CFrame.new(0, 26.4 * s, 0), 9 * s, SNOW, Enum.Material.Snow, DECOR)
+end
+
+-- A cluster of tall glowing crystals on a rock.
+function LANDMARKS.crystalspire(model, at, radius)
+	local s = radius / 5
+	Build.cylinder(model, "Rock", at * CFrame.new(0, 1.2 * s, 0), 2.4 * s, 9.4 * s, DARK_ROCK, Enum.Material.Slate)
+	local spikes = {
+		-- x, z, height, width, lean (degrees) to the back and to the side
+		{ 0, 0, 20, 2.6, 0, 0 },
+		{ 2.2, 0.6, 13, 1.9, 6, -14 },
+		{ -2.1, 0.9, 14, 1.9, 5, 15 },
+		{ 0.6, -2.2, 10, 1.6, -16, -6 },
+		{ -0.9, 2.3, 11, 1.6, 15, 8 },
+	}
+	for i, k in ipairs(spikes) do
+		local foot = at * CFrame.new(k[1] * s, 2 * s, k[2] * s) * CFrame.Angles(math.rad(k[5]), 0, math.rad(k[6]))
+		local glow = Build.block(model, "Crystal", foot * CFrame.new(0, k[3] / 2 * s, 0) * CFrame.Angles(0, math.rad(45), 0), Vector3.new(k[4], k[3], k[4]) * s, i % 2 == 1 and CAVE_GLOW or Color3.fromRGB(176, 96, 255), i == 1 and Enum.Material.Neon or Enum.Material.Ice, { CanCollide = i == 1, CastShadow = false, Transparency = i == 1 and 0 or 0.1 })
+		if i == 1 then
+			Build.light(glow, CAVE_GLOW, 40, 1.8)
+		end
+	end
+end
+
+-- A proper igloo with a little tunnel door and a flag.
+function LANDMARKS.igloo(model, at, radius)
+	local s = radius / 5
+	Build.ball(model, "Dome", at * CFrame.new(0, 0.6 * s, 0), 9.6 * s, ICE:Lerp(WHITE, 0.55), Enum.Material.Ice)
+	Build.cylinder(model, "Ring", at * CFrame.new(0, 0.5 * s, 0), 1 * s, 9.8 * s, ICE:Lerp(WHITE, 0.3), Enum.Material.Ice, SOFT)
+	Build.block(model, "Tunnel", at * CFrame.new(0, 1.7 * s, -4.6 * s), Vector3.new(3.4 * s, 3.4 * s, 3 * s), ICE:Lerp(WHITE, 0.4), Enum.Material.Ice, SOFT)
+	Build.block(model, "Door", at * CFrame.new(0, 1.4 * s, -6.15 * s), Vector3.new(2 * s, 2.6 * s, 0.2 * s), DARK, nil, DECOR)
+	Build.ball(model, "DomeSnow", at * CFrame.new(0, 3.9 * s, 0), 5 * s, SNOW, Enum.Material.Snow, DECOR)
+	Build.cylinder(model, "FlagPole", at * CFrame.new(0, 7.6 * s, 0), 4.4 * s, 0.25 * s, DARK, nil, DECOR)
+	Build.block(model, "Flag", at * CFrame.new(1 * s, 9.2 * s, 0), Vector3.new(2 * s, 1.2 * s, 0.1 * s), Color3.fromRGB(90, 200, 255), Enum.Material.Fabric, DECOR)
+	local lamp = Build.ball(model, "Lamp", at * CFrame.new(1.9 * s, 3.6 * s, -4.9 * s), 0.9 * s, WINDOW, Enum.Material.Neon, DECOR)
+	Build.light(lamp, WINDOW, 20, 1.3)
+end
+
+-- A present as big as a house, with a bow.
+function LANDMARKS.giantgift(model, at, radius)
+	local s = radius / 5
+	local wrap = SWEETS[(math.floor(at.Position.X + at.Position.Z) % #SWEETS) + 1]
+	Build.block(model, "Box", at * CFrame.new(0, 4.5 * s, 0), Vector3.new(8 * s, 9 * s, 8 * s), wrap)
+	Build.block(model, "Lid", at * CFrame.new(0, 9.5 * s, 0), Vector3.new(8.8 * s, 1.4 * s, 8.8 * s), wrap:Lerp(WHITE, 0.25), nil, SOFT)
+	Build.block(model, "Ribbon", at * CFrame.new(0, 5 * s, 0), Vector3.new(1.6 * s, 10.5 * s, 8.9 * s), GOLD, nil, DECOR)
+	Build.block(model, "Ribbon", at * CFrame.new(0, 5 * s, 0), Vector3.new(8.9 * s, 10.5 * s, 1.6 * s), GOLD, nil, DECOR)
+	for _, x in ipairs({ -1, 1 }) do
+		Build.ball(model, "Bow", at * CFrame.new(x * 1.6 * s, 11.4 * s, 0), 3 * s, GOLD, nil, DECOR)
+	end
+	local glow = Build.ball(model, "BowKnot", at * CFrame.new(0, 11 * s, 0), 1.6 * s, WINDOW, Enum.Material.Neon, DECOR)
+	Build.light(glow, WINDOW, 24, 1.2)
 end
 
 function Props.landmark(parent, kind, at, radius)
@@ -1212,6 +1321,29 @@ function Props.slide(parent, at, radius)
 	}
 	for _, k in ipairs(streaks) do
 		Build.block(model, "Streak", at * CFrame.new(k[1] * radius, 0.15, k[2] * radius) * CFrame.Angles(0, math.rad(k[4]), 0), Vector3.new(k[3] * radius, 0.05, 0.3), WHITE, nil, DECOR)
+	end
+	model.Parent = parent
+	return model
+end
+
+-- A sledge run: a long strip of smooth, fast ice with green arrows that point
+-- towards the village. `at` is a ground CFrame at its middle whose local X runs
+-- along it (towards +X is "home"). Not solid.
+function Props.lane(parent, at, length, half)
+	local model = Instance.new("Model")
+	model.Name = "SledgeRun"
+	local width = (half or 4) * 2
+	Build.block(model, "Rim", at * CFrame.new(0, 0.05, 0), Vector3.new(length + 1, 0.08, width + 1), SNOW, Enum.Material.Snow, DECOR)
+	Build.block(model, "Ice", at * CFrame.new(0, 0.1, 0), Vector3.new(length, 0.12, width), Color3.fromRGB(176, 226, 255), Enum.Material.Ice, { CanCollide = false, CastShadow = false, Reflectance = 0.3 })
+	local n = math.max(2, math.floor(length / 14))
+	for i = 1, n do
+		local x = -length / 2 + (i - 0.5) * (length / n)
+		for _, side in ipairs({ -1, 1 }) do
+			Build.block(model, "Arrow", at * CFrame.new(x, 0.18, side * width * 0.16) * CFrame.Angles(0, math.rad(side * 38), 0), Vector3.new(0.5, 0.05, width * 0.42), SHORTCUT, Enum.Material.Neon, DECOR)
+		end
+	end
+	for _, x in ipairs({ -length / 2, length / 2 }) do
+		shortcutLamp(model, at * CFrame.new(x, 0, width / 2 + 0.8))
 	end
 	model.Parent = parent
 	return model

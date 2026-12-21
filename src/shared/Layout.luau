@@ -129,6 +129,8 @@ local function buildRegion(config, layout, index, level, count)
 
 	local denX, denZ = at(theme.den[1], theme.den[2])
 	region.deerHome = { x = denX, z = denZ }
+	-- the ground inside the borders, in square studs (for the tests and the documents)
+	region.area = 2 * tanA * (R0 * depth + depth * depth / 2) - 2 * border * depth
 	region.mouth = region.toWorld(0, 0, 0)
 	-- where somebody who was caught is put down: just inside the village
 	function region.camp(slot)
@@ -208,6 +210,16 @@ local function buildRegion(config, layout, index, level, count)
 		local x, z = at(slide[1], slide[2])
 		table.insert(region.slides, { x = x, z = z, r = slide[3] })
 	end
+	-- sledge runs: strips of smooth ice (rectangles, like the walls, but not solid)
+	region.lanes = {}
+	for _, lane in ipairs(theme.lanes or {}) do
+		local ax, az = at(lane[1], lane[2])
+		local bx, bz = at(lane[3], lane[4])
+		local length = hypot(bx - ax, bz - az)
+		if length > 1 then
+			table.insert(region.lanes, { x = (ax + bx) / 2, z = (az + bz) / 2, hl = length / 2, ht = lane[5] or 4, dx = (bx - ax) / length, dz = (bz - az) / length })
+		end
+	end
 	region.gifts = {}
 	for _, gift in ipairs(theme.gifts or {}) do
 		local x, z = at(gift[1], gift[2])
@@ -225,7 +237,7 @@ local function buildRegion(config, layout, index, level, count)
 	local rand = lcg(7919 * index + 104729)
 	local attempts = 0
 	local placed = 0
-	while placed < scatter.count and attempts < 2500 do
+	while placed < scatter.count and attempts < 6000 do
 		attempts = attempts + 1
 		local kind = scatter.kinds[1 + math.floor(rand() * #scatter.kinds)]
 		local r = OBSTACLE_RADIUS[kind] or 2.5
@@ -267,6 +279,14 @@ local function buildRegion(config, layout, index, level, count)
 			end
 		end
 		if ok then
+			for _, lane in ipairs(region.lanes) do
+				if rectDistance(lane, x, z) < r + 2 then
+					ok = false -- nothing stands on a sledge run
+					break
+				end
+			end
+		end
+		if ok then
 			for _, o in ipairs(region.obstacles) do
 				-- wide gaps: players and the reindeer must always fit between props
 				if hypot(x - o.x, z - o.z) < r + o.r + 8 then
@@ -294,6 +314,7 @@ local function buildRegion(config, layout, index, level, count)
 			local fromTree = hypot(cx, R0 - cz)
 			nav.deer[i] = cz < -depth + deerPad + 1 or math.abs(cx) > half - deerPad or fromTree < R0 + config.DEER_SAFE_MARGIN
 			nav.player[i] = cz < -depth + playerPad + 1 or math.abs(cx) > half - playerPad
+			nav.walker[i] = nav.player[i]
 		end
 	end
 	local function mark(layer, minX, maxX, minZ, maxZ, test)
@@ -309,8 +330,9 @@ local function buildRegion(config, layout, index, level, count)
 			end
 		end
 	end
+	local pads = { deer = deerPad, player = playerPad, walker = playerPad }
 	for _, o in ipairs(region.obstacles) do
-		for layerName, pad in pairs({ deer = deerPad, player = playerPad }) do
+		for layerName, pad in pairs(pads) do
 			local reach = o.r + pad
 			mark(nav[layerName], o.x - reach, o.x + reach, o.z - reach, o.z + reach, function(px, pz)
 				return hypot(px - o.x, pz - o.z) < reach
@@ -320,8 +342,8 @@ local function buildRegion(config, layout, index, level, count)
 	for _, rect in ipairs(region.walls) do
 		local reachX = math.abs(rect.dx) * rect.hl + math.abs(rect.dz) * rect.ht
 		local reachZ = math.abs(rect.dz) * rect.hl + math.abs(rect.dx) * rect.ht
-		for layerName, pad in pairs({ deer = deerPad, player = playerPad }) do
-			if rect.solid or layerName == "deer" then
+		for layerName, pad in pairs(pads) do
+			if rect.solid or layerName ~= "player" then
 				mark(nav[layerName], rect.x - reachX - pad, rect.x + reachX + pad, rect.z - reachZ - pad, rect.z + reachZ + pad, function(px, pz)
 					return rectDistance(rect, px, pz) < pad
 				end)
@@ -339,6 +361,11 @@ local function buildRegion(config, layout, index, level, count)
 		end
 		for _, slide in ipairs(region.slides) do
 			if hypot(lx - slide.x, lz - slide.z) <= slide.r then
+				return config.SLIDE_FACTOR
+			end
+		end
+		for _, lane in ipairs(region.lanes) do
+			if rectDistance(lane, lx, lz) <= 0 then
 				return config.SLIDE_FACTOR
 			end
 		end

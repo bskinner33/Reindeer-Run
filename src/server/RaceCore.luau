@@ -14,6 +14,14 @@
 
 	Phases: Waiting (nobody here) -> Countdown -> Racing -> Results -> Countdown ...
 
+	AI racers ("rivals", Config.RIVALS_ENABLED) are ordinary player records with
+	`bot = true` and an id that is a string ("AI:Frost"). Every rule in this file
+	applies to them exactly as it does to people: the server script feeds their
+	positions in with everybody else's (server/Rivals decides where they walk and
+	makes the same requests a person's prompts do). The only differences are in
+	who gets a workshop (people first, always), that nothing is counted for them
+	(no statistics, no messages), and that they do not keep an empty server open.
+
 	The world (shared/Layout): the village in the middle is the safe zone; each
 	reindeer has a wedge-shaped region around it. There are no gates: a racer
 	walks into the region of their level, takes a present (that wakes the
@@ -73,7 +81,9 @@ function RaceCore.new(config, layout, random, seed)
 	self.deadline = 0
 	self.roundId = 0
 	self.practice = false
-	self.contest = false
+	self.contest = false -- this race had opponents at some time (people or AI racers)
+	self.humanContest = false -- ... and at least two of them were people
+	self.rivalGapSince = nil -- since when a workshop has been free for an AI racer
 	self.winnerId = nil
 	self.winnerName = nil
 	self.raceStartedAt = 0
@@ -134,6 +144,10 @@ function RaceCore:drainEvents()
 end
 
 function RaceCore:_notify(id, kind, data)
+	local p = self.players[id]
+	if p and p.bot then
+		return -- AI racers have no screen
+	end
 	self:_emit({ type = "notify", id = id, kind = kind, data = data or {} })
 end
 
@@ -144,6 +158,10 @@ function RaceCore:_notifyAll(kind, data)
 end
 
 function RaceCore:_stat(id, key, amount, mode)
+	local p = self.players[id]
+	if p and p.bot then
+		return -- nothing is ever counted for an AI racer
+	end
 	self:_emit({ type = "stat", id = id, key = key, amount = amount or 1, mode = mode or "add" })
 end
 
@@ -176,6 +194,156 @@ function RaceCore:playerCount()
 		n = n + 1
 	end
 	return n
+end
+
+-- People only. An AI racer never keeps a race, or a server, going by itself.
+function RaceCore:humanCount()
+	local n = 0
+	for _, p in pairs(self.players) do
+		if not p.bot then
+			n = n + 1
+		end
+	end
+	return n
+end
+
+-- AI racers -------------------------------------------------------------------
+
+function RaceCore:rivalsOn()
+	local config = self.config
+	return config.RIVALS_ENABLED == true and type(config.RIVAL_ROSTER) == "table" and #config.RIVAL_ROSTER > 0
+end
+
+function RaceCore:_rivalList()
+	local list = {}
+	for _, p in ipairs(self:_sortedPlayers()) do
+		if p.bot then
+			table.insert(list, p)
+		end
+	end
+	return list
+end
+
+-- The next name on the list that is not in the game.
+function RaceCore:_freeRival()
+	local roster = self.config.RIVAL_ROSTER
+	local first = (self.seed + self.roundId) % #roster
+	for i = 0, #roster - 1 do
+		local entry = roster[(first + i) % #roster + 1]
+		if not self.players["AI:" .. entry.key] then
+			return entry
+		end
+	end
+	return nil
+end
+
+function RaceCore:_addRival(entry)
+	self.joinCounter = self.joinCounter + 1
+	local id = "AI:" .. entry.key
+	local p = {
+		id = id,
+		name = entry.name .. " (AI)", -- marked wherever a name is shown
+		bot = true,
+		rival = entry.key,
+		joinSeq = self.joinCounter,
+		alive = true, -- no character to wait for: server/Rivals says where it is
+		satOut = false,
+		vx = 0,
+		vz = 0,
+	}
+	self:_resetRoundStats(p)
+	self.players[id] = p
+	self.found[id] = {} -- a new start every time: nothing about an AI racer is kept
+	self:_emit({ type = "rival", action = "joined", id = id, key = entry.key, name = p.name })
+	return p
+end
+
+-- An AI racer leaves the game. Its present goes back where it was, and nothing
+-- it had is passed on to anybody.
+function RaceCore:_removeRival(p, reason)
+	self:_releaseGift(p)
+	self.players[p.id] = nil
+	self.found[p.id] = nil
+	for _, deer in ipairs(self.deer) do
+		deer.known[p.id] = nil
+	end
+	if self.winnerId == p.id then
+		self.winnerId = nil -- the name stays on the results screen
+	end
+	self:_emit({ type = "rival", action = "left", id = p.id, key = p.rival, reason = reason })
+end
+
+-- Between races: as many AI racers as there are workshops left over once every
+-- person has one. Called often; does nothing when the number is already right.
+function RaceCore:_syncRivals(now, place)
+	local config = self.config
+	local humans = self:humanCount()
+	local wanted = 0
+	if humans > 0 and self:rivalsOn() then
+		local target = math.min(config.RIVAL_TARGET_RACERS or config.MAX_RACERS, config.MAX_RACERS)
+		wanted = math.min(math.max(0, target - humans), #config.RIVAL_ROSTER)
+	end
+	local bots = self:_rivalList()
+	for i = #bots, wanted + 1, -1 do
+		self:_removeRival(bots[i], humans > 0 and "MadeWay" or "NobodyHere")
+	end
+	for _ = #bots + 1, wanted do
+		local entry = self:_freeRival()
+		if not entry then
+			break
+		end
+		local p = self:_addRival(entry)
+		if place then
+			self:_place(p, now)
+		end
+	end
+end
+
+-- Which AI racer gives up its workshop when a person needs one: the one that is
+-- furthest behind (so the least is lost), and of those one with empty hands.
+function RaceCore:_rivalToReplace()
+	local pick = nil
+	for _, p in ipairs(self:_rivalList()) do
+		if p.racing and p.slot then
+			local better = pick == nil or p.completed < pick.completed
+			if not better and p.completed == pick.completed then
+				local carrying, pickCarrying = p.gift ~= nil, pick.gift ~= nil
+				if carrying ~= pickCarrying then
+					better = pickCarrying
+				else
+					better = p.joinSeq > pick.joinSeq
+				end
+			end
+			if better then
+				pick = p
+			end
+		end
+	end
+	return pick
+end
+
+-- A workshop stayed free during a race: an AI racer joins, at level one, the
+-- way a person who arrives late does.
+function RaceCore:_rivalJoinsRace(now)
+	local entry = self:_freeRival()
+	local slot = self:_freeSlot(nil)
+	if not entry or not slot then
+		return nil
+	end
+	local p = self:_addRival(entry)
+	p.racing = true
+	p.slot = slot
+	p.lastProgressAt = now
+	p.joinedLate = true
+	self.practice = false
+	self.contest = true
+	for _, other in ipairs(self:_sortedPlayers()) do
+		if other.id ~= p.id then
+			self:_notify(other.id, "RacerJoined", { name = p.name, back = false, bot = true })
+		end
+	end
+	self:_place(p, now)
+	return p
 end
 
 function RaceCore:_resetDeer(level)
@@ -344,7 +512,10 @@ function RaceCore:_resetRoundStats(p)
 end
 
 -- A racer did something (moved, used a prompt): the race is not abandoned.
-function RaceCore:_touch(now)
+function RaceCore:_touch(now, p)
+	if p and p.bot then
+		return -- an AI racer running about does not make an abandoned race a played one
+	end
 	self.lastActivityAt = now
 	self.idleWarned = false
 end
@@ -370,8 +541,29 @@ function RaceCore:_teleport(p, spot, now, lookAt)
 	self:_emit({ type = "teleport", id = p.id, x = spot.x, y = spot.y, z = spot.z, lookAt = lookAt })
 end
 
+-- A standing place by the tree that nobody else has (there are ten; with more
+-- than ten in the game two may share).
 function RaceCore:_lobbySpotFor(p)
-	return self.layout.lobbySpot(p.joinSeq)
+	local n = 10
+	local taken = {}
+	for _, other in pairs(self.players) do
+		if other ~= p and other.lobbySpot then
+			taken[other.lobbySpot] = true
+		end
+	end
+	local index = p.lobbySpot
+	if not index or taken[index] then
+		index = (p.joinSeq - 1) % n + 1
+		for i = 0, n - 1 do
+			local try = (index - 1 + i) % n + 1
+			if not taken[try] then
+				index = try
+				break
+			end
+		end
+		p.lobbySpot = index
+	end
+	return self.layout.lobbySpot(index)
 end
 
 -- Put a player wherever the current phase says they belong.
@@ -457,8 +649,26 @@ function RaceCore:_joinRunningRace(p, now)
 		return
 	end
 	local slot = self:_freeSlot(back and back.slot or nil)
+	if back and back.slot and slot ~= back.slot then
+		-- an AI racer moved into their workshop while they were away: it makes way
+		for _, other in ipairs(self:_rivalList()) do
+			if other.racing and other.slot == back.slot then
+				self:_removeRival(other, "MadeWay")
+				slot = back.slot
+				break
+			end
+		end
+	end
 	if not slot then
-		-- every workshop is taken: first in line for one that frees up, or for the next race
+		-- every workshop is taken. A person always comes before an AI racer.
+		local rival = self:_rivalToReplace()
+		if rival then
+			slot = rival.slot
+			self:_removeRival(rival, "MadeWay")
+		end
+	end
+	if not slot then
+		-- taken by people: first in line for one that frees up, or for the next race
 		p.satOut = true
 		p.returning = back
 		return
@@ -487,6 +697,15 @@ function RaceCore:_joinRunningRace(p, now)
 		self.practice = false -- the race has two racers again
 	end
 	self.contest = true
+	local people = 0
+	for _, other in pairs(self.players) do
+		if other.racing and not other.bot then
+			people = people + 1
+		end
+	end
+	if people > 1 then
+		self.humanContest = true
+	end
 	for _, other in ipairs(self:_sortedPlayers()) do
 		if other.id ~= p.id then
 			self:_notify(other.id, "RacerJoined", { name = p.name, back = back ~= nil })
@@ -621,6 +840,7 @@ function RaceCore:_startCountdown(now, seconds)
 	self.standings = {}
 	self.departed = {}
 	self:_resetWorld()
+	self:_syncRivals(now)
 	for _, p in ipairs(self:_sortedPlayers()) do
 		self:_resetRoundStats(p)
 		self:_place(p, now)
@@ -628,14 +848,20 @@ function RaceCore:_startCountdown(now, seconds)
 end
 
 function RaceCore:_beginRound(now)
+	self:_syncRivals(now)
 	local everyone = self:_sortedPlayers()
-	if #everyone == 0 then
+	if self:humanCount() == 0 then
 		self.phase = "Waiting"
 		self.deadline = 0
 		return
 	end
-	-- Whoever sat out the last race goes first, then join order.
+	-- People first: whoever sat out the last race, then join order. AI racers
+	-- take the workshops that are left.
 	table.sort(everyone, function(a, b)
+		local aBot, bBot = a.bot == true, b.bot == true
+		if aBot ~= bBot then
+			return bBot
+		end
 		if a.satOut ~= b.satOut then
 			return a.satOut
 		end
@@ -656,11 +882,13 @@ function RaceCore:_beginRound(now)
 	local limit = self.config.RACE_TIME_LIMIT_SECONDS or 0
 	self.raceEndsAt = limit > 0 and now + limit or 0
 	self:_resetWorld()
-	local racers = 0
+	self.rivalGapSince = nil
+	local racers, people = 0, 0
 	for index, p in ipairs(everyone) do
 		self:_resetRoundStats(p)
 		if index <= self.config.MAX_RACERS then
 			racers = racers + 1
+			people = people + (p.bot and 0 or 1)
 			p.racing = true
 			p.slot = index
 			p.satOut = false
@@ -673,9 +901,10 @@ function RaceCore:_beginRound(now)
 	-- A race that had opponents at any time counts as a race for whoever
 	-- finishes it, even if the others have left by then.
 	self.contest = racers > 1
+	self.humanContest = people > 1
 	for _, p in ipairs(everyone) do
 		self:_place(p, now)
-		self:_notify(p.id, "RaceStart", { practice = self.practice, racing = p.racing })
+		self:_notify(p.id, "RaceStart", { practice = self.practice, racing = p.racing, rivals = racers - people })
 	end
 end
 
@@ -696,6 +925,7 @@ function RaceCore:_computeStandings()
 			place = place,
 			id = p.id,
 			name = p.name,
+			bot = p.bot or nil,
 			completed = p.completed,
 			toys = #p.toys,
 			catches = p.catches,
@@ -719,20 +949,24 @@ function RaceCore:_endRace(now, winner, reason)
 	self.raceEndsAt = 0
 	self.standings = self:_computeStandings()
 	local seconds = now - self.raceStartedAt
+	-- does it count as a race in the Toy Book? Against people, always; against
+	-- AI racers only, if Config.RIVAL_RACES_COUNT says so. (Nothing is ever
+	-- counted for the AI racers themselves: see _stat.)
+	local counts = self.contest and (self.humanContest or self.config.RIVAL_RACES_COUNT ~= false)
 	for _, p in ipairs(self:_racers()) do
 		-- an unopened present does not carry over; everything returns to the regions
 		self:_releaseGift(p)
 		p.inArena = false
 		p.timeoutUntil = 0
 		p.zoomUntil, p.dashUntil = 0, 0
-		if not self.contest then
+		if not counts then
 			self:_stat(p.id, "PracticeRuns", 1)
 		else
 			self:_stat(p.id, "RacesPlayed", 1)
 		end
 	end
 	if winner then
-		if self.contest then
+		if counts then
 			self:_stat(winner.id, "Wins", 1)
 		end
 		self:_stat(winner.id, "BestTime", seconds, "min")
@@ -748,6 +982,7 @@ function RaceCore:_endRace(now, winner, reason)
 			reason = reason,
 			winner = winner and winner.name or nil,
 			winnerId = winner and winner.id or nil,
+			winnerBot = winner ~= nil and winner.bot == true,
 			practice = not self.contest,
 			seconds = seconds,
 			standings = self.standings,
@@ -909,7 +1144,7 @@ function RaceCore:requestGrab(id, level, index, pos, now)
 	p.wakeExtra = deer.mode == "sleep" and (self.config.LEVELS[level].yawn or 0) or 0
 	deer.known[id] = true
 	self:_notify(p.id, "Grabbed", { level = level, tier = gift.tier })
-	self:_touch(now)
+	self:_touch(now, p)
 	return true
 end
 
@@ -1001,7 +1236,7 @@ function RaceCore:requestOpen(id, slot, pos, now)
 	self:_releaseGift(p)
 	gift.out = false -- this one is used up; another appears somewhere else in a moment
 	table.insert(self.returns, { level = gift.level, tier = tier, at = now + self.config.GIFT_RETURN_SECONDS, skip = gift.index })
-	self:_touch(now)
+	self:_touch(now, p)
 	local toy, isNew = self:_rollToy(p, tier)
 	local found = self.found[id]
 	found[toy.key] = (found[toy.key] or 0) + 1
@@ -1096,7 +1331,7 @@ function RaceCore:requestPower(id, name, now)
 	end
 	p.cooldowns[name] = now + stats.cooldown
 	self:_notify(p.id, "PowerUsed", { power = name, seconds = seconds, cooldown = stats.cooldown, sparks = carrying and p.sparks or nil })
-	self:_touch(now)
+	self:_touch(now, p)
 	return true
 end
 
@@ -1161,7 +1396,7 @@ function RaceCore:_stepRacer(p, now, dt, pos)
 		p.idleX, p.idleZ = pos.x, pos.z
 	elseif distance(pos.x, pos.z, p.idleX, p.idleZ) >= (config.IDLE_MOVE_STUDS or 4) then
 		p.idleX, p.idleZ = pos.x, pos.z
-		self:_touch(now)
+		self:_touch(now, p)
 	end
 
 	local lastX, lastZ = p.lastX or pos.x, p.lastZ or pos.z
@@ -1285,13 +1520,16 @@ function RaceCore:_deerWalk(level, deer, tx, tz, speed, dt, now, turn)
 	local nav = self.layout.regions[level].nav
 	local aimX, aimZ = tx, tz
 	if Nav.clear(nav, "deer", deer.x, deer.z, tx, tz) then
-		deer.path = nil
+		deer.path, deer.noPathUntil = nil, nil
 	else
 		local path = deer.path
-		if not path or now >= (deer.pathAt or 0) or distance(tx, tz, deer.goalX or tx, deer.goalZ or tz) > 9 then
-			path = Nav.path(nav, "deer", deer.x, deer.z, tx, tz, 5000)
+		-- a search that found no way is not repeated at once: it is the dearest kind
+		local due = path ~= nil or now >= (deer.noPathUntil or 0)
+		if due and (not path or now >= (deer.pathAt or 0) or distance(tx, tz, deer.goalX or tx, deer.goalZ or tz) > 9) then
+			path = Nav.path(nav, "deer", deer.x, deer.z, tx, tz, 20000)
 			deer.path, deer.pathAt, deer.pathIndex = path, now + 0.4, 1
 			deer.goalX, deer.goalZ = tx, tz
+			deer.noPathUntil = (not path) and (now + 0.4) or nil
 		end
 		if path and #path > 0 then
 			local index = math.min(deer.pathIndex or 1, #path)
@@ -1735,7 +1973,11 @@ function RaceCore:step(now, dt, positions)
 	dt = clamp(dt or 0, 0, 0.25)
 	positions = positions or {}
 	self.clock = now
-	local count = self:playerCount()
+	-- Only people count here: with nobody left the AI racers go too.
+	local count = self:humanCount()
+	if count == 0 and self:playerCount() > 0 then
+		self:_syncRivals(now)
+	end
 
 	if self.phase == "Waiting" then
 		if count > 0 then
@@ -1750,6 +1992,8 @@ function RaceCore:step(now, dt, positions)
 			self.deadline = 0
 		elseif now >= self.deadline then
 			self:_beginRound(now)
+		else
+			self:_syncRivals(now, true) -- they gather round the tree with everybody else
 		end
 		self:_trackIdle(positions, now)
 		return
@@ -1768,7 +2012,14 @@ function RaceCore:step(now, dt, positions)
 
 	-- Racing
 	local racers = self:_racers()
-	if #racers == 0 then
+	local people = 0
+	for _, p in ipairs(racers) do
+		if not p.bot then
+			people = people + 1
+		end
+	end
+	if people == 0 then
+		-- a race is for people: AI racers do not carry on among themselves
 		if count == 0 then
 			self.phase = "Waiting"
 			self.deadline = 0
@@ -1778,7 +2029,8 @@ function RaceCore:step(now, dt, positions)
 		end
 		return
 	end
-	if #racers == 1 and not self.practice then
+	local rivalsOn = self:rivalsOn()
+	if #racers == 1 and not self.practice and not rivalsOn then
 		-- everyone else left: the last racer keeps playing as practice
 		self.practice = true
 		self:_notify(racers[1].id, "NowPractice", {})
@@ -1793,16 +2045,35 @@ function RaceCore:step(now, dt, positions)
 	end
 
 	-- A workshop came free while somebody is waiting: they join the race now.
-	if count > #racers and #racers < self.config.MAX_RACERS and self.config.LATE_JOIN ~= false then
+	if count > people and people < self.config.MAX_RACERS and self.config.LATE_JOIN ~= false then
+		local joined = false
 		for _, p in ipairs(self:_sortedPlayers()) do
-			if not p.racing and #racers < self.config.MAX_RACERS then
-				self:_joinRunningRace(p, now)
+			if not p.racing and not p.bot and people < self.config.MAX_RACERS then
+				self:_joinRunningRace(p, now) -- (an AI racer makes way if every workshop is taken)
 				if p.racing then
-					table.insert(racers, p)
+					people = people + 1
+					joined = true
 					self:_place(p, now)
 				end
 			end
 		end
+		if joined then
+			racers = self:_racers()
+		end
+	end
+
+	-- A workshop has been free for a while and nobody is waiting for it: an AI racer joins.
+	if rivalsOn and count == people and #racers < math.min(self.config.RIVAL_TARGET_RACERS or self.config.MAX_RACERS, self.config.MAX_RACERS) and self:_freeRival() then
+		self.rivalGapSince = self.rivalGapSince or now
+		if now - self.rivalGapSince >= (self.config.RIVAL_REFILL_SECONDS or 20) then
+			self.rivalGapSince = nil
+			local rival = self:_rivalJoinsRace(now)
+			if rival then
+				table.insert(racers, rival)
+			end
+		end
+	else
+		self.rivalGapSince = nil
 	end
 
 	-- Time limit: the race cannot go on for ever. Nobody wins a race that runs out of time.

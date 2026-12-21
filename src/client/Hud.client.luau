@@ -157,6 +157,10 @@ root.Parent = gui
 local CHAT_WIDTH_SCALE = 0.7
 local BANNER_WIDTH = 420
 local BOARD_WIDTH = 258
+-- How far down the screen (in our own pixels) the standings and the two buttons
+-- under them may reach. On a short phone Roblox's jump button is below them: with
+-- six racers the rows are made lower there, so that the buttons stay clear of it.
+local boardRoom = math.huge
 -- Pop-up messages ("Got it! RUN!") use the middle of the screen, between the
 -- space kept for chat on the left and the standings on the right.
 local TOAST_HEIGHT = 132
@@ -196,6 +200,7 @@ local function updateScale()
 	local roomForBanner = usable.X * (0.5 - 0.4 * CHAT_WIDTH_SCALE) - 14
 	scale = math.min(scale, math.max(0.45, roomForBanner / (BANNER_WIDTH / 2)))
 	uiScale.Scale = scale
+	boardRoom = (usable.Y - 96) / scale -- Roblox's jump button starts 90 pixels above the bottom of a small screen
 	toastWidth = math.clamp(usable.X / scale - 2 * (BOARD_WIDTH + 26), 360, 760)
 	-- on a very short phone the message is squeezed between the warning line
 	-- (ends at 196) and the hearts-and-powers strip (starts 160 above the bottom)
@@ -249,9 +254,8 @@ end
 
 -- Standings (top right), with the two buttons underneath ---------------------------------
 local boardTitle = text({ Name = "Title", Font = TITLE_FONT, TextSize = 20, TextColor3 = GOLD, Size = UDim2.new(1, 0, 0, 26), Position = UDim2.fromOffset(0, 5) })
-local boardList = new("Frame", { Name = "List", BackgroundTransparency = 1, Position = UDim2.fromOffset(8, 34), Size = UDim2.new(1, -16, 1, -40) }, {
-	new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder }),
-})
+local boardLayout = new("UIListLayout", { Padding = UDim.new(0, 4), SortOrder = Enum.SortOrder.LayoutOrder })
+local boardList = new("Frame", { Name = "List", BackgroundTransparency = 1, Position = UDim2.fromOffset(8, 34), Size = UDim2.new(1, -16, 1, -40) }, { boardLayout })
 -- "Are we in the same game?": the server's short name. Same name on every
 -- screen = same server.
 local sessionLabel = text({ Name = "Session", TextSize = 19, TextColor3 = Color3.fromRGB(205, 220, 245), TextWrapped = false, AnchorPoint = Vector2.new(0, 1), Position = UDim2.new(0, 0, 1, -4), Size = UDim2.new(1, 0, 0, 24) })
@@ -921,40 +925,85 @@ local function isFriend(other)
 end
 local FRIEND_MARK = "🤝 "
 
+-- The AI racers that are here (the server lists them; they are not Roblox players).
+local rivalRows, rivalJson = {}, nil
+local function rivalList()
+	local json = remotes:GetAttribute("Rivals") or "[]"
+	if json ~= rivalJson then
+		rivalJson = json
+		local ok, rows = pcall(function()
+			return HttpService:JSONDecode(json)
+		end)
+		rivalRows = ok and type(rows) == "table" and rows or {}
+	end
+	return rivalRows
+end
+-- In the narrow standings an AI racer is "AI Frost", in pale blue: the letters
+-- come first, so they are still there when a long name is cut short.
+local AI_MARK = "AI "
+
 local boardRows = {}
 local boardSignature = nil
 local function refreshBoard(phase)
-	local racers = {}
-	for _, other in ipairs(Players:GetPlayers()) do
-		if other:GetAttribute("RRRacing") then
-			table.insert(racers, other)
-		end
-	end
-	table.sort(racers, function(a, b)
-		local ca, cb = a:GetAttribute("RRCompleted") or 0, b:GetAttribute("RRCompleted") or 0
-		if ca ~= cb then
-			return ca > cb
-		end
-		return (a:GetAttribute("RRSlot") or 0) < (b:GetAttribute("RRSlot") or 0)
-	end)
-	boardTitle.Text = phase == "Racing" and (remotes:GetAttribute("Practice") and "PRACTICE RUN" or "RACE STANDINGS") or "PLAYERS"
+	-- one line for everybody: people first read from their attributes, AI racers from the server's list
 	local everyone = Players:GetPlayers()
-	sessionLabel.Text = string.format("%s %s · %d here", remotes:GetAttribute("PrivateServer") and "Private" or "Sleigh", tostring(remotes:GetAttribute("ServerName") or "?"), #everyone)
-	-- racers first, in race order; then anyone who is waiting for a turn
-	local list = racers
-	if phase ~= "Racing" and phase ~= "Results" then
-		list = everyone
-	else
-		for _, other in ipairs(everyone) do
-			if not other:GetAttribute("RRRacing") then
-				table.insert(list, other)
-			end
-		end
+	local entries = {}
+	for _, other in ipairs(everyone) do
+		table.insert(entries, {
+			key = other.Name,
+			name = (isFriend(other) and FRIEND_MARK or "") .. other.DisplayName,
+			me = other == player,
+			racing = other:GetAttribute("RRRacing") == true,
+			slot = other:GetAttribute("RRSlot") or 0,
+			completed = other:GetAttribute("RRCompleted") or 0,
+			lives = other:GetAttribute("RRLives") or 0,
+		})
 	end
+	local rivals = rivalList()
+	for _, row in ipairs(rivals) do
+		table.insert(entries, {
+			key = "AI_" .. tostring(row.name),
+			name = AI_MARK .. (string.gsub(tostring(row.name), " %(AI%)$", "")),
+			ai = true,
+			racing = row.racing == true,
+			slot = tonumber(row.slot) or 0,
+			completed = tonumber(row.completed) or 0,
+			lives = tonumber(row.lives) or 0,
+		})
+	end
+	local racing = phase == "Racing" or phase == "Results"
+	-- racers first, in race order; then anyone who is waiting for a turn
+	for index, entry in ipairs(entries) do
+		entry.order = index
+	end
+	if racing then
+		table.sort(entries, function(a, b)
+			if a.racing ~= b.racing then
+				return a.racing
+			end
+			if a.racing and a.completed ~= b.completed then
+				return a.completed > b.completed
+			end
+			if a.racing and a.slot ~= b.slot then
+				return a.slot < b.slot
+			end
+			return a.order < b.order
+		end)
+	end
+	boardTitle.Text = phase == "Racing" and (remotes:GetAttribute("Practice") and "PRACTICE RUN" or "RACE STANDINGS") or "PLAYERS"
+	local here = string.format("%d here", #everyone)
+	if #rivals > 0 then
+		here = here .. string.format(" + %d AI", #rivals)
+	end
+	sessionLabel.Text = string.format("%s %s · %s", remotes:GetAttribute("PrivateServer") and "Private" or "Sleigh", tostring(remotes:GetAttribute("ServerName") or "?"), here)
 	-- only rebuild the rows when something they show has changed
-	local signature = { phase, tostring(remotes:GetAttribute("Practice")) }
-	for i, other in ipairs(list) do
-		signature[#signature + 1] = string.format("%s:%s:%s:%s:%s:%s", other.Name, tostring(other:GetAttribute("RRRacing")), tostring(other:GetAttribute("RRSlot")), tostring(other:GetAttribute("RRCompleted")), tostring(other:GetAttribute("RRLives")), tostring(isFriend(other)))
+	-- rows 34 high with 4 between them where there is room; lower (never under 24: the text is 19) on a short screen
+	local rowCount = math.clamp(#entries, 1, 8)
+	local rowPitch = math.clamp(math.floor((boardRoom - (6 + 66 + 8 + 74)) / rowCount), 27, 38)
+	local rowHeight = rowPitch - (rowPitch < 38 and 3 or 4)
+	local signature = { phase, tostring(remotes:GetAttribute("Practice")), tostring(rowPitch) }
+	for _, entry in ipairs(entries) do
+		signature[#signature + 1] = string.format("%s:%s:%s:%s:%s:%s", entry.key, tostring(entry.racing), tostring(entry.slot), tostring(entry.completed), tostring(entry.lives), entry.name)
 	end
 	local joined = table.concat(signature, "|")
 	if joined == boardSignature then
@@ -965,30 +1014,31 @@ local function refreshBoard(phase)
 		row:Destroy()
 	end
 	boardRows = {}
-	for i, other in ipairs(list) do
+	for i, entry in ipairs(entries) do
 		if i > 8 then
 			break
 		end
-		local slot = other:GetAttribute("RRSlot") or 0
+		local slot = entry.slot
 		local colorTriple = Config.BASE_COLORS[((math.max(slot, 1) - 1) % #Config.BASE_COLORS) + 1]
 		local color = slot > 0 and Color3.fromRGB(colorTriple[1], colorTriple[2], colorTriple[3]) or DIM
-		local row = new("Frame", { Name = "Row_" .. other.Name, LayoutOrder = i, BackgroundColor3 = other == player and Color3.fromRGB(50, 80, 120) or NIGHT, BackgroundTransparency = 0.3, Size = UDim2.new(1, 0, 0, 34) }, { corner(8) })
-		new("Frame", { BackgroundColor3 = color, Position = UDim2.fromOffset(6, 9), Size = UDim2.fromOffset(16, 16) }, { corner(8) }).Parent = row
-		local who = text({ Name = "Who", TextSize = 19, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, TextWrapped = false, Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -134, 1, 0), Text = (isFriend(other) and FRIEND_MARK or "") .. other.DisplayName })
+		local row = new("Frame", { Name = "Row_" .. entry.key, LayoutOrder = i, BackgroundColor3 = entry.me and Color3.fromRGB(50, 80, 120) or NIGHT, BackgroundTransparency = 0.3, Size = UDim2.new(1, 0, 0, rowHeight) }, { corner(8) })
+		row:SetAttribute("AI", entry.ai == true)
+		new("Frame", { BackgroundColor3 = color, Position = UDim2.fromOffset(6, (rowHeight - 16) / 2), Size = UDim2.fromOffset(16, 16) }, { corner(8) }).Parent = row
+		local who = text({ Name = "Who", TextSize = 19, TextColor3 = entry.ai and Color3.fromRGB(168, 216, 255) or SNOW, TextXAlignment = Enum.TextXAlignment.Left, TextTruncate = Enum.TextTruncate.AtEnd, TextWrapped = false, Position = UDim2.fromOffset(28, 0), Size = UDim2.new(1, -134, 1, 0), Text = entry.name })
 		who:SetAttribute("CanTruncate", true)
 		who.Parent = row
 		local detail = ""
-		if other:GetAttribute("RRRacing") then
-			local lives = other:GetAttribute("RRLives") or 0
-			detail = string.format('%d/%d <font color="#FF5A6A">%s</font>', other:GetAttribute("RRCompleted") or 0, LEVEL_COUNT, string.rep("♥", lives))
+		if entry.racing then
+			detail = string.format('%d/%d <font color="#FF5A6A">%s</font>', entry.completed, LEVEL_COUNT, string.rep("♥", entry.lives))
 		elseif phase == "Racing" then
 			detail = "next race"
 		end
-		text({ Name = "Detail", TextSize = 19, RichText = true, TextWrapped = false, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(1, -106, 0, 0), Size = UDim2.fromOffset(102, 34), Text = detail }).Parent = row
+		text({ Name = "Detail", TextSize = 19, RichText = true, TextWrapped = false, TextXAlignment = Enum.TextXAlignment.Right, Position = UDim2.new(1, -106, 0, 0), Size = UDim2.fromOffset(102, rowHeight), Text = detail }).Parent = row
 		row.Parent = boardList
 		table.insert(boardRows, row)
 	end
-	board.Size = UDim2.fromOffset(BOARD_WIDTH, 66 + math.max(1, #boardRows) * 38)
+	boardLayout.Padding = UDim.new(0, rowPitch - rowHeight)
+	board.Size = UDim2.fromOffset(BOARD_WIDTH, 66 + math.max(1, #boardRows) * rowPitch)
 	placeButtons()
 end
 
@@ -1089,6 +1139,8 @@ local function refreshMenu(phase, racing)
 		menuNote.Text = FRIEND_MARK .. "Friends in this game: " .. table.concat(friends, ", ")
 	elseif #everyone > 1 then
 		menuNote.Text = string.format("%d players are here. Race them - or invite your friends!", #everyone)
+	elseif remotes:GetAttribute("RivalsOn") == true then
+		menuNote.Text = "Nobody else is here yet, so you race the AI racers (computer players, marked AI). Friends can join any time!"
 	else
 		menuNote.Text = "Nobody else is here yet: you get a practice run. Invite a friend to race!"
 	end
@@ -1166,7 +1218,13 @@ local function refresh()
 	if phase == "Countdown" then
 		local left = secondsLeft()
 		bannerTitle.Text = string.format("Race starts in %d", left)
-		bannerSub.Text = #Players:GetPlayers() > 1 and "Get ready to run!" or "On your own? You get a practice run."
+		if #Players:GetPlayers() > 1 then
+			bannerSub.Text = "Get ready to run!"
+		elseif remotes:GetAttribute("RivalsOn") == true then
+			bannerSub.Text = "Get ready to race the AI racers!"
+		else
+			bannerSub.Text = "On your own? You get a practice run."
+		end
 		if left <= 3 and left > 0 and lastCountdownTick ~= left then
 			lastCountdownTick = left
 			Sfx.tick()
@@ -1352,7 +1410,7 @@ notifyEvent.OnClientEvent:Connect(function(kind, data)
 		end
 	elseif kind == "RacerJoined" then
 		Sfx.tick()
-		showToast((data.name or "A friend") .. (data.back and " is back in the race!" or " joined the race!"), GREEN, 2.6)
+		showToast((data.name or "A friend") .. (data.back and " is back in the race!" or " joined the race!"), data.bot and BLUE or GREEN, 2.6)
 	elseif kind == "Trophy" then
 		-- after the toy has been shown; two at once take turns
 		local trophy = nil
