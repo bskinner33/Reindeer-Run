@@ -13,7 +13,7 @@ Passing automated tests show that the rules hold and nothing breaks. They do not
 
 ## Results
 
-`python tools/studio_test.py rc` runs the first thirteen lines in one go, building once. This is its last run, on the candidate's final game code; `levels`, `map` and the tight-streaming runs followed it on the same code. One line of test-only code was changed afterwards (the picture-staging step, below); the file that is played and published contains no test code and was not changed by it.
+`python tools/studio_test.py rc` runs the first thirteen lines in one go, building once. This is its last run, on the candidate's final game code; `levels`, `map` and the tight-streaming runs followed it on the same code. One line of test-only code was changed afterwards (the picture-staging step, below); the file that is played and published contains no test code and was not changed by it. `release` (33 passed, 0 failed) and `photo` were run again after that change, and a fresh clone of the branch builds the same publish file, byte for byte.
 
 | Suite | What | Kind | Result |
 | --- | --- | --- | --- |
