@@ -91,6 +91,21 @@ Play at least two whole races with two or more people, one of them a child who h
 
 Levels, powers and chances are all numbers in `src/shared/Config.luau`; tell me what was wrong and by how much.
 
+### Six questions before release: the developer's log (20 December 2026)
+
+Each question was put to what a developer can do: measurements, the automated runs of the final code, and one more race run for this log (one real client against five AI racers, not staged, with pictures of the player's screen: 40 passed, 0 failed). Four of the six ask how the game feels. No test answers that, so those are logged as far as the evidence goes and left open for you. The last column is yours.
+
+| Question | Developer's result | What it rests on | Your verdict |
+| --- | --- | --- | --- |
+| Reindeer territories are finally large enough | **Good**, on the measurements | Each of the seven has 2.23 to 2.33 times the ground it had (you asked for two to three times), 208 to 290 studs deep. From the way in, the nearest present is 2 to 6 seconds' walk and the farthest 20 to 27. Every gap, crawl-through and sledge run is clear, and one client alone finished all seven levels. Not judged: whether it feels roomy or just far. | ☐ Good ☐ Needs work |
+| There are enough presents | **Good**, on the measurements | 28 places in every territory (asked: 24 to 32) and 14 out at a time (asked: 12 to 18): 7 green, 5 red, 2 gold. A new one appears 3 seconds after one is opened. In the race run for this log the five AI racers took 46 presents and once lost one to a quicker racer; in the final run, none of 38. Not judged: whether six children at once find enough of the easy green ones. | ☐ Good ☐ Needs work |
+| NPCs look and behave naturally | **Needs work**, two small things | Behaviour passed: in the race for this log the five were never inside a wall and never stuck; they were caught 16 times, four sat out a time-out, three used a hiding place, they used magic 12 times, and every figure stayed where the rules say its racer is. Looks: seen in still pictures only; nobody has watched them walk. Two faults seen in the pictures: **"AI Peppermint" is cut short to "AI Pepper…" in the race table** (on a 1096 x 663 window; she is in every one-person race), and **the AI racers' name tags show through walls and pile on top of each other** when several are in the same direction, so they cannot be read (people's tags are drawn the same way, but there are now five more). One thing only a live server can show: a figure's position comes from the server with no smoothing on the device, as the reindeer's does, so on a slow connection it may move in small steps. | ☐ Good ☐ Needs work |
+| Racing against NPCs is enjoyable | **Untested** | Cannot be measured. What the runs show is that the race is a contest: in the race for this log Snowball won after 7 minutes 28 seconds with Frost one level behind and the other three two behind, and the order in the table kept changing. AI racers win when the person stops, and people win when they keep going (`rivals3`, and the pretend players in TESTING.md). | ☐ Good ☐ Needs work |
+| Difficulty feels right | **Untested** | Simulated only. On Gentle, a test person who finishes three levels and then stops loses in 6.5 to 7.7 minutes (four real sessions). A slow pretend player who needs nearly ten minutes alone wins two races in three against Gentle and none against Normal; a steady one wins every race on Gentle and Normal and one in three on Tough. A real child gets lost and hesitates in ways the pretend one does not. | ☐ Good ☐ Needs work |
+| The game feels ready to release | **Needs work** | Not ready by this page's own bar: nothing has run on Roblox's servers or a real phone (section 3), nobody has played candidate 2 (this section), the music and sounds are unheard (section 2), and the two faults above and the results board's "1 toys" are still in the game. None of these was found by a failing test: every automated and simulator check passed. | ☐ Good ☐ Needs work |
+
+The two faults in the third row and "1 toys" are changes to the game's own screen code. They are not in `v1.0.0-rc2`; fixing them means a new candidate and the screen and full runs again.
+
 ## 5. Go public
 
 Only when sections 3 and 4 are done and you are content.
