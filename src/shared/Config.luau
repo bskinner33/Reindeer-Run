@@ -122,7 +122,7 @@ Config.RIVAL_ROSTER = {
 		pace = 0.94, reaction = 0.5, notice = 0.8, hesitation = 0.7, fumble = 0.6, rest = 8, ponder = 3, dawdle = 0.25, shortcuts = 0.55, hides = 0.2, magic = 0.7, reach = 90, whim = 40,
 		wants = { red = 40, gold = 70, deer = 40 },
 		patience = 5,
-		look = { outfit = "skater", sign = { 88, 166, 236 }, coat = { 88, 166, 236 }, trim = { 240, 248, 255 }, legs = { 58, 78, 120 }, boots = { 226, 234, 244 }, hat = "bobble", skin = { 236, 200, 170 } },
+		look = { outfit = "skater", sign = { 88, 166, 236 }, coat = { 88, 166, 236 }, trim = { 240, 248, 255 }, legs = { 58, 78, 120 }, boots = { 226, 234, 244 }, hair = { 104, 72, 48 }, hat = "bobble", skin = { 236, 200, 170 } },
 	},
 	{
 		key = "Jingle",
@@ -131,7 +131,7 @@ Config.RIVAL_ROSTER = {
 		pace = 0.86, reaction = 0.8, notice = 0.6, hesitation = 1.3, fumble = 1.0, rest = 12, ponder = 5, dawdle = 0.4, shortcuts = 0.2, hides = 0.8, magic = 0.4, reach = 15, whim = 25,
 		wants = { red = 400, gold = 600, deer = 150 },
 		patience = 6,
-		look = { outfit = "elf", sign = { 58, 178, 96 }, coat = { 58, 168, 92 }, trim = { 250, 214, 80 }, legs = { 190, 44, 54 }, boots = { 40, 104, 62 }, mitts = { 190, 44, 54 }, hat = "elf", skin = { 244, 214, 190 } },
+		look = { outfit = "elf", sign = { 58, 178, 96 }, coat = { 58, 168, 92 }, trim = { 250, 214, 80 }, legs = { 190, 44, 54 }, boots = { 40, 104, 62 }, mitts = { 190, 44, 54 }, hair = { 150, 84, 40 }, hat = "elf", skin = { 244, 214, 190 } },
 	},
 	{
 		key = "Blizzard",
@@ -140,7 +140,7 @@ Config.RIVAL_ROSTER = {
 		pace = 0.98, reaction = 0.45, notice = 0.75, hesitation = 0.35, fumble = 0.35, rest = 5, ponder = 1.5, dawdle = 0.1, shortcuts = 0.5, hides = 0, magic = 0.8, reach = 140, whim = 50,
 		wants = { red = -40, gold = -90, deer = -10 },
 		patience = 3,
-		look = { outfit = "racer", sign = { 226, 66, 66 }, coat = { 206, 54, 60 }, trim = { 40, 44, 60 }, legs = { 36, 38, 50 }, boots = { 58, 60, 72 }, hat = "flaps", skin = { 214, 170, 140 } },
+		look = { outfit = "racer", sign = { 226, 66, 66 }, coat = { 206, 54, 60 }, trim = { 40, 44, 60 }, legs = { 36, 38, 50 }, boots = { 58, 60, 72 }, hair = { 40, 44, 60 }, hat = "flaps", skin = { 214, 170, 140 } },
 	},
 	{
 		key = "Peppermint",
@@ -149,7 +149,7 @@ Config.RIVAL_ROSTER = {
 		pace = 0.92, reaction = 0.6, notice = 0.7, hesitation = 0.8, fumble = 0.6, rest = 8, ponder = 4, dawdle = 0.45, shortcuts = 0.8, hides = 0.5, magic = 0.6, reach = 70, whim = 200,
 		wants = { red = 10, gold = 30, deer = 20 },
 		patience = 5,
-		look = { outfit = "candy", sign = { 244, 108, 160 }, coat = { 250, 250, 250 }, trim = { 236, 72, 124 }, legs = { 250, 250, 250 }, boots = { 236, 72, 124 }, hat = "stripe", skin = { 170, 120, 90 } },
+		look = { outfit = "candy", sign = { 244, 108, 160 }, coat = { 250, 250, 250 }, trim = { 246, 84, 140 }, legs = { 250, 250, 250 }, boots = { 246, 84, 140 }, hair = { 60, 40, 34 }, hat = "stripe", skin = { 170, 120, 90 } },
 	},
 	{
 		key = "Snowball",
@@ -158,7 +158,7 @@ Config.RIVAL_ROSTER = {
 		pace = 0.98, reaction = 0.32, notice = 0.93, hesitation = 0.3, fumble = 0.3, rest = 6, ponder = 2, dawdle = 0.08, shortcuts = 0.95, hides = 0.4, magic = 0.95, reach = 50, whim = 20,
 		wants = { red = 80, gold = 140, deer = 80, plan = true },
 		patience = 4,
-		look = { outfit = "puffer", sign = { 160, 116, 226 }, coat = { 150, 110, 210 }, trim = { 255, 255, 255 }, legs = { 88, 70, 140 }, boots = { 244, 246, 252 }, hat = "earmuffs", skin = { 250, 224, 196 } },
+		look = { outfit = "puffer", sign = { 160, 116, 226 }, coat = { 150, 110, 210 }, trim = { 255, 255, 255 }, legs = { 88, 70, 140 }, boots = { 244, 246, 252 }, hair = { 240, 244, 250 }, hat = "earmuffs", skin = { 250, 224, 196 } },
 	},
 }
 -- How good they are, for tuning after playing. Each line changes the habits above:

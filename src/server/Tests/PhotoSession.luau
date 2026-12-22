@@ -148,7 +148,7 @@ function PhotoSession.main(args)
 		with(PLAY, {}),
 		with(PLAIN, lineUp),
 		with(PLAIN, lineUp),
-		with(PLAIN, { cam = "fixed", eye = v(-22, 9, lineZ - 26), target = v(4, 6, lineZ + 4), fov = 55 }),
+		with(PLAIN, { cam = "fixed", eye = v(0, 13, lineZ - 44), target = v(0, 7, lineZ), fov = 55 }),
 	}, 6)
 	task.wait(2.5)
 	-- three of the four press READY TO RACE and stand on the start line with the AI racers;

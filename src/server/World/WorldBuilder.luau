@@ -185,11 +185,15 @@ local function words(gui, x, y, w, h, text, color, font)
 	return label
 end
 
--- Flat paint on the ground: an unseen slab `wide` (world x) by `deep` (along the
--- way `cf` faces) with a drawing on top. The top of the drawing is the far edge
--- for somebody looking along cf's -Z.
+-- Flat paint on the ground: an unseen slab `wide` across by `deep` along the way
+-- `cf` faces, with a drawing on top. The drawing is `wide` by `deep` too, and
+-- its top is the far edge for somebody looking along cf's -Z, who reads it the
+-- right way up.
+-- (A drawing on the top of a part is as wide as the part's Z side and as high as
+-- its X side, with its top towards the part's -X - seen in Studio, candidate 4 -
+-- so the slab is turned a quarter round under the drawing.)
 local function groundArt(parent, name, cf, wide, deep, pixelsPerStud, lightInfluence)
-	local part = Build.ghost(parent, { Name = name, Size = Vector3.new(wide, 0.1, deep), CFrame = cf, Transparency = 1, CastShadow = false })
+	local part = Build.ghost(parent, { Name = name, Size = Vector3.new(deep, 0.1, wide), CFrame = cf * CFrame.Angles(0, -math.pi / 2, 0), Transparency = 1, CastShadow = false })
 	return canvas(part, Enum.NormalId.Top, pixelsPerStud, lightInfluence), part
 end
 
@@ -287,14 +291,14 @@ local function buildHeadquarters(village, config, layout)
 		local gui = groundArt(village, "WaitingPlaces", CFrame.new(0, 0.18, midZ), wide, deep, 10, 0.6)
 		for index = 1, 10 do
 			local spot = layout.lobbySpot(index)
-			local ring = rect(gui, (spot.x + wide / 2 - 1.5) / wide, (spot.z - 1.5 - (midZ - deep / 2)) / deep, 3 / wide, 3 / deep, club.snow, 1)
+			local ring = rect(gui, (spot.x + wide / 2 - 1.5) / wide, (spot.z - 1.5 - (midZ - deep / 2)) / deep, 3 / wide, 3 / deep, club.green, 1)
 			local round = Instance.new("UICorner")
 			round.CornerRadius = UDim.new(0.5, 0)
 			round.Parent = ring
 			local stroke = Instance.new("UIStroke")
-			stroke.Color = club.snow
-			stroke.Thickness = 2
-			stroke.Transparency = 0.25
+			stroke.Color = club.green
+			stroke.Thickness = 3
+			stroke.Transparency = 0.15
 			stroke.Parent = ring
 		end
 	end
@@ -310,14 +314,18 @@ local function buildHeadquarters(village, config, layout)
 			return (wide / 2 - x) / wide
 		end
 		local spacing = #start.pads > 1 and math.abs(start.pads[2].x - start.pads[1].x) or 6
-		rect(gui, 0, 1 - 0.3 / deep, 1, 0.3 / deep, club.snow, 0.1) -- the back of the grid
+		-- (dark paint: the cobbles are pale, and paler still under the lamps)
+		rect(gui, 0, 1 - 0.3 / deep, 1, 0.3 / deep, club.ink, 0.15) -- the back of the grid
 		for i, pad in ipairs(start.pads) do
 			for _, edge in ipairs(i == 1 and { -0.5, 0.5 } or { 0.5 }) do
-				rect(gui, across(pad.x + edge * spacing) - 0.14 / wide, 0, 0.28 / wide, 1, club.snow, 0.1)
+				rect(gui, across(pad.x + edge * spacing) - 0.14 / wide, 0, 0.28 / wide, 1, club.ink, 0.15)
 			end
-			local number = words(gui, across(pad.x) - 1.5 / wide, 1 - 3.3 / deep, 3 / wide, 2.6 / deep, tostring(i), club.gold, Enum.Font.GothamBlack)
-			number.TextStrokeTransparency = 0.3
-			number.TextStrokeColor3 = club.ink
+			-- its number, on a gold plate just behind its place
+			local plate = rect(gui, across(pad.x) - 1.3 / wide, 1 - 3.2 / deep, 2.6 / wide, 2.6 / deep, club.gold)
+			local round = Instance.new("UICorner")
+			round.CornerRadius = UDim.new(0.25, 0)
+			round.Parent = plate
+			words(gui, across(pad.x) - 1.1 / wide, 1 - 3.05 / deep, 2.2 / wide, 2.3 / deep, tostring(i), club.ink, Enum.Font.GothamBlack)
 		end
 	end
 	-- one place each, in the racers' colours
@@ -328,20 +336,21 @@ local function buildHeadquarters(village, config, layout)
 	-- the start line, chequered
 	do
 		local line = Build.block(village, "StartLine", CFrame.new(0, 0.2, lineZ), Vector3.new(half * 2, 0.12, 3), club.snow, nil, DECOR)
+		-- (on the top of a part a drawing's height runs along the part's long X side here)
 		local gui = canvas(line, Enum.NormalId.Top, 8, 1)
 		local squares = math.floor(half * 2 / 1.5 + 0.5)
 		for column = 0, squares - 1 do
-			rect(gui, column / squares, (column % 2) * 0.5, 1 / squares, 0.5, rgb(26, 30, 42))
+			rect(gui, (column % 2) * 0.5, column / squares, 0.5, 1 / squares, rgb(26, 30, 42))
 		end
 	end
 
 	-- the gantry over the line: two solid striped posts, the name of the place
 	-- across the top, the club's crest above it, a lantern at each end
 	local postX = half + 0.5
-	local headerY = 15.25
+	local headerY = 14.5
 	for _, s in ipairs({ -1, 1 }) do
-		clubPost(village, CFrame.new(s * postX, 0, lineZ), 13.5, 1.7, club, true)
-		local bulb = Build.ball(village, "Bulb", CFrame.new(s * postX, 18.4, lineZ), 1.9, club.gold, Enum.Material.Neon, DECOR)
+		clubPost(village, CFrame.new(s * postX, 0, lineZ), headerY - 1.75, 1.7, club, true)
+		local bulb = Build.ball(village, "Bulb", CFrame.new(s * postX, headerY + 3.15, lineZ), 1.9, club.gold, Enum.Material.Neon, DECOR)
 		Build.light(bulb, warm, 26, 1)
 	end
 	clubBoard(village, "StartGantry", CFrame.new(0, headerY, lineZ), Vector3.new(postX * 2 + 2, 3.5, 1), club.red, club, { hqName, crest }, { clubName, "START LINE" })
@@ -355,22 +364,22 @@ local function buildHeadquarters(village, config, layout)
 			words(gui, 0.14, 0.5, 0.72, 0.3, "N·P·R·C", club.gold, Enum.Font.GothamBlack)
 		end
 	end
-	bunting(village, Vector3.new(-postX + 1, headerY - 1.9, lineZ), Vector3.new(postX - 1, headerY - 1.9, lineZ), club, 1.2)
 
 	-- the race clocks: one on a bracket at each end of the gantry, eight studs
-	-- beyond the line and below the gantry's board, facing the line. The server
+	-- beyond the line and below the gantry's board (so that from the places to
+	-- wait the board does not hide them), facing the line. The server
 	-- writes the first; the second copies it.
 	local clock, copies = nil, {}
 	local clockZ, clockX = lineZ + 8, postX - 5
 	for _, s in ipairs({ -1, 1 }) do
-		local from, to = Vector3.new(s * postX, 13, lineZ), Vector3.new(s * clockX, 13.4, clockZ)
+		local from, to = Vector3.new(s * postX, 12.3, lineZ), Vector3.new(s * clockX, 12.8, clockZ)
 		Build.block(village, "ClockArm", CFrame.lookAt((from + to) / 2, to), Vector3.new(0.5, 0.5, (to - from).Magnitude + 0.4), club.gold, Enum.Material.Metal, DECOR)
-		local low = Vector3.new(s * postX, 9, lineZ)
+		local low = Vector3.new(s * postX, 8.6, lineZ)
 		local brace = (from + to) / 2
 		Build.block(village, "ClockBrace", CFrame.lookAt((low + brace) / 2, brace), Vector3.new(0.36, 0.36, (brace - low).Magnitude), club.gold, Enum.Material.Metal, DECOR)
-		Build.block(village, "ClockYard", CFrame.new(s * clockX, 13.4, clockZ), Vector3.new(9.6, 0.4, 0.4), club.gold, Enum.Material.Metal, DECOR)
-		Build.block(village, "ClockSnow", CFrame.new(s * clockX, 13.72, clockZ), Vector3.new(9.4, 0.26, 0.7), SNOW, Enum.Material.Snow, DECOR)
-		local board = Build.block(village, "RaceClock", CFrame.new(s * clockX, 11.0, clockZ), Vector3.new(9, 4.4, 0.5), club.green, Enum.Material.Wood, SOFT)
+		Build.block(village, "ClockYard", CFrame.new(s * clockX, 12.8, clockZ), Vector3.new(9.6, 0.4, 0.4), club.gold, Enum.Material.Metal, DECOR)
+		Build.block(village, "ClockSnow", CFrame.new(s * clockX, 13.12, clockZ), Vector3.new(9.4, 0.26, 0.7), SNOW, Enum.Material.Snow, DECOR)
+		local board = Build.block(village, "RaceClock", CFrame.new(s * clockX, 10.4, clockZ), Vector3.new(9, 4.4, 0.5), club.green, Enum.Material.Wood, SOFT)
 		local gui = canvas(board, Enum.NormalId.Front, 30, 0)
 		rect(gui, 0.02, 0.03, 0.96, 0.7, club.ink, 0.15)
 		local label = words(gui, 0.05, 0.05, 0.9, 0.66, "", club.gold, Enum.Font.GothamBlack)
@@ -395,7 +404,7 @@ local function buildHeadquarters(village, config, layout)
 	-- at headquarters stands in the dark at dusk (steady: nothing here flickers)
 	for _, z in ipairs({ start.pads[1].z - 1, lineZ - 22 }) do
 		local glow = Build.ghost(village, { Name = "HeadquartersGlow", Size = Vector3.new(1, 1, 1), CFrame = CFrame.new(0, 11, z), Transparency = 1 })
-		Build.light(glow, warm, 40, 0.55)
+		Build.light(glow, warm, 40, 0.35)
 	end
 
 	-- the winners' podium: three steps side by side, facing the avenue, each with
@@ -432,7 +441,7 @@ local function buildHeadquarters(village, config, layout)
 	spot.Face = Enum.NormalId.Bottom
 	spot.Angle = 55
 	spot.Range = 20
-	spot.Brightness = 3
+	spot.Brightness = 1.4
 	spot.Color = rgb(255, 232, 190)
 	spot.Shadows = false
 	spot.Parent = lamp

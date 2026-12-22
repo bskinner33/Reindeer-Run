@@ -173,6 +173,7 @@ function RivalModel.build(parent, entry, at)
 	local legs = look.legs and Build.fromTriple(look.legs) or dark
 	local boots = look.boots and Build.fromTriple(look.boots) or Build.rgb(60, 44, 36)
 	local mitts = look.mitts and Build.fromTriple(look.mitts) or trim
+	local hair = look.hair and Build.fromTriple(look.hair) or Build.rgb(104, 72, 48)
 	local outfit = look.outfit or OLD_HATS[look.hat or ""] or "skater"
 	if not OUTFITS[outfit] then
 		outfit = "skater"
@@ -269,6 +270,8 @@ function RivalModel.build(parent, entry, at)
 		kit.onHead("EyeShine", CFrame.new(side * 0.37, 0.2, -0.745), Vector3.new(0.08, 0.1, 0.03), Color3.new(1, 1, 1))
 		kit.onHead("Cheek", CFrame.new(side * 0.5, -0.2, -0.705), Vector3.new(0.3, 0.2, 0.04), Build.rgb(246, 150, 150))
 	end
+	-- (hair down the back of the head, so that it is not bare from behind)
+	kit.onHead("HairBack", CFrame.new(0, 0.12, 0.71), Vector3.new(1.52, 1.16, 0.14), hair, FABRIC)
 	kit.onHead("Smile", CFrame.new(0, -0.32, -0.71), Vector3.new(0.5, 0.1, 0.05), Build.rgb(120, 50, 50))
 	-- (a small nose in the colour of its face: no AI racer has a red or a glowing nose)
 	kit.onHead("Nose", CFrame.new(0, -0.05, -0.76), Vector3.new(0.22, 0.22, 0.22), skin:Lerp(Color3.new(0, 0, 0), 0.12), nil, BALL)
