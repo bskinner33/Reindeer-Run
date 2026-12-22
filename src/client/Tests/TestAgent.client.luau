@@ -462,6 +462,22 @@ local function snapshot()
 		fx = player:GetAttribute("RRFx"),
 		bubble = player:GetAttribute("RRBubble") == true,
 		shieldBreaks = PowerFx.shieldBreaks,
+		-- rc4 boss: is the Star Mark's star over this player on this device, how many pieces
+		-- of the searchlight's patch are lit here, and what the short message says just now
+		boss = (function()
+			local character = player.Character
+			local rootPart = character and character:FindFirstChild("HumanoidRootPart")
+			local star = rootPart and rootPart:FindFirstChild("ReindeerRunStarMark")
+			local lit = 0
+			for _, part in ipairs(CollectionService:GetTagged("ReindeerRunBeamLight")) do
+				if part:IsA("BasePart") and part.Transparency < 1 then
+					lit = lit + 1
+				end
+			end
+			local hud = player:FindFirstChild("PlayerGui") and player.PlayerGui:FindFirstChild("ReindeerRunHud")
+			local toast = hud and hud:FindFirstChild("Toast", true)
+			return { star = star ~= nil and star:IsA("BillboardGui") and star.Enabled == true, lit = lit, words = toast and toast:IsA("TextLabel") and toast.Text or nil }
+		end)(),
 		-- the owner's review panel (Studio only; see src/client/Review), if it is on the screen
 		review = (function()
 			local reviewGui = player.PlayerGui:FindFirstChild("ReindeerRunReview")

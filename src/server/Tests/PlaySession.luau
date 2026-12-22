@@ -906,6 +906,8 @@ function PlaySession.run(args)
 		Driver.run(require(script.Parent:WaitForChild("SliceSession")).main, args)
 	elseif scenario == "review" then
 		Driver.run(require(script.Parent:WaitForChild("ReviewSession")).main, args)
+	elseif scenario == "boss" then
+		Driver.run(require(script.Parent:WaitForChild("BossSession")).main, args)
 	elseif scenario == "powers" then
 		Driver.run(require(script.Parent:WaitForChild("PowerSession")).main, args)
 	elseif scenario == "rivals" then

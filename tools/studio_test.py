@@ -191,6 +191,7 @@ SUITES = {
     # the owner's Studio-only review tools (jump to any level, every magic toy): do they work,
     # and are they on only where they should be
     "review": ("review.luau", 900, TEST_PLACE),
+    "boss": ("boss.luau", 900, TEST_PLACE),
     "rivals1": ("rivals1.luau", 2500, TEST_PLACE),
     "rivals3": ("rivals3.luau", 1900, TEST_PLACE),
     "rivals6": ("rivals6.luau", 1300, TEST_PLACE),
@@ -209,7 +210,7 @@ SUITES = {
 # probe (`levels`), the tuning table (`balance`), and the release-candidate runs
 # with a full server of six (`rivals6`, `crowd6`, and `soak6`: twelve races in a
 # row) - `rc` runs `all` plus those three.
-ALL = ["unit", "map", "release", "slice", "powers", "play", "hud", "rivals1", "rivals3", "crowd4", "crowd3", "soak", "soakai"]
+ALL = ["unit", "map", "release", "slice", "powers", "boss", "play", "hud", "rivals1", "rivals3", "crowd4", "crowd3", "soak", "soakai"]
 RC = ALL + ["rivals6", "crowd6", "soak6"]
 
 

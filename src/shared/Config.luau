@@ -468,6 +468,8 @@ Config.LEVELS = {
 		--          for `windup` seconds with a lane of light, and carried on `overshoot`
 		--          studs past that spot: step out of the lane. With `fly` it crosses
 		--          crevasses and open water (rock, landmarks and the borders stop it).
+		--          And, like Blitzen's, it comes twice (`again`): the second at where
+		--          they stand by then.
 		name = "Beacon",
 		place = "Starlight Summit",
 		blurb = "The legendary ninth reindeer. Stay out of his light!",
@@ -483,8 +485,8 @@ Config.LEVELS = {
 		yawn = 0.3,
 		magic = 0.5,
 		boss = true,
-		beam = { first = 2, cooldown = 5, near = 9, windup = 0.9, seconds = 1.8, arc = 1.3, half = 0.22, range = 90, searchArc = 2.8, mark = 8 },
-		charge = { range = 64, windup = 1.05, speed = 48, duration = 1.7, recover = 1.6, cooldown = 3.0, marked = true, still = true, overshoot = 40, fly = true },
+		beam = { first = 2, cooldown = 5, near = 9, windup = 0.9, seconds = 1.5, arc = 1.1, half = 0.22, range = 90, searchArc = 2.8, mark = 8 },
+		charge = { range = 64, windup = 1.05, speed = 48, duration = 1.7, recover = 1.6, cooldown = 4.5, marked = true, still = true, overshoot = 40, fly = true, again = { pause = 0.9, windup = 0.95 } },
 	},
 }
 

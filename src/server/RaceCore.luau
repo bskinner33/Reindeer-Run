@@ -2371,6 +2371,9 @@ function RaceCore:_stepDeer(level, now, dt)
 				deer.second = true
 				local p = nearest.p
 				local ax, az = region.toLocal(p.x + p.vx, p.z + p.vz)
+				if cfg.charge.still then
+					ax, az = nearest.x, nearest.z -- (aimed at where they are, not at where they are going)
+				end
 				self:_startCharge(level, deer, nearest.x, nearest.z, ax - nearest.x, az - nearest.z, now, cfg.charge.again.windup)
 			else
 				if deer.again then
