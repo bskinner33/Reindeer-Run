@@ -7,10 +7,10 @@ local args = {
 	reindeerRunTest = true,
 	players = 4,
 	scenario = "hud",
-	maxSeconds = 300,
+	maxSeconds = 480,
 	realOnly = false, -- tools/studio_test.py --device sets this: the simulated device is the screen under test
 	-- AI racers on, as the game is played: four people and two AI racers, so every screen has six rows of standings
-	config = { COUNTDOWN_SECONDS = 6, CHALLENGER_COUNTDOWN_SECONDS = 4, RESULTS_SECONDS = 6, STUDIO_SELF_TEST = false },
+	config = { CHALLENGER_COUNTDOWN_SECONDS = 4, RESULTS_SECONDS = 6, STUDIO_SELF_TEST = false },
 }
 local ok, result = pcall(function()
 	return StudioTestService:ExecuteMultiplayerTestAsync(args.players, args)

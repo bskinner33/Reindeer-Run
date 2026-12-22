@@ -4,7 +4,8 @@
 	The tests run on the server inside a real Studio test session and play the
 	connected players like puppets:
 	  * walking uses Humanoid:MoveTo on the real characters
-	  * prompts are pressed by each player's own client (client/Tests/TestAgent)
+	  * prompts and the screen's buttons (READY TO RACE, OPEN PRESENT, the magic
+	    buttons) are pressed by each player's own client (client/Tests/TestAgent)
 	  * each client is asked what it can see (HUD text, layout, errors, FPS)
 
 	Never part of the file built for playing and publishing.
@@ -134,6 +135,23 @@ local function nextOnRoute(route, px, pz)
 	end
 	return route[#route]
 end
+-- The way round by the ring road: in to the road first, along it, then out to the
+-- place. For a walker that has bumped into something on the straight way (a gate
+-- post, a lamp, a sign at the village edge): a person would go round by the road.
+local function ringRoute(fromX, fromZ, toX, toZ)
+	local ring = config.RING_ROAD_RADIUS
+	local a1, a2 = math.atan2(fromX, fromZ), math.atan2(toX, toZ)
+	local turn = (a2 - a1 + math.pi) % (2 * math.pi) - math.pi
+	local points = {}
+	local steps = math.max(1, math.ceil(math.abs(turn) / math.rad(18)))
+	for s = 0, steps do
+		local a = a1 + turn * s / steps
+		table.insert(points, { x = math.sin(a) * ring, z = math.cos(a) * ring })
+	end
+	table.insert(points, { x = toX, z = toZ })
+	return points
+end
+
 local function walkTo(player, goal, options)
 	options = options or {}
 	local deadline = os.clock() + (options.timeout or 40)
@@ -142,6 +160,13 @@ local function walkTo(player, goal, options)
 	local state = {}
 	local dangerKey, dangerAt = nil, 0
 	local lastSpot, lastMovedAt, jumps = nil, os.clock(), 0
+	local bumped = false -- hung up on the straight way across the village: round by the ring road from now on
+	local function villageRoute(px, pz, toX, toZ)
+		if bumped then
+			return ringRoute(px, pz, toX, toZ)
+		end
+		return layout.route(px, pz, toX, toZ)
+	end
 	while os.clock() < deadline do
 		local root, humanoid = rootOf(player)
 		if not root or not p or core.players[player.UserId] ~= p then
@@ -192,7 +217,7 @@ local function walkTo(player, goal, options)
 			else
 				-- round the village to the way in
 				local door = region.toWorld(0, 0, 7)
-				local point = nextOnRoute(layout.route(px, pz, door.x, door.z), px, pz)
+				local point = nextOnRoute(villageRoute(px, pz, door.x, door.z), px, pz)
 				aimX, aimZ = point.x, point.z
 			end
 		elseif region and not inVillage and onMap then
@@ -201,7 +226,7 @@ local function walkTo(player, goal, options)
 			local world = region.toWorld(ax, 0, az)
 			aimX, aimZ = world.x, world.z
 		else
-			local point = nextOnRoute(layout.route(px, pz, goalX, goalZ), px, pz)
+			local point = nextOnRoute(villageRoute(px, pz, goalX, goalZ), px, pz)
 			aimX, aimZ = point.x, point.z
 		end
 
@@ -241,8 +266,14 @@ local function walkTo(player, goal, options)
 			jumps = jumps + 1
 			lastMovedAt = os.clock()
 			state.path = nil
+			if not bumped and not onMap and jumps >= 2 then
+				bumped = true
+				info(string.format("%s bumped into something at world (%.0f, %.0f), %.0f from the tree, on the straight way to (%.0f, %.0f): going round by the ring road instead", player.Name, px, pz, math.sqrt(px * px + pz * pz), goalX, goalZ))
+			end
 			if jumps >= 8 then
 				stop(player)
+				-- where, for whoever reads the log
+				info(string.format("%s is stuck at world (%.0f, %.0f), %.0f from the tree; in the level-%s plan that is (%.0f, %.0f), on its map: %s; in the village: %s; going to (%.0f, %.0f), aiming at (%.0f, %.0f)", player.Name, px, pz, math.sqrt(px * px + pz * pz), tostring(options.level), lx, lz, tostring(onMap), tostring(inVillage), goalX, goalZ, aimX, aimZ))
 				return "stuck"
 			end
 		end
@@ -270,6 +301,90 @@ local function settled(player)
 		local p = record(player)
 		return p and p.alive and not p.pending
 	end, 8)
+end
+
+-- Presses one of the screen's big buttons as the player's own client: "Ready"
+-- (READY TO RACE), "Open" (OPEN PRESENT) or "RaceAgain" (on the results card).
+-- Returns the reply: { visible = was the button on the screen, label = what it said }.
+-- With forge = true the request goes straight to the game's remote, whatever
+-- the screen shows - what somebody cheating would do.
+local function pressButton(player, what, forge)
+	return ask(player, "press", { what = what, forge = forge == true }, 6) or {}
+end
+
+-- Several players press the same big button on their own screens at the same
+-- moment (nobody waits for anybody's answer).
+local function pressButtonTogether(players, what, forge)
+	for _, player in ipairs(players) do
+		nextId = nextId + 1
+		remote:FireClient(player, "press", { id = nextId, what = what, forge = forge == true })
+	end
+end
+
+-- Says "ready" for a player, through their own screen. Returns true once the rules agree.
+local function getReady(player)
+	local p = record(player)
+	if not p then
+		return false
+	end
+	if config.LOBBY_READY == false or (p.racing and core.phase == "Racing") then
+		return true
+	end
+	for _ = 1, 4 do
+		if core:_wants(p) then
+			return true
+		end
+		-- (the button is there once this player's screen has caught up with the lobby)
+		pressButton(player, "Ready")
+		waitFor(function()
+			return core:_wants(p)
+		end, 1.5)
+	end
+	return core:_wants(p)
+end
+
+-- Everybody says "ready" and the race starts. Returns true when it is on.
+local function startRace(players, timeout)
+	local done = 0
+	for _, player in ipairs(players) do
+		task.spawn(function()
+			getReady(player)
+			done = done + 1
+		end)
+	end
+	waitFor(function()
+		return done == #players
+	end, 12)
+	waitFor(function()
+		return core.phase == "Racing"
+	end, timeout or ((config.LOBBY_WAIT_SECONDS or 20) + 12))
+	for _, player in ipairs(players) do
+		settled(player)
+	end
+	return core.phase == "Racing"
+end
+
+-- For the long sessions: whenever a race is being got ready (the first one, and
+-- every rematch), these players say "ready" - each on their own screen. Stops
+-- when the returned function is called.
+local function keepReady(players)
+	local on = true
+	task.spawn(function()
+		while on do
+			if config.LOBBY_READY ~= false and (core.phase == "Lobby" or core.phase == "Countdown") then
+				for _, player in ipairs(players) do
+					local p = record(player)
+					if on and p and player.Parent and ready[player] and not core:_wants(p) then
+						pressButton(player, "Ready")
+					end
+				end
+			end
+			task.wait(0.5)
+		end
+	end)
+	return function()
+		on = false
+	end
 end
 
 -- Walk out of the village into the region of the player's level (there is no
@@ -376,30 +491,27 @@ local function runHome(player)
 	return p.gift ~= nil and p.secured == true
 end
 
+-- Open the present that has just been carried to safety: the OPEN PRESENT
+-- button on the player's own screen, pressed where they stand. Returns true
+-- when the rules have opened it (and, second, what the button said).
 local function openPresent(player)
 	local p = record(player)
-	local base = layout.bases[p.slot]
 	settled(player)
-	local walked = walkTo(player, { x = base.chest.x, z = base.chest.z }, { level = p.level, radius = 6, timeout = 60 })
 	local before = p.completed
-	local found, shown = nil, nil
-	for _ = 1, 3 do
-		if core.phase ~= "Racing" then
+	local reply = {}
+	for _ = 1, 4 do
+		if core.phase ~= "Racing" or p.completed > before then
 			break
 		end
-		found, shown = press(player, { kind = "Chest", slot = p.slot })
+		reply = pressButton(player, "Open")
 		waitFor(function()
 			return p.completed > before or core.phase ~= "Racing"
-		end, 2.5)
-		if p.completed > before then
-			return true
-		end
+		end, 2)
 	end
 	if p.completed <= before and core.phase == "Racing" then
-		local position = here(player)
-		info(string.format("%s could not open at their chest: walk=%s, %.1f studs from it, prompt found=%s shown=%s, carrying=%s secured=%s", player.Name, tostring(walked), position and flat(position, base.chest) or -1, tostring(found), tostring(shown), tostring(p.gift ~= nil), tostring(p.secured)))
+		info(string.format("%s could not open their present: button on screen=%s saying '%s', carrying=%s safe=%s in the safe zone=%s", player.Name, tostring(reply.visible), tostring(reply.label), tostring(p.gift ~= nil), tostring(p.secured), tostring(p.safeNow)))
 	end
-	return p.completed > before
+	return p.completed > before, reply.label
 end
 
 -- Play one whole level, retrying after catches. `tier` is the kind of
@@ -579,6 +691,11 @@ local Driver = {
 	pressEach = pressEach,
 	settled = settled,
 	pressPower = pressPower,
+	pressButton = pressButton,
+	pressButtonTogether = pressButtonTogether,
+	getReady = getReady,
+	startRace = startRace,
+	keepReady = keepReady,
 	goToRegion = goToRegion,
 	pickGift = pickGift,
 	giftSpot = giftSpot,

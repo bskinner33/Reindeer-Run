@@ -1,9 +1,11 @@
 --[[
 	Reindeer Run - screen layout check (real session).
 
-	One client's HUD is walked through every state it can be in (racing with
-	four power buttons, a warning, a long message, toy reveals, time-out, Help,
-	Toy Book, welcome card, results) and
+	One client's screen is walked through every state it can be in (Santa's
+	Race Headquarters with its READY TO RACE button, the countdown, racing with
+	five power buttons and the strip of automatic powers, a warning, a long
+	message, the reindeer waking, the OPEN PRESENT button, toy reveals,
+	time-out, Help, Toy Book, welcome card, Controls, Settings, results) and
 	the client reports where everything is. For each state this checks:
 	  * nothing of ours is off the screen
 	  * our fixed panels do not overlap each other
@@ -46,8 +48,8 @@ local SCREENS = {
 	{ "desktop 1920x1080", 1920, 1080 },
 }
 
-local FIXED = { "Banner", "Track", "Alert", "Stats", "HelpButton", "BookButton", "Standings", "Objective" }
-local ALWAYS_ON_SCREEN = { "Banner", "Track", "Alert", "Stats", "HelpButton", "BookButton", "Standings", "Objective", "Modal", "ModalClose", "ToyReveal", "Toast", "MenuCard" }
+local FIXED = { "Banner", "Track", "Alert", "Stats", "Auto", "HelpButton", "BookButton", "Standings", "Objective", "OpenPresent", "WakeBar" }
+local ALWAYS_ON_SCREEN = { "Banner", "Track", "Alert", "Stats", "Auto", "HelpButton", "BookButton", "Standings", "Objective", "Modal", "ModalClose", "ToyReveal", "Toast", "OpenPresent", "WakeBar", "BigCount" }
 
 local function overlap(a, b)
 	return a.x < b.x + b.w - 0.5 and b.x < a.x + a.w - 0.5 and a.y < b.y + b.h - 0.5 and b.y < a.y + a.h - 0.5
@@ -89,19 +91,36 @@ local function analyse(layout, others)
 	local problems = {}
 	local root = layout.root
 	local panels = layout.panels
-	for _, name in ipairs(ALWAYS_ON_SCREEN) do
+	-- the headquarters buttons and the power buttons are named as they are built
+	local fixed, mustShow = table.clone(FIXED), table.clone(ALWAYS_ON_SCREEN)
+	local extra = {}
+	for name in pairs(panels) do
+		table.insert(extra, name)
+	end
+	table.sort(extra)
+	for _, name in ipairs(extra) do
+		if string.sub(name, 1, 6) == "Lobby." then
+			table.insert(fixed, name)
+			table.insert(mustShow, name)
+		elseif string.sub(name, 1, 6) == "Power_" then
+			table.insert(mustShow, name)
+		end
+	end
+	for _, name in ipairs(mustShow) do
 		local r = panels[name]
 		if r and r.visible and (r.x < root.x - 1 or r.y < root.y - 1 or r.x + r.w > root.x + root.w + 1 or r.y + r.h > root.y + root.h + 1) then
 			table.insert(problems, name .. " is partly off the screen")
 		end
 	end
-	for i, a in ipairs(FIXED) do
+	for i, a in ipairs(fixed) do
 		local ra = panels[a]
 		if ra and ra.visible then
-			for j = i + 1, #FIXED do
-				local rb = panels[FIXED[j]]
-				if rb and rb.visible and overlap(ra, rb) then
-					table.insert(problems, a .. " overlaps " .. FIXED[j])
+			for j = i + 1, #fixed do
+				local rb = panels[fixed[j]]
+				-- (the READY button breathes: at its largest it grows a pixel towards the note two pixels under it)
+				local breathing = a == "Lobby.ReadyButton" and fixed[j] == "Lobby.ReadyNote"
+				if rb and rb.visible and overlap(ra, rb) and not breathing then
+					table.insert(problems, a .. " overlaps " .. fixed[j])
 				end
 			end
 			for otherName, r in pairs(others) do
@@ -112,10 +131,10 @@ local function analyse(layout, others)
 		end
 	end
 	-- pop-up messages stay in the middle, clear of the standings, the two
-	-- buttons, the warning and the power buttons
+	-- buttons, the warning, the power buttons and the two big buttons
 	local toast = panels.Toast
 	if toast then
-		for _, name in ipairs({ "Standings", "HelpButton", "BookButton", "Alert", "Stats" }) do
+		for _, name in ipairs({ "Standings", "HelpButton", "BookButton", "Alert", "Stats", "OpenPresent", "Lobby.ReadyButton" }) do
 			local r = panels[name]
 			if r and r.visible and overlap(toast, r) then
 				table.insert(problems, "a pop-up message would overlap " .. name)
@@ -134,6 +153,7 @@ end
 function HudSession.main(args)
 	local core, _, _, config = Driver.init()
 	local remotes = Driver.remotes
+	local now = Driver.Hooks.now
 	local wanted = args.players or 1
 	waitFor(function()
 		return #Players:GetPlayers() >= wanted
@@ -144,28 +164,18 @@ function HudSession.main(args)
 	end
 	local player = players[1]
 	waitFor(function()
-		return Driver.ready[player]
-	end, 30)
-	waitFor(function()
-		return core.phase == "Racing"
-	end, 60)
-	Driver.settled(player)
-	-- the fullest the bottom of the screen can be: every button power, a shield
-	-- and every power that works by itself
-	local p = Driver.record(player)
-	p.powers = { Zoom = 3, Dash = 3, Decoy = 3, Freeze = 3, Lullaby = 1, Shield = 1, Swift = 4, HeadStart = 4, Trail = 3, Spark = 1 }
-	p.shield = 1
-	task.wait(2)
-	do
-		-- (a simulated phone that is also being photographed can take a few seconds longer to draw them)
-		local snap = Driver.snapshot(player)
-		local deadline = os.clock() + 12
-		while not (snap ~= nil and snap.powerButtons == "Dash,Decoy,Freeze,Lullaby,Zoom") and os.clock() < deadline do
-			task.wait(1)
-			snap = Driver.snapshot(player)
+		for _, other in ipairs(players) do
+			if not Driver.ready[other] then
+				return false
+			end
 		end
-		check("the screen shows a button for each of the five button powers", snap ~= nil and snap.powerButtons == "Dash,Decoy,Freeze,Lullaby,Zoom", snap and snap.powerButtons)
-	end
+		return true
+	end, 40)
+	waitFor(function()
+		return core.phase == "Lobby" and Driver.record(player) ~= nil and Driver.rootOf(player) ~= nil
+	end, 30)
+	Driver.settled(player)
+	local p = Driver.record(player)
 
 	local function layoutNow()
 		local reply = ask(player, "layout", {}, 10)
@@ -186,10 +196,62 @@ function HudSession.main(args)
 		remotes:SetAttribute("EndReason", reason)
 		ask(player, "panel", { name = "results" })
 	end
+	-- (the server sends these values only when they change, so a value set here stays until it is put back)
+	local wasSafe = nil
+	local function pretendPresent(carry, safe)
+		if wasSafe == nil then
+			wasSafe = player:GetAttribute("RRSafe") == true
+		end
+		player:SetAttribute("RRCarry", carry)
+		player:SetAttribute("RRSafe", safe)
+		player:SetAttribute("RROpensAt", carry == "Secured" and safe and now() + 15 or 0)
+	end
+	local function noPresent()
+		player:SetAttribute("RRCarry", "None")
+		player:SetAttribute("RROpensAt", 0)
+		player:SetAttribute("RRSafe", wasSafe == true)
+		player:SetAttribute("RRCarryAt", 0)
+		player:SetAttribute("RRWake", 0)
+	end
 
-	-- every state the screen can be in: name, how to show it, how to put it away
-	local states = {
-		{ "racing", function() end },
+	-- every state the screen can be in: name, how to show it, how to put it
+	-- away, and the panel that must be on the screen for the state to count
+
+	-- ... at Santa's Race Headquarters, before a race
+	local lobbyStates = {
+		{ "headquarters", function() end, nil, "Lobby.ReadyButton" },
+		{ "headquarters with the chat open", function()
+			ask(player, "chat", { open = true })
+		end, function()
+			ask(player, "chat", { open = false })
+		end, "Lobby.ReadyButton" },
+		{ "headquarters: How to play", function()
+			ask(player, "panel", { name = "help" })
+		end, nil, "Modal" },
+		{ "headquarters: Toy Book", function()
+			ask(player, "panel", { name = "book" })
+		end, nil, "Modal" },
+		{ "headquarters: Controls", function()
+			ask(player, "panel", { name = "controls" })
+		end, nil, "Modal" },
+		{ "headquarters: Settings", function()
+			ask(player, "panel", { name = "settings" })
+		end, function()
+			ask(player, "panel", { name = "close" })
+		end, "Modal" },
+	}
+	-- ... and in a race
+	local putCardAway = function()
+		-- put the card away, as walking back among the reindeer does (it stays up for seven seconds otherwise)
+		local was = player:GetAttribute("RRInArena")
+		player:SetAttribute("RRInArena", false)
+		task.wait(0.05)
+		player:SetAttribute("RRInArena", true)
+		task.wait(0.05)
+		player:SetAttribute("RRInArena", was)
+	end
+	local raceStates = {
+		{ "racing", function() end, nil, "Stats" },
 		{ "chat open", function()
 			ask(player, "chat", { open = true })
 		end, function()
@@ -207,52 +269,57 @@ function HudSession.main(args)
 			player:SetAttribute("RRDanger", "")
 			p.cooldowns = {}
 		end },
+		{ "carrying a present while the reindeer wakes", function()
+			pretendPresent("Carrying", false)
+			player:SetAttribute("RRCarryAt", now())
+			player:SetAttribute("RRWake", now() + 30)
+		end, noPresent, "WakeBar" },
+		{ "present safe: the OPEN PRESENT button", function()
+			pretendPresent("Secured", true)
+		end, noPresent, "OpenPresent" },
+		{ "present safe, but back outside the green line", function()
+			pretendPresent("Secured", false)
+		end, noPresent, "OpenPresent" },
 		{ "toy reveal", function()
 			Driver.notifyEvent:FireClient(player, "ToyFound", { toy = "JackBox", name = "Jolly Jack-in-the-Box", rarity = "Rare", tier = "green", isNew = true, gains = { { power = "Decoy", level = 1, was = 0 } }, heart = false, lives = 3, level = 1, finished = false })
-		end },
+		end, putCardAway, "ToyReveal" },
+		{ "toy reveal of the first toy of a race (try the button)", function()
+			Driver.notifyEvent:FireClient(player, "ToyFound", { toy = "Train", name = "Wind-up Train", rarity = "Common", tier = "green", isNew = true, gains = { { power = "Zoom", level = 1, was = 0 } }, heart = false, lives = 3, level = 1, finished = false, first = true })
+		end, putCardAway, "ToyReveal" },
 		{ "toy reveal of the Mythic toy", function()
 			Driver.notifyEvent:FireClient(player, "ToyFound", { toy = "Sack", name = "Santa's Magic Sack", rarity = "Mythic", tier = "gold", isNew = true, gains = { { power = "Lullaby", level = 1, was = 0 } }, heart = false, lives = 3, level = 1, finished = false })
-		end },
+		end, putCardAway, "ToyReveal" },
 		{ "toy reveal with two gifts", function()
 			Driver.notifyEvent:FireClient(player, "ToyFound", { toy = "Nutcracker", name = "Golden Nutcracker", rarity = "Legendary", tier = "gold", isNew = true, gains = { { power = "Shield", level = 1, was = 0 } }, heart = true, lives = 3, level = 1, finished = false })
-		end },
+		end, putCardAway, "ToyReveal" },
 		{ "toy reveal with the longest explanation", function()
 			Driver.notifyEvent:FireClient(player, "ToyFound", { toy = "Mittens", name = "Lucky Mittens", rarity = "Epic", tier = "red", isNew = false, gains = { { power = "Shield", level = 1, was = 0 } }, heart = false, lives = 3, level = 1, finished = false })
-		end },
+		end, putCardAway, "ToyReveal" },
 		{ "time-out", function()
 			player:SetAttribute("RRTimeoutUntil", workspace:GetServerTimeNow() + 30)
 		end, function()
 			player:SetAttribute("RRTimeoutUntil", 0)
-		end },
+		end, "Timeout" },
 		{ "Help", function()
 			ask(player, "panel", { name = "help" })
-		end },
+		end, nil, "Modal" },
 		{ "Toy Book", function()
 			ask(player, "panel", { name = "book" })
-		end },
+		end, nil, "Modal" },
 		{ "welcome card", function()
 			ask(player, "panel", { name = "welcome" })
-		end },
+		end, nil, "Modal" },
 		{ "Controls", function()
 			ask(player, "panel", { name = "controls" })
-		end },
+		end, nil, "Modal" },
 		{ "Settings", function()
 			ask(player, "panel", { name = "settings" })
 		end, function()
 			ask(player, "panel", { name = "close" })
-		end },
-		{ "main menu", function()
-			ask(player, "panel", { name = "menu" })
-		end },
-		{ "main menu with How to play over it", function()
-			ask(player, "panel", { name = "menu" })
-			ask(player, "panel", { name = "help" })
-		end, function()
-			ask(player, "panel", { name = "close" })
-		end },
+		end, "Modal" },
 		{ "results", function()
 			showResults("Won")
-		end },
+		end, nil, "Modal" },
 		{ "results when time ran out", function()
 			showResults("TimeUp")
 		end, function()
@@ -260,15 +327,35 @@ function HudSession.main(args)
 			remotes:SetAttribute("Standings", realStandings)
 			remotes:SetAttribute("WinnerName", "")
 			remotes:SetAttribute("EndReason", "")
-		end },
+		end, "Modal" },
 	}
 
-	local function walk(label, others, holdSeconds)
+	-- One look at the screen as it is: adds what is wrong to `problems`.
+	local function look(stateName, expect, others, problems)
+		local layout = layoutNow()
+		if not layout then
+			table.insert(problems, stateName .. ": the client did not report its layout")
+			return nil
+		end
+		local found = analyse(layout, others or robloxMeasured(layout))
+		if expect and not (layout.panels[expect] and layout.panels[expect].visible) then
+			table.insert(found, expect .. " was not on the screen")
+		end
+		for _, problem in ipairs(found) do
+			local line = stateName .. ": " .. problem
+			if not table.find(problems, line) and #problems < 8 then
+				table.insert(problems, line)
+			end
+		end
+		return layout
+	end
+
+	local function walk(label, states, others, holdSeconds)
 		local problems, seen, smallest, facts = {}, 0, math.huge, nil
 		for _, state in ipairs(states) do
 			state[2]()
 			task.wait(0.45)
-			local layout = layoutNow()
+			local layout = look(state[1], state[4], others, problems)
 			if holdSeconds then
 				task.wait(holdSeconds) -- long enough for --shots to photograph this state
 			end
@@ -276,14 +363,6 @@ function HudSession.main(args)
 				seen = seen + 1
 				facts = facts or layout
 				smallest = math.min(smallest, layout.smallestTextPx)
-				for _, problem in ipairs(analyse(layout, others or robloxMeasured(layout))) do
-					local line = state[1] .. ": " .. problem
-					if not table.find(problems, line) and #problems < 8 then
-						table.insert(problems, line)
-					end
-				end
-			else
-				table.insert(problems, state[1] .. ": the client did not report its layout")
 			end
 			if state[3] then
 				state[3]()
@@ -301,30 +380,21 @@ function HudSession.main(args)
 	-- few seconds that is accepted, reported, and checked as it then appears.)
 	local first = layoutNow()
 	local stable = false
-	for look = 1, 20 do
+	for attempt = 1, 20 do
 		task.wait(1)
 		local again = layoutNow()
 		stable = first ~= nil and again ~= nil and first.viewport.x > 100
 			and first.viewport.x == again.viewport.x and first.viewport.y == again.viewport.y
 			and first.scale == again.scale and first.inset.top == again.inset.top
 		first = again
-		if stable and (first.inset.top > 0 or look >= 8) then
+		if stable and (first.inset.top > 0 or attempt >= 8) then
 			break
 		end
 	end
 	if not check("the client reports its screen layout", first ~= nil) then
 		return
 	end
-	local rows, aiRows = 0, 0
-	do
-		local snap = Driver.snapshot(player)
-		rows, aiRows = snap and snap.standingsRows or 0, snap and snap.aiRows or 0
-	end
-	info(string.format("real screen %dx%d, top bar %d px, touch controls %s, HUD scale %.2f, %d standings row(s), %d of them AI racers", first.viewport.x, first.viewport.y, first.inset.top, tostring(first.touch), first.scale, rows, aiRows))
-	if core:rivalsOn() then
-		-- a full table is the hard case for a small screen: the two buttons under it must stay above Roblox's jump button
-		check("the standings are as long as they get: six racers, with the AI racers among them", rows == 6 and aiRows >= 1, string.format("%d rows, %d AI", rows, aiRows))
-	end
+	info(string.format("real screen %dx%d, top bar %d px, touch controls %s, HUD scale %.2f", first.viewport.x, first.viewport.y, first.inset.top, tostring(first.touch), first.scale))
 	check("Roblox's chat window was made narrower so it stays clear of the level banner", first.chatNarrowed == true, tostring(first.chatNarrowed))
 	local measured = robloxMeasured(first)
 	for name, r in pairs(measured) do
@@ -340,15 +410,104 @@ function HudSession.main(args)
 	if args.realOnly then
 		check("this client really is a touch device in the Device Simulator", first.touch == true, tostring(first.touch))
 	end
-	local label = first.touch and "real screen (touch device in the Device Simulator)" or "real screen (PC window)"
-	walk(string.format("%s %dx%d", label, first.viewport.x, first.viewport.y), nil, args.stateSeconds)
+	local realLabel = string.format("%s %dx%d", first.touch and "real screen (touch device in the Device Simulator)" or "real screen (PC window)", first.viewport.x, first.viewport.y)
 
-	-- 2. pretend screens ---------------------------------------------------------------------------
+	-- 2. Santa's Race Headquarters -----------------------------------------------------------------
+	do
+		local snap = Driver.snapshot(player) or {}
+		check("headquarters: the screen shows the READY TO RACE button and its three helpers", snap.lobbyOpen == true and snap.readyLabel == "READY TO RACE" and snap.dockButtons == "Controls,PlayWithFriends,ReadyButton,Settings", tostring(snap.readyLabel) .. " / " .. tostring(snap.dockButtons))
+	end
+	walk(realLabel .. " at headquarters", lobbyStates, nil, args.stateSeconds)
 	if not args.realOnly then
 		for _, screen in ipairs(SCREENS) do
 			ask(player, "screen", { w = screen[2], h = screen[3], top = TOP_BAR })
 			task.wait(0.3)
-			walk("pretend " .. screen[1], robloxModel(screen[2], screen[3], 0.7))
+			walk("pretend " .. screen[1] .. " at headquarters", lobbyStates, robloxModel(screen[2], screen[3], 0.7))
+		end
+		ask(player, "screen", {})
+	end
+
+	-- ready, with the countdown running (the others have not pressed yet, so it is the long one)
+	do
+		local reply = Driver.pressButton(player, "Ready")
+		waitFor(function()
+			return core.phase == "Countdown"
+		end, 4)
+		Driver.settled(player)
+		task.wait(0.6)
+		local problems, seen = {}, 0
+		if look("ready, counting down (real screen)", "Lobby.ReadyButton", nil, problems) then
+			seen = seen + 1
+		end
+		if args.stateSeconds then
+			task.wait(math.min(args.stateSeconds, 6))
+		end
+		if not args.realOnly then
+			for _, screen in ipairs(SCREENS) do
+				if core.deadline - now() > 4 then
+					ask(player, "screen", { w = screen[2], h = screen[3], top = TOP_BAR })
+					task.wait(0.3)
+					if look("ready, counting down (pretend " .. screen[1] .. ")", "Lobby.ReadyButton", robloxModel(screen[2], screen[3], 0.7), problems) then
+						seen = seen + 1
+					end
+				end
+			end
+			ask(player, "screen", {})
+		end
+		local snap = Driver.snapshot(player) or {}
+		check(string.format("ready: the button was pressed on the screen, shows a tick, and on %d screen size(s) nothing overlaps while the countdown runs", seen), reply.visible == true and core.phase == "Countdown" and type(snap.readyLabel) == "string" and string.find(snap.readyLabel, "READY!", 1, true) ~= nil and #problems == 0 and seen >= (args.realOnly and 1 or 6), tostring(snap.readyLabel) .. " " .. table.concat(problems, "; "))
+		-- everybody else presses too; the last three seconds are counted in big figures
+		for _, other in ipairs(players) do
+			if other ~= player then
+				task.spawn(Driver.getReady, other)
+			end
+		end
+		waitFor(function()
+			return core.phase == "Racing" or (core.phase == "Countdown" and core.deadline - now() < 2.4)
+		end, config.LOBBY_WAIT_SECONDS + 5)
+		problems = {}
+		local counted = core.phase == "Countdown" and look("3-2-1 on the start line", "BigCount", nil, problems) ~= nil
+		check("ready: the big 3-2-1 is on the screen for the last seconds, and covers nothing it should not", counted and #problems == 0, table.concat(problems, "; "))
+	end
+
+	-- 3. the race ---------------------------------------------------------------------------------------
+	waitFor(function()
+		return core.phase == "Racing"
+	end, config.READY_COUNTDOWN_SECONDS + 15)
+	check("the race started for everybody who pressed READY TO RACE", core.phase == "Racing" and p.racing == true, core.phase)
+	Driver.settled(player)
+	-- the fullest the bottom of the screen can be: every button power, a shield
+	-- and every power that works by itself
+	p.powers = { Zoom = 3, Dash = 3, Decoy = 3, Freeze = 3, Lullaby = 1, Shield = 1, Swift = 4, HeadStart = 4, Trail = 3, Spark = 1 }
+	p.shield = 1
+	task.wait(2)
+	do
+		-- (a simulated phone that is also being photographed can take a few seconds longer to draw them)
+		local snap = Driver.snapshot(player)
+		local deadline = os.clock() + 12
+		while not (snap ~= nil and snap.powerButtons == "Dash,Decoy,Freeze,Lullaby,Zoom") and os.clock() < deadline do
+			task.wait(1)
+			snap = Driver.snapshot(player)
+		end
+		check("the screen shows a button for each of the five button powers", snap ~= nil and snap.powerButtons == "Dash,Decoy,Freeze,Lullaby,Zoom", snap and snap.powerButtons)
+		local chips = 0
+		for _ in pairs(snap and type(snap.autoChips) == "table" and snap.autoChips or {}) do
+			chips = chips + 1
+		end
+		check("and a strip marked AUTO for the powers that work by themselves", chips >= 3, snap and HttpService:JSONEncode(snap.autoChips or {}))
+		local rows, aiRows = snap and snap.standingsRows or 0, snap and snap.aiRows or 0
+		info(string.format("%d standings row(s), %d of them AI racers", rows, aiRows))
+		if core:rivalsOn() then
+			-- a full table is the hard case for a small screen: the two buttons under it must stay above Roblox's jump button
+			check("the standings are as long as they get: six racers, with the AI racers among them", rows == 6 and aiRows >= 1, string.format("%d rows, %d AI", rows, aiRows))
+		end
+	end
+	walk(realLabel, raceStates, nil, args.stateSeconds)
+	if not args.realOnly then
+		for _, screen in ipairs(SCREENS) do
+			ask(player, "screen", { w = screen[2], h = screen[3], top = TOP_BAR })
+			task.wait(0.3)
+			walk("pretend " .. screen[1], raceStates, robloxModel(screen[2], screen[3], 0.7))
 		end
 		ask(player, "screen", {})
 	end

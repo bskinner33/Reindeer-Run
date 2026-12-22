@@ -4,7 +4,7 @@
 	Not in the file built for playing and publishing at all. In the test build
 	it does nothing in normal play: it exits immediately unless the server was
 	started by tools/studio_test.py. In a test session it lets the server-side
-	test driver press ProximityPrompts as this player and ask what this client
+	test driver press ProximityPrompts and the screen's own buttons as this player, and ask what this client
 	can see (HUD, attributes, errors, frame rate).
 ]]
 
@@ -25,6 +25,10 @@ local remote = remotes:WaitForChild("TestRemote", 30)
 if not remote then
 	return
 end
+-- (the game's own client modules: the same copies the game's scripts are using)
+local NameTags = require(script.Parent.Parent:WaitForChild("NameTags"))
+local PowerFx = require(script.Parent.Parent:WaitForChild("PowerFx"))
+local RivalAnimator = require(script.Parent.Parent:WaitForChild("RivalAnimator"))
 
 local errors = {}
 ScriptContext.Error:Connect(function(message, trace)
@@ -37,6 +41,21 @@ local frames, elapsed = 0, 0
 RunService.RenderStepped:Connect(function(dt)
 	frames = frames + 1
 	elapsed = elapsed + dt
+end)
+
+-- Where the player's own character was after each step of the last twelve seconds,
+-- as this device moved it (what the server sees of it arrives late and in lumps).
+local motion = {}
+RunService.Heartbeat:Connect(function()
+	local character = player.Character
+	local root = character and character:FindFirstChild("HumanoidRootPart")
+	if root then
+		local now = os.clock()
+		table.insert(motion, { now, root.Position.X, root.Position.Z })
+		while motion[1][1] < now - 12 do
+			table.remove(motion, 1)
+		end
+	end
 end)
 
 -- Roblox only lets a prompt be pressed while it is actually being shown to the
@@ -88,6 +107,8 @@ local function labelText(gui, path)
 	end
 	return node and node:IsA("TextLabel") and node.Text or nil
 end
+
+local decoyModels = {} -- every racer's decoy, wherever it is kept (found once)
 
 local function snapshot()
 	local gui = player:FindFirstChild("PlayerGui") and player.PlayerGui:FindFirstChild("ReindeerRunHud")
@@ -175,19 +196,132 @@ local function snapshot()
 			presentsShown = presentsShown + 1
 		end
 	end
-	local menuCard = root and root:FindFirstChild("MenuCard")
-	local menuButtons = {}
-	if menuCard then
-		for _, item in ipairs(menuCard:GetChildren()) do
+	-- Santa's Race Headquarters: the big button and its helpers
+	local dock = root and root:FindFirstChild("Lobby")
+	local dockButtons = {}
+	if dock then
+		for _, item in ipairs(dock:GetChildren()) do
 			if item:IsA("TextButton") then
-				table.insert(menuButtons, item.Name)
+				table.insert(dockButtons, item.Name)
 			end
 		end
-		table.sort(menuButtons)
+		table.sort(dockButtons)
+	end
+	local readyButton = dock and dock:FindFirstChild("ReadyButton")
+	local openButton = root and root:FindFirstChild("OpenPresent")
+	local bigCount = root and root:FindFirstChild("BigCount")
+	local wakeBar = root and root:FindFirstChild("WakeBar")
+	-- the magic: every button's state and key, every AUTO chip and what it says
+	local powerStates, powerKeys, coachOn = {}, {}, nil
+	if powerRow then
+		for _, item in ipairs(powerRow:GetChildren()) do
+			if item:IsA("TextButton") then
+				local name = string.sub(item.Name, 7)
+				powerStates[name] = item:GetAttribute("State")
+				local key = item:FindFirstChild("Key")
+				powerKeys[name] = key and key.Text or ""
+				local bubble = item:FindFirstChild("Coach")
+				if bubble and bubble.Visible then
+					coachOn = name .. ": " .. bubble.Text
+				end
+			end
+		end
+	end
+	local autoStrip = root and root:FindFirstChild("Auto")
+	local autoChips = {}
+	if autoStrip and autoStrip.Visible then
+		for _, item in ipairs(autoStrip:GetChildren()) do
+			if item:IsA("TextButton") then
+				autoChips[string.sub(item.Name, 6)] = item.Text
+			end
+		end
+	end
+	local reveal = root and root:FindFirstChild("ToyReveal")
+	local function revealText(name)
+		local item = reveal and reveal:FindFirstChild(name, true)
+		return item and item:IsA("TextLabel") and item.Text or nil
+	end
+	-- name tags: how many this screen shows, how many it has hidden behind a nearer one,
+	-- and whether any is drawn through walls
+	-- (looked at here independently of the game's own module: a line from the camera to each tag)
+	local tagsThroughWalls, tagsFar, tagsCovering = 0, 0, 0
+	local camera = workspace.CurrentCamera
+	local boxes = {}
+	for _, tag in ipairs(CollectionService:GetTagged("ReindeerRunNameTag")) do
+		tagsFar = math.max(tagsFar, tag.MaxDistance)
+		local part = tag.Adornee or tag.Parent
+		local mine = player.Character and part and part:IsDescendantOf(player.Character)
+		if camera and part and part:IsA("BasePart") and tag.Enabled and not mine then
+			local spot = part.Position + tag.StudsOffsetWorldSpace
+			local point, visible = camera:WorldToViewportPoint(spot)
+			if visible and point.Z > 0 and point.Z <= tag.MaxDistance then
+				if NameTags.isBlocked(camera.CFrame.Position, spot) then
+					tagsThroughWalls = tagsThroughWalls + 1
+				end
+				local label = tag:FindFirstChild("Text")
+				local lift = tag.StudsOffset.Y / (2 * math.tan(math.rad(camera.FieldOfView) / 2) / camera.ViewportSize.Y * point.Z)
+				table.insert(boxes, { x = point.X, y = point.Y - lift, w = label and label.TextBounds.X or tag.AbsoluteSize.X, h = tag.AbsoluteSize.Y })
+			end
+		end
+	end
+	for i = 1, #boxes do
+		for j = i + 1, #boxes do
+			local a, b = boxes[i], boxes[j]
+			if math.abs(a.x - b.x) < (a.w + b.w) / 2 and math.abs(a.y - b.y) < (a.h + b.h) / 2 - 2 then
+				tagsCovering = tagsCovering + 1
+			end
+		end
+	end
+	local rivalsSmooth = 0
+	for _, rig in pairs(RivalAnimator.rigs) do
+		if rig.at then
+			rivalsSmooth = rivalsSmooth + 1
+		end
 	end
 	local spot = workspace:FindFirstChild("ReindeerRunMarkerSpot")
 	local trail = spot and spot:FindFirstChild("ReindeerRunTrail")
+	-- what this device shows of magic worked on a reindeer: the nearest racing
+	-- reindeer as it arrived here, and any decoy standing in the world
+	local deerSeen, decoySeen = nil, nil
+	local me = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+	if me then
+		local nearest = math.huge
+		for _, model in ipairs(CollectionService:GetTagged("ReindeerRunDeer")) do
+			local body = model.PrimaryPart
+			if body and model:GetAttribute("Doing") ~= nil then
+				local away = (body.Position - me.Position).Magnitude
+				if away < nearest then
+					nearest = away
+					local flurry = model:FindFirstChild("Flurry", true)
+					deerSeen = {
+						doing = model:GetAttribute("Doing"),
+						slowed = model:GetAttribute("Slowed") == true,
+						flurry = flurry ~= nil and flurry.Enabled,
+						x = body.Position.X,
+						z = body.Position.Z,
+						away = away,
+					}
+				end
+			end
+		end
+		if #decoyModels == 0 then
+			for _, item in ipairs(workspace:GetDescendants()) do
+				if item:IsA("Model") and item.Name == "Decoy" then
+					table.insert(decoyModels, item)
+				end
+			end
+		end
+		for _, model in ipairs(decoyModels) do
+			local body = model:FindFirstChild("Root")
+			if body and body.Position.Y > -5 then
+				local label = body:FindFirstChildWhichIsA("BillboardGui", true)
+				decoySeen = { x = body.Position.X, z = body.Position.Z, pieces = #model:GetChildren(), label = label ~= nil and label.Enabled }
+			end
+		end
+	end
 	return {
+		deerSeen = deerSeen,
+		decoySeen = decoySeen,
 		powersAttr = player:GetAttribute("RRPowers"),
 		restingAttr = player:GetAttribute("RRResting"),
 		dangerAttr = player:GetAttribute("RRDanger"),
@@ -210,9 +344,67 @@ local function snapshot()
 		trail = trail ~= nil and trail.Enabled or false,
 		roundId = remotes:GetAttribute("RoundId"),
 		deadline = remotes:GetAttribute("Deadline"),
-		menuOpen = menuCard ~= nil and menuCard.Visible,
-		menuButtons = table.concat(menuButtons, ","),
-		menuStatus = menuCard and labelText(menuCard, { "Status" }) or nil,
+		lobbyOpen = dock ~= nil and dock.Visible,
+		dockButtons = table.concat(dockButtons, ","),
+		readyLabel = readyButton and labelText(readyButton, { "Label" }) or nil,
+		readyNote = dock and labelText(dock, { "ReadyNote" }) or nil,
+		readyAttr = player:GetAttribute("RRReady") == true,
+		padAttr = player:GetAttribute("RRPad"),
+		heldAttr = player:GetAttribute("RRHeld") == true,
+		peopleHere = remotes:GetAttribute("PeopleHere"),
+		peopleReady = remotes:GetAttribute("PeopleReady"),
+		lobbyAttr = remotes:GetAttribute("Lobby"),
+		bigCount = bigCount and bigCount.Visible and bigCount.Text or nil,
+		openVisible = openButton ~= nil and openButton.Visible,
+		openLabel = openButton and labelText(openButton, { "Label" }) or nil,
+		openHint = openButton and labelText(openButton, { "Hint" }) or nil,
+		safeAttr = player:GetAttribute("RRSafe") == true,
+		carryAttr = player:GetAttribute("RRCarry"),
+		statsVisible = stats ~= nil and stats.Visible,
+		powerStates = powerStates,
+		powerKeys = powerKeys,
+		coach = coachOn,
+		coachAttr = gui and gui:GetAttribute("Coach") or "",
+		autoChips = autoChips,
+		wakeBar = wakeBar and wakeBar.Visible and labelText(wakeBar, { "Text" }) or nil,
+		extras = gui and labelText(gui, { "Root", "Stats", "Extras" }),
+		revealName = revealText("ToyName"),
+		revealRarity = revealText("RarityPill"),
+		revealKind = revealText("KindPill"),
+		revealPower = revealText("Power"),
+		revealHow = revealText("Powers"),
+		revealNumbers = revealText("Numbers"),
+		tagsShown = NameTags.shown,
+		tagsHidden = NameTags.hidden,
+		tagsRaised = NameTags.raised,
+		tagsBlocked = NameTags.blocked,
+		tagsThroughWalls = tagsThroughWalls,
+		tagsCovering = tagsCovering,
+		tagsFar = tagsFar,
+		fx = player:GetAttribute("RRFx"),
+		bubble = player:GetAttribute("RRBubble") == true,
+		shieldBreaks = PowerFx.shieldBreaks,
+		-- the owner's review panel (Studio only; see src/client/Review), if it is on the screen
+		review = (function()
+			local reviewGui = player.PlayerGui:FindFirstChild("ReindeerRunReview")
+			local reviewPanel = reviewGui and reviewGui:FindFirstChild("Panel")
+			if not reviewPanel then
+				return nil
+			end
+			local names = {}
+			for _, child in ipairs(reviewPanel:GetChildren()) do
+				if child:IsA("TextButton") and child.Visible then
+					names[child.Name] = child.Text
+				end
+			end
+			local where = reviewPanel:FindFirstChild("Where")
+			return { shown = reviewGui.Enabled and reviewPanel.Visible, buttons = names, where = where and where.Text or nil }
+		end)(),
+		rivalCasts = RivalAnimator.casts,
+		rivalsSmooth = rivalsSmooth,
+		speedAttr = player:GetAttribute("RRSpeed"),
+		fov = workspace.CurrentCamera and workspace.CurrentCamera.FieldOfView or nil,
+		toast = root and root:FindFirstChild("Toast") and root.Toast.TextTransparency < 0.5 and root.Toast.Text or nil,
 		step = root and root:FindFirstChild("Objective") and root.Objective:FindFirstChild("Step") and root.Objective.Step.Visible and root.Objective.Step.Text or nil,
 		sparksAttr = player:GetAttribute("RRSparks"),
 		streaming = workspace.StreamingEnabled,
@@ -265,7 +457,7 @@ local function onScreen(object, gui)
 	return node == gui
 end
 
-local HUD_PANELS = { "Banner", "Track", "Alert", "Stats", "HelpButton", "BookButton", "Standings", "Objective", "Modal", "ToyReveal", "Timeout", "Toast", "MenuCard" }
+local HUD_PANELS = { "Banner", "Track", "Alert", "Stats", "Auto", "HelpButton", "BookButton", "Standings", "Objective", "Modal", "ToyReveal", "Timeout", "Toast", "Lobby", "OpenPresent", "WakeBar", "BigCount" }
 
 local function layout()
 	local gui = player.PlayerGui:FindFirstChild("ReindeerRunHud")
@@ -296,6 +488,26 @@ local function layout()
 			local r = rect(object)
 			r.visible = object.Visible and not (object:IsA("TextLabel") and object.TextTransparency > 0.9)
 			out.panels[name] = r
+		end
+	end
+	local dock = root:FindFirstChild("Lobby")
+	if dock then
+		for _, item in ipairs(dock:GetChildren()) do
+			if item:IsA("GuiObject") then
+				local r = rect(item)
+				r.visible = dock.Visible and item.Visible
+				out.panels["Lobby." .. item.Name] = r
+			end
+		end
+	end
+	local powers = root:FindFirstChild("Stats") and root.Stats:FindFirstChild("Powers")
+	if powers then
+		for _, item in ipairs(powers:GetChildren()) do
+			if item:IsA("TextButton") then
+				local r = rect(item)
+				r.visible = onScreen(item, gui)
+				out.panels[item.Name] = r
+			end
 		end
 	end
 	local modal = root:FindFirstChild("Modal")
@@ -537,13 +749,91 @@ remote.OnClientEvent:Connect(function(command, data)
 		-- press a power button the way the screen does: through the game's own remote
 		local gui = player.PlayerGui:FindFirstChild("ReindeerRunHud")
 		local button = gui and gui:FindFirstChild("Power_" .. tostring(data.name), true)
-		local usePower = remotes:FindFirstChild("UsePower")
-		if usePower then
-			usePower:FireServer(data.name)
+		local pressEvent = remotes:FindFirstChild("Press")
+		local before = button and button:GetAttribute("State")
+		if pressEvent then
+			pressEvent:FireServer(data.name)
 		end
 		task.wait(0.5)
 		local cover = button and button:FindFirstChild("Resting")
-		remote:FireServer("power", { id = data.id, sent = usePower ~= nil, button = button ~= nil, resting = cover ~= nil and cover.Visible })
+		local caption = button and button:FindFirstChild("Caption")
+		local count = cover and cover:FindFirstChild("Count")
+		local hudRoot = gui and gui:FindFirstChild("Root")
+		local toastLabel = hudRoot and hudRoot:FindFirstChild("Toast")
+		remote:FireServer("power", {
+			id = data.id,
+			sent = pressEvent ~= nil,
+			button = button ~= nil,
+			resting = cover ~= nil and cover.Visible,
+			before = before,
+			state = button and button:GetAttribute("State"),
+			caption = caption and caption.Text,
+			count = count and count.Text, -- the seconds left, as the resting button shows them
+			toast = toastLabel and toastLabel.TextTransparency < 0.5 and toastLabel.Text or nil, -- the short message on the screen just then
+		})
+	elseif command == "press" then
+		-- press one of the screen's two big buttons, the way a tap or the key does
+		local gui = player.PlayerGui:FindFirstChild("ReindeerRunHud")
+		local root = gui and gui:FindFirstChild("Root")
+		local button = nil
+		if data.what == "Open" then
+			button = root and root:FindFirstChild("OpenPresent")
+		elseif data.what == "Ready" then
+			button = root and root:FindFirstChild("Lobby") and root.Lobby:FindFirstChild("ReadyButton")
+		elseif data.what == "RaceAgain" then
+			button = root and root:FindFirstChild("RaceAgain", true)
+		end
+		local visible = button ~= nil and onScreen(button, gui)
+		local label = button and button:FindFirstChild("Label")
+		local said = label and label.Text or (button and button:IsA("TextButton") and button.Text) or nil
+		local event = gui and gui:FindFirstChild("OpenPanel")
+		if data.forge then
+			-- like an exploiter would: straight at the remote, whatever the screen shows
+			local pressEvent = remotes:FindFirstChild("Press")
+			if pressEvent then
+				pressEvent:FireServer(data.what)
+			end
+		elseif event and visible then
+			if data.what == "RaceAgain" then
+				gui:SetAttribute("ResultsReady", true)
+			end
+			event:Fire(data.what == "Open" and "open" or "ready")
+		end
+		task.wait(0.3)
+		remote:FireServer("pressed", { id = data.id, visible = visible, label = said })
+	elseif command == "motion" then
+		-- how the character moved over the last `seconds`: the ground covered, and its
+		-- speed over each tenth of a second (fastest, time above `above`, time standing)
+		local from = os.clock() - (data.seconds or 2)
+		local above = data.above or math.huge
+		local covered, fastFor, stalled, peak, steps = 0, 0, 0, 0, 0
+		local first, last = nil, nil
+		local j = 1
+		for i = 2, #motion do
+			local a, b = motion[i - 1], motion[i]
+			if b[1] >= from then
+				first = first or a[1]
+				last = b[1]
+				steps = steps + 1
+				covered = covered + math.sqrt((b[2] - a[2]) ^ 2 + (b[3] - a[3]) ^ 2)
+				while motion[j + 1][1] <= b[1] - 0.1 do
+					j = j + 1
+				end
+				local span = b[1] - motion[j][1]
+				if span > 0.03 then
+					local v = math.sqrt((b[2] - motion[j][2]) ^ 2 + (b[3] - motion[j][3]) ^ 2) / span
+					peak = math.max(peak, v)
+					if v > above then
+						fastFor = fastFor + (b[1] - a[1])
+					end
+					if v < 2 then
+						stalled = stalled + (b[1] - a[1])
+					end
+				end
+			end
+		end
+		local span = first and (last - first) or 0
+		remote:FireServer("motion", { id = data.id, seconds = span, covered = covered, mean = span > 0 and covered / span or 0, peak = peak, fast = fastFor, stalled = stalled, steps = steps })
 	elseif command == "snapshot" then
 		frames, elapsed = 0, 0
 		task.wait(0.5)
@@ -599,6 +889,14 @@ remote.OnClientEvent:Connect(function(command, data)
 	elseif command == "layout" then
 		local ok, result = pcall(layout)
 		remote:FireServer("layout", { id = data.id, ok = ok, data = ok and result or tostring(result) })
+	elseif command == "review" then
+		-- press a button of the owner's review panel: the same message the panel sends
+		local reviewRemote = ReplicatedStorage:FindFirstChild("ReindeerRunReview")
+		if reviewRemote then
+			reviewRemote:FireServer(data.word, data.number)
+		end
+		task.wait(0.35)
+		remote:FireServer("review", { id = data.id, sent = reviewRemote ~= nil })
 	elseif command == "chat" then
 		-- open or close Roblox's chat window, as tapping the chat button would
 		local ok = pcall(function()

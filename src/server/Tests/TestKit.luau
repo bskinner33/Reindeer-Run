@@ -71,11 +71,23 @@ Sim.__index = Sim
 	options.rivals   : true = with AI racers, as the game is played. Left out, there
 	                   are none: the rule tests written before them check the
 	                   rules for people exactly as they always did.
+	options.lobby    : true = with Santa's Race Headquarters, as the game is played:
+	                   a race is only for people who said they are ready. Left out,
+	                   everybody is ready on arrival (the older rule tests).
+	options.firstToy : true = the first toy of a race has a button power, as the
+	                   game is played. Left out, any toy (the older toy tests
+	                   choose their toys with `rolls`).
+	options.autoOpen : seconds after which a safe present opens by itself (default: never)
 ]]
 function TestKit.newSim(options)
 	options = options or {}
 	local config = deepCopy(Config)
 	config.RIVALS_ENABLED = options.rivals == true
+	config.LOBBY_READY = options.lobby == true
+	if not options.firstToy then
+		config.FIRST_TOY_POWERS = nil
+	end
+	config.AUTO_OPEN_SECONDS = options.autoOpen or 0
 	if options.tame then
 		for _, level in ipairs(config.LEVELS) do
 			level.speed = 0.5
@@ -203,10 +215,27 @@ function Sim:player(id)
 	return self.core.players[id]
 end
 
+-- "I am ready to race" (the READY TO RACE button).
+function Sim:ready(id)
+	local ok, why = self.core:requestReady(id, self.now)
+	self:drain()
+	return ok, why
+end
+
 function Sim:startRace()
-	self:advance(self.config.COUNTDOWN_SECONDS + 0.2)
+	if self.config.LOBBY_READY then
+		-- everybody who is here presses READY TO RACE
+		for id, p in pairs(self.core.players) do
+			if not p.bot and not p.ready then
+				self:ready(id)
+			end
+		end
+		self:advance((self.config.READY_COUNTDOWN_SECONDS or 5) + 0.2)
+	else
+		self:advance(self.config.COUNTDOWN_SECONDS + 0.2)
+	end
 	TestKit.eq(self.core.phase, "Racing", "race should have started")
-	self:advance(0.6) -- let the base teleports settle
+	self:advance(0.6) -- let the start-line teleports settle
 end
 
 -- A test placing its own player. With nothing in hand that is not what the
@@ -237,9 +266,9 @@ function Sim:grab(id, index, level)
 	return ok, why
 end
 
-function Sim:open(id, slot)
-	local p = self:player(id)
-	local ok, why = self.core:requestOpen(id, slot or (p and p.slot) or 1, self.pos[id], self.now)
+-- The OPEN PRESENT button.
+function Sim:open(id)
+	local ok, why = self.core:requestOpen(id, self.pos[id], self.now)
 	self:drain()
 	return ok, why
 end
@@ -335,7 +364,6 @@ function Sim:completeLevel(id, index)
 	if not self:grabAndRun(id, index) then
 		return false
 	end
-	self:put(id, self.layout.bases[p.slot].chest)
 	self:advance(0.1)
 	local ok, why = self:open(id)
 	if not ok then

@@ -8,8 +8,8 @@
 	rivals1 : one person and five AI racers. A whole race from the first step to
 	          the results, which an AI racer wins by itself, then the rematch.
 	rivals3 : three people. One is away when the race starts (two people and
-	          four AI), arrives in the middle of it and takes the workshop of an
-	          AI racer that is carrying a present; later drops out and comes
+	          four AI), arrives in the middle of it, presses JOIN THE RACE and
+	          takes the place of an AI racer that is carrying a present; later drops out and comes
 	          back; a person wins; the rematch is three people and three AI;
 	          then somebody really leaves and an AI racer takes the free place.
 	rivals6 : six people - no AI racers at all - until one of them leaves.
@@ -207,6 +207,15 @@ local function startWatch()
 				if p.lives < 0 or p.lives > config.LIVES or (p.racing and core.phase == "Racing" and p.timeoutUntil == 0 and p.lives < 1) then
 					rivalTrouble(string.format("%s has %d lives", p.name, p.lives))
 				end
+				if last and last.round == core.roundId and p.completed > last.completed and core.phase == "Racing" then
+					watch.opened = (watch.opened or 0) + 1
+					if p.completed > last.completed + 1 then
+						rivalTrouble(p.name .. " went up more than one level at once")
+					end
+					if p.x and not layout.inVillage(p.x, p.z, -1.5) then
+						rivalTrouble(string.format("%s opened a present %.0f studs outside the safe zone", p.name, math.sqrt(p.x * p.x + p.z * p.z) - config.VILLAGE_RADIUS))
+					end
+				end
 				watch.last[p.id] = { round = core.roundId, catches = p.catches, completed = p.completed, lives = p.lives }
 				if p.racing and core.phase == "Racing" and p.x and not layout.inVillage(p.x, p.z, 0) then
 					local region = layout.regions[p.level]
@@ -238,7 +247,7 @@ local function count(set)
 	return n
 end
 
--- Connects and waits for every client; the countdown to the first race is still running.
+-- Connects and waits for every client; everybody is at headquarters and nobody has pressed READY TO RACE.
 local function gather(args)
 	core, world, layout, config = Driver.init()
 	remotes = Driver.remotes
@@ -267,12 +276,46 @@ local function gather(args)
 		allReady = allReady and Driver.ready[player] == true
 	end
 	check("session: every client's test agent is connected", allReady)
-	check("lobby: the countdown to the first race is running", core.phase == "Countdown", core.phase)
+	waitFor(function()
+		for _, player in ipairs(players) do
+			if not (record(player) and rootOf(player)) then
+				return false
+			end
+		end
+		return true
+	end, 20)
+	for _, player in ipairs(players) do
+		settled(player)
+	end
+	check("headquarters: nobody has pressed READY TO RACE, so no race and no countdown is running", core.phase == "Lobby" and core.roundId == 0, core.phase)
 	return players
 end
 
--- The AI racers waiting in the village before a race.
-local function checkLobby(players, wantedAi)
+-- Several people press READY TO RACE on their own screens, at once.
+local function allReady(list)
+	local done = 0
+	for _, player in ipairs(list) do
+		task.spawn(function()
+			Driver.getReady(player)
+			done = done + 1
+		end)
+	end
+	waitFor(function()
+		return done == #list
+	end, 10)
+	for _, player in ipairs(list) do
+		local p = record(player)
+		if not (p and core:_wants(p)) then
+			return false
+		end
+	end
+	return true
+end
+
+-- The AI racers waiting on the start line before a race. (At headquarters a
+-- place on the line belongs to a person only once they have pressed READY TO
+-- RACE; one place is always kept for a person.)
+local function checkLobby(players, wantedAi, headline)
 	waitFor(function()
 		return #bots() == wantedAi and figureCount() == wantedAi
 	end, 5)
@@ -285,13 +328,30 @@ local function checkLobby(players, wantedAi)
 		names[p.name] = true
 		marked = marked and string.sub(p.name, -5) == " (AI)" and type(p.id) == "string" and string.sub(p.id, 1, 3) == "AI:"
 	end
-	check(string.format("lobby: %d person/people here, so %d AI racer(s) fill the other workshops (six racers in all)", #players, wantedAi), #list == wantedAi, #list)
+	check(headline or string.format("lobby: %d person/people here, so %d AI racer(s) fill the other places on the start line (six racers in all)", #players, wantedAi), #list == wantedAi, #list)
 	if wantedAi > 0 then
 		check("lobby: every AI racer has its own name, ending in \"(AI)\"", distinct and marked)
 		check("lobby: every AI racer has a figure standing in the world", figureCount() == wantedAi and #CollectionService:GetTagged("ReindeerRunRival") == wantedAi, figureCount())
-		task.wait(1.5)
-		local snap = snapshot(players[1])
-		check(string.format("lobby: a player sees all %d figures on their own screen, each with a name tag that says \"AI racer\"", wantedAi), snap ~= nil and snap.rivalsSeen == wantedAi and snap.rivalsTagged == wantedAi, snap and string.format("%d seen, %d tagged", snap.rivalsSeen, snap.rivalsTagged))
+		local lined, pads = true, {}
+		for _, p in ipairs(list) do
+			local pad = p.pad and layout.start.pads[p.pad]
+			local view = views[p.id]
+			if not (pad and view and view.root and flat({ x = view.root.Position.X, z = view.root.Position.Z }, pad) < 2.5) or pads[p.pad] then
+				lined = false
+			end
+			pads[p.pad or 0] = true
+		end
+		check("lobby: they wait on the start line, each on a place of its own", lined)
+		-- (a device that is still starting up may not answer, or may not have built its
+		-- name tags yet: wait for the screen rather than for a fixed time, and say how long)
+		local snap, why
+		local waited = os.clock()
+		waitFor(function()
+			snap, why = snapshot(players[1])
+			return snap ~= nil and snap.rivalsSeen == wantedAi and snap.rivalsTagged == wantedAi
+		end, 15)
+		info(string.format("lobby: the first player's screen showed the AI racers and their name tags %.1f seconds after the test began to look", os.clock() - waited))
+		check(string.format("lobby: a player sees all %d figures on their own screen, each with a name tag that says \"AI racer\"", wantedAi), snap ~= nil and snap.rivalsSeen == wantedAi and snap.rivalsTagged == wantedAi, snap and string.format("%d seen, %d tagged", snap.rivalsSeen, snap.rivalsTagged) or ("the device gave no picture of its screen: " .. tostring(why)))
 	else
 		check("lobby: no AI racer figure anywhere", figureCount() == 0 and #CollectionService:GetTagged("ReindeerRunRival") == 0, figureCount())
 		local snap = snapshot(players[1])
@@ -299,18 +359,20 @@ local function checkLobby(players, wantedAi)
 	end
 end
 
+-- These people press READY TO RACE (after the results, once everybody is back
+-- at headquarters) and the race starts.
 local function waitForRace(players, roundId)
-	waitFor(function()
-		return core.phase == "Racing" and (roundId == nil or core.roundId == roundId)
-	end, config.COUNTDOWN_SECONDS + config.RESULTS_SECONDS + 40)
-	for _, player in ipairs(players) do
-		settled(player)
+	if roundId ~= nil and core.roundId < roundId then
+		waitFor(function()
+			return core.phase == "Lobby" or core.phase == "Countdown" or (core.phase == "Racing" and core.roundId == roundId)
+		end, config.RESULTS_SECONDS + 25)
 	end
+	Driver.startRace(players, config.LOBBY_WAIT_SECONDS + 15)
 	task.wait(1)
 	return core.phase == "Racing" and (roundId == nil or core.roundId == roundId)
 end
 
--- Everybody, person or AI, starts a race level, with nothing, at a workshop of their own.
+-- Everybody, person or AI, starts a race level, with nothing, from a place of their own on the start line.
 local function startIsEqual(players)
 	local slots, problems = {}, {}
 	local function look(p, label)
@@ -321,7 +383,7 @@ local function startIsEqual(players)
 			table.insert(problems, label .. " does not have the starting stats")
 		end
 		if p.slot == nil or slots[p.slot] then
-			table.insert(problems, label .. " shares workshop " .. tostring(p.slot))
+			table.insert(problems, label .. " shares place " .. tostring(p.slot))
 		else
 			slots[p.slot] = true
 		end
@@ -333,15 +395,15 @@ local function startIsEqual(players)
 		else
 			look(p, player.Name)
 			local position = here(player)
-			if p.slot and (not position or flat(position, layout.bases[p.slot].home) > 8) then
-				table.insert(problems, player.Name .. " is not standing at their own workshop")
+			if p.slot and (not position or flat(position, layout.start.pads[p.slot]) > 8) then
+				table.insert(problems, player.Name .. " is not standing on their own place on the start line")
 			end
 		end
 	end
 	for _, p in ipairs(bots()) do
 		look(p, p.name)
-		if p.slot and (not p.x or flat(p, layout.bases[p.slot].home) > 75) then
-			table.insert(problems, p.name .. " is not at its own workshop")
+		if p.slot and (not p.x or flat(p, layout.start.pads[p.slot]) > 75) then
+			table.insert(problems, p.name .. " did not start from its own place on the start line")
 		end
 	end
 	return #problems == 0, table.concat(problems, "; ")
@@ -371,7 +433,7 @@ local function checkStart(players, wantedAi, label)
 	local people, ai = racing()
 	check(string.format("%s: %d person/people and %d AI racer(s) race, six in all, as a real race (not practice)", label, #players, wantedAi), people == #players and ai == wantedAi and core.phase == "Racing" and core.practice == false, string.format("%d people, %d AI, practice=%s", people, ai, tostring(core.practice)))
 	local equal, why = startIsEqual(players)
-	check(string.format("%s: everybody - person or AI - starts level one with three lives, no toys, the same speed, at a workshop of their own", label), equal, why)
+	check(string.format("%s: everybody - person or AI - starts level one with three lives, no toys, the same speed, from a place of their own on the start line", label), equal, why)
 	local snap = snapshot(players[1])
 	-- (a client that only pretends to have left is still connected, and the screen lists everybody who is here)
 	local here = #Players:GetPlayers()
@@ -390,11 +452,11 @@ local function startPlaying(player, tier, restSeconds, holdAt)
 					job.levels = job.levels + 1
 				end
 			else
-				-- strolling about the workshop still counts as playing (the race is not restarted for idleness)
-				local base = p.slot and layout.bases[p.slot]
-				if base and core.phase == "Racing" and p.racing then
-					pcall(walkTo, player, { x = base.chest.x, z = base.chest.z }, { radius = 3, timeout = 5 })
-					pcall(walkTo, player, { x = base.home.x, z = base.home.z }, { radius = 3, timeout = 5 })
+				-- strolling about the avenue still counts as playing (the race is not restarted for idleness)
+				if core.phase == "Racing" and p.racing then
+					local a, b = layout.lobbySpot(1), layout.lobbySpot(5)
+					pcall(walkTo, player, { x = a.x, z = a.z }, { radius = 3, timeout = 8 })
+					pcall(walkTo, player, { x = b.x, z = b.z }, { radius = 3, timeout = 8 })
 				end
 			end
 			local rest = os.clock() + (restSeconds or 0.3)
@@ -492,7 +554,6 @@ local function solo(args, players)
 	if not check("start: the race begins", waitForRace(players), core.phase) then
 		return
 	end
-	config.COUNTDOWN_SECONDS = args.laterCountdown or 8
 	local health = Driver.startHealth()
 	local watch = startWatch()
 	local firstRound = core.roundId
@@ -523,8 +584,9 @@ local function solo(args, players)
 			end
 			toysOk = toysOk and #p.toys == p.completed and p.level == math.min(p.completed + 1, levelCount)
 		end
-		check("AI racers: at least four of the five went out, took a present, escaped and opened it at their own workshop", withOne >= 4 and opened >= 6, string.format("%d of 5, %d presents opened", withOne, opened))
+		check("AI racers: at least four of the five went out, took a present, escaped and opened it once safe", withOne >= 4 and opened >= 6, string.format("%d of 5, %d presents opened", withOne, opened))
 		check("AI racers: every present opened gave exactly one toy and one level", toysOk)
+		check(string.format("AI racers: they open presents by the same rule as people - all %d so far were opened inside the safe zone", watch.opened or 0), (watch.opened or 0) >= 1 and (watch.rivalProblem == nil or string.find(watch.rivalProblem, "safe zone", 1, true) == nil), watch.rivalProblem or watch.opened)
 		check("AI racers: they were chased - a reindeer was after an AI racer's present", count(watch.carried) >= 4 and watch.mostKnown >= 1, count(watch.carried))
 	end
 	-- on the player's own screen: figures walking with moving limbs, one of them carrying a present
@@ -572,7 +634,7 @@ local function solo(args, players)
 		finishUp(players, watch, health)
 		return
 	end
-	task.wait(1.2)
+	task.wait(3.4) -- (the podium first, then the results card)
 	do
 		local snap = snapshot(player)
 		local title = snap and tostring(snap.modalTitle) or ""
@@ -590,8 +652,19 @@ local function solo(args, players)
 		check("finish: the person's own record shows one more race and no win; the AI racers get no record at all", lifeStat(player, "RacesPlayed") == racesBefore + 1 and lifeStat(player, "Wins") == winsBefore and lifeStat(player, "PracticeRuns") == practiceBefore, string.format("races %d, wins %d", lifeStat(player, "RacesPlayed"), lifeStat(player, "Wins")))
 	end
 
-	-- 3. The rematch starts by itself ---------------------------------------------------------------------
-	if check("rematch: a new race starts by itself", waitForRace(players, firstRound + 1), core.phase) then
+	-- 3. RACE AGAIN on the results card ----------------------------------------------------------------------
+	local again = Driver.pressButton(player, "RaceAgain")
+	waitFor(function()
+		return core.phase == "Lobby" or core.phase == "Countdown" or core.roundId > firstRound
+	end, config.RESULTS_SECONDS + 10)
+	check("results: after the ceremony everybody is back at headquarters - the AI racers on the start line again", core.roundId == firstRound and (core.phase == "Lobby" or core.phase == "Countdown") and #bots() == 5, core.phase)
+	local byItself = waitFor(function()
+		return core.phase == "Racing" and core.roundId == firstRound + 1
+	end, config.LOBBY_WAIT_SECONDS + 10)
+	check("rematch: RACE AGAIN on the results card is all it takes - the next race counts down and starts", again.visible == true and byItself, string.format("button on screen: %s, phase %s", tostring(again.visible), core.phase))
+	if check("rematch: a new race is on", byItself or waitForRace(players, firstRound + 1), core.phase) then
+		settled(player)
+		task.wait(1)
 		checkStart(players, 5, "rematch")
 		local fresh, why = worldIsFresh()
 		check("rematch: shelves are empty, every present is back, every reindeer is asleep", fresh, why)
@@ -605,23 +678,27 @@ end
 local function mixed(args, players)
 	local one, two, three = players[1], players[2], players[3]
 	local levelCount = #config.LEVELS
-	checkLobby(players, 3)
+	checkLobby(players, 5, "lobby: 3 people here and nobody ready yet - 5 AI racers wait on the start line (one place is always kept for a person)")
 
 	-- 1. One person is away when the race starts ------------------------------------------------------------
-	if not check("lobby: still counting down", core.phase == "Countdown", core.phase) then
+	if not check("lobby: still waiting at headquarters", core.phase == "Lobby", core.phase) then
 		return
 	end
+	local twoReady = allReady({ two, three })
+	waitFor(function()
+		return #bots() == 4 and figureCount() == 4
+	end, 5)
+	check("lobby: two people press READY TO RACE - people come before AI racers, so two places on the line are theirs and four AI racers are left (six racers in all)", twoReady and #bots() == 4 and figureCount() == 4 and core.phase == "Countdown", string.format("%d AI, %s", #bots(), core.phase))
 	pretendLeave(three)
 	waitFor(function()
-		return #bots() == 4
+		return #bots() == 5 and figureCount() == 5
 	end, 5)
-	check("lobby: a person leaves before the race - a fourth AI racer takes the place at once", #bots() == 4 and figureCount() == 4 and core.players[three.UserId] == nil, #bots())
+	check("lobby: a person who was ready leaves before the race - an AI racer takes the place back at once", #bots() == 5 and figureCount() == 5 and core.players[three.UserId] == nil, #bots())
 	local present = { one, two }
 	local winsBefore, racesBefore = lifeStat(one, "Wins"), lifeStat(one, "RacesPlayed")
 	if not check("start: the race begins", waitForRace(present), core.phase) then
 		return
 	end
-	config.COUNTDOWN_SECONDS = args.laterCountdown or 8
 	local health = Driver.startHealth()
 	local watch = startWatch()
 	local firstRound = core.roundId
@@ -668,6 +745,26 @@ local function mixed(args, players)
 	local jobs = { [one] = startPlaying(one, "green"), [two] = startPlaying(two, "green") }
 
 	-- 3. A person arrives in the middle of the race; the AI racer that makes way is carrying a present ------
+	-- They arrive at headquarters and are not in the race until they ask to be.
+	local cameIn = pretendArrive(three)
+	settled(three)
+	task.wait(1.5)
+	do
+		local p3 = record(three)
+		local snap = snapshot(three) or {}
+		local people, ai = racing()
+		check("arrival: a person who arrives during a race stands at headquarters and is not put into it unasked; the AI racers race on", cameIn and p3 ~= nil and p3.racing == false and people == 2 and ai == 4 and core.roundId == firstRound, string.format("%d people, %d AI", people, ai))
+		check("arrival: their screen offers one button: JOIN THE RACE", snap.lobbyOpen == true and type(snap.readyLabel) == "string" and string.find(snap.readyLabel, "JOIN", 1, true) ~= nil, tostring(snap.readyLabel))
+	end
+	-- (the press itself is made on the server here, through the handler the button's message arrives at,
+	-- so that it lands in the very instant an AI racer is holding a present)
+	local function joinNow()
+		local ok = Driver.actions.ready(three)
+		return ok == true and waitFor(function()
+			local p3 = record(three)
+			return p3 ~= nil and p3.racing and p3.alive and not p3.pending
+		end, 10)
+	end
 	local pick, heldLevel, heldIndex = nil, nil, nil
 	local waited = os.clock()
 	local oneDone, twoDone = 0, 0
@@ -678,8 +775,8 @@ local function mixed(args, players)
 			pick = candidate
 			heldLevel, heldIndex = candidate.gift.level, candidate.gift.index
 			oneDone, twoDone = record(one).completed, record(two).completed
-			-- (no waiting between looking and arriving: the AI racer still holds the present)
-			arrived = pretendArrive(three)
+			-- (no waiting between looking and joining: the AI racer still holds the present)
+			arrived = joinNow()
 			break
 		end
 		task.wait(0.05)
@@ -688,13 +785,13 @@ local function mixed(args, players)
 		check("arrival: the AI racer that must make way was carrying a present when the person arrived", false, "none was, in the time allowed")
 		pick = core:_rivalToReplace()
 		oneDone, twoDone = record(one).completed, record(two).completed
-		arrived = pretendArrive(three)
+		arrived = joinNow()
 	end
 	info(string.format("(a Studio test session cannot add a client once it has started: \"%s arrives\" means the game's own join handler was called for that connected client, who had been away since before the race)", three.Name))
 	local pickId, pickSlot, pickDone, pickToys = pick and pick.id, pick and pick.slot, pick and pick.completed or 0, pick and #pick.toys or 0
 	local newcomer = record(three)
 	task.wait(0.6)
-	check("arrival: every workshop was taken, so the AI racer furthest behind made way for the person at once", arrived and pickId ~= nil and core.players[pickId] == nil and views[pickId] == nil and newcomer ~= nil and newcomer.racing == true and newcomer.slot == pickSlot, tostring(pickId))
+	check("arrival: every place was taken, so the AI racer furthest behind made way for the person at once", arrived and pickId ~= nil and core.players[pickId] == nil and views[pickId] == nil and newcomer ~= nil and newcomer.racing == true and newcomer.slot == pickSlot, tostring(pickId))
 	if heldLevel then
 		local gift = core.gifts[heldLevel][heldIndex]
 		check("arrival: that AI racer was carrying a present - it is back in its place, not lost, not handed on", gift.owner == nil and gift.out == true and partsVisible(world.regions[heldLevel].gifts[heldIndex].parts) and newcomer ~= nil and newcomer.gift == nil, string.format("present %d/%d", heldLevel, heldIndex))
@@ -702,7 +799,9 @@ local function mixed(args, players)
 	if newcomer then
 		check(string.format("arrival: the person starts at level one with three lives and no toys - nothing of the AI racer's (%d levels, %d toys) is passed on", pickDone, pickToys), newcomer.level == 1 and newcomer.completed == 0 and #newcomer.toys == 0 and newcomer.lives == config.LIVES and newcomer.speed == config.BASE_SPEED and next(newcomer.powers) == nil)
 		local position = here(three)
-		check("arrival: they stand at the workshop that is now theirs", position ~= nil and flat(position, layout.bases[newcomer.slot].home) < 8)
+		settled(three)
+		position = here(three)
+		check("arrival: they start from the start line, on the place that is now theirs", position ~= nil and flat(position, layout.start.pads[newcomer.slot]) < 8, position and flat(position, layout.start.pads[newcomer.slot]))
 	end
 	check("arrival: the race was not restarted - everybody else carried on where they were", core.phase == "Racing" and core.roundId == firstRound and record(one).completed >= oneDone and record(two).completed >= twoDone, core.phase)
 	do
@@ -713,7 +812,7 @@ local function mixed(args, players)
 	end
 	check("arrival: the newcomer can play (completes a level)", (playLevel(three, "green")))
 
-	-- 4. They drop out, an AI racer moves into the empty workshop, and they come back ----------------------------
+	-- 4. They drop out, an AI racer moves into the empty place, and they come back -------------------------------
 	newcomer = record(three)
 	if newcomer and newcomer.racing then
 		if newcomer.gift then
@@ -733,11 +832,11 @@ local function mixed(args, players)
 			return nil
 		end, refill + 8)
 		local after = os.clock() - leftAt
-		check(string.format("drop: the workshop stays free for a moment, then an AI racer joins the race there at level one (after %d s in this test)", refill), moved ~= nil and moved.level == 1 and moved.completed == 0 and after >= refill - 1.5 and core.roundId == firstRound, string.format("%.0fs", after))
+		check(string.format("drop: the place stays free for a moment, then an AI racer joins the race there at level one (after %d s in this test)", refill), moved ~= nil and moved.level == 1 and moved.completed == 0 and after >= refill - 1.5 and core.roundId == firstRound, string.format("%.0fs", after))
 		local back = pretendArrive(three)
 		local p = record(three)
 		task.wait(0.6)
-		check("return: they come back to the same race and get their own workshop back - the AI racer that moved in makes way", back and p ~= nil and p.racing == true and p.slot == slot and (moved == nil or core.players[moved.id] == nil), p and p.slot)
+		check("return: they come back to the same race at once (no button to press) and get their own place back - the AI racer that moved in makes way", back and p ~= nil and p.racing == true and p.slot == slot and (moved == nil or core.players[moved.id] == nil), p and p.slot)
 		check("return: with the level, toys and lives they had", p ~= nil and p.level == level and p.completed == done and #p.toys == toys and p.lives == lives, p and string.format("level %d, %d toys, %d lives", p.level, #p.toys, p.lives))
 		local people, ai = racing()
 		check("return: three people and three AI racers again", people == 3 and ai == 3 and figureCount() == 3, string.format("%d people, %d AI", people, ai))
@@ -775,7 +874,7 @@ local function mixed(args, players)
 		finishUp(players, watch, health)
 		return
 	end
-	task.wait(1.2)
+	task.wait(3.4) -- (the podium first, then the results card)
 	for _, player in ipairs(players) do
 		local snap = snapshot(player)
 		check("finish: " .. player.Name .. "'s screen shows the results exactly once, with the person as the winner", snap ~= nil and snap.notes.RaceOver == 1 and snap.modalTitle ~= nil and string.find(snap.modalTitle, "wins", 1, true) ~= nil and snap.winnerId == one.UserId, snap and tostring(snap.modalTitle))
@@ -793,7 +892,12 @@ local function mixed(args, players)
 	end
 
 	-- 6. The rematch: three people and three AI racers from the start --------------------------------------------
-	if not check("rematch: a new race starts by itself", waitForRace(players, firstRound + 1), core.phase) then
+	waitFor(function()
+		return core.phase == "Lobby"
+	end, config.RESULTS_SECONDS + 10)
+	task.wait(3)
+	check("results: afterwards everybody is back at headquarters, and no race starts until somebody presses READY TO RACE (five AI racers wait on the line meanwhile)", core.phase == "Lobby" and core.roundId == firstRound and #bots() == 5, string.format("%s, %d AI", core.phase, #bots()))
+	if not check("rematch: all three press READY TO RACE and a new race starts", waitForRace(players, firstRound + 1), core.phase) then
 		finishUp(players, watch, health)
 		return
 	end
@@ -818,7 +922,7 @@ local function mixed(args, players)
 		end
 		return nil
 	end, refill + 8)
-	check("leave: an AI racer joins the race in the free workshop, at level one - two people and four AI racers", filler ~= nil and filler.level == 1 and core.roundId == firstRound + 1 and #bots() == 4 and figureCount() == 4, string.format("%.0fs, %d AI", os.clock() - leftAt, #bots()))
+	check("leave: an AI racer joins the race in the free place, at level one - two people and four AI racers", filler ~= nil and filler.level == 1 and core.roundId == firstRound + 1 and #bots() == 4 and figureCount() == 4, string.format("%.0fs, %d AI", os.clock() - leftAt, #bots()))
 	local stayers = { one, three }
 	do
 		task.wait(1)
@@ -832,11 +936,16 @@ end
 -- rivals6: six people, no AI racers ---------------------------------------------------------------------------
 
 local function full(args, players)
-	checkLobby(players, 0)
-	if not check("start: the race begins", waitForRace(players), core.phase) then
+	checkLobby(players, 5, "lobby: 6 people here and nobody ready yet - 5 AI racers wait on the start line (one place is always kept for a person)")
+	local firstFive = { players[1], players[2], players[3], players[4], players[5] }
+	local fiveReady = allReady(firstFive)
+	waitFor(function()
+		return #bots() == 1 and figureCount() == 1
+	end, 5)
+	check("lobby: five people press READY TO RACE - each takes a place from an AI racer, and one AI racer is left", fiveReady and #bots() == 1 and figureCount() == 1, #bots())
+	if not check("start: the sixth person presses READY TO RACE and the race begins", waitForRace(players), core.phase) then
 		return
 	end
-	config.COUNTDOWN_SECONDS = args.laterCountdown or 8
 	local health = Driver.startHealth()
 	local watch = startWatch()
 	local firstRound = core.roundId
@@ -867,7 +976,7 @@ local function full(args, players)
 	waitFor(function()
 		return core.players[leaver.UserId] == nil
 	end, 15)
-	check("leave: one person leaves - five race on and the workshop is free", core.players[leaver.UserId] == nil and core.phase == "Racing" and core.roundId == firstRound, core.phase)
+	check("leave: one person leaves - five race on and their place is free", core.players[leaver.UserId] == nil and core.phase == "Racing" and core.roundId == firstRound, core.phase)
 	local filler = waitFor(function()
 		for _, p in ipairs(bots()) do
 			if p.racing and p.slot == slot then
@@ -876,7 +985,7 @@ local function full(args, players)
 		end
 		return nil
 	end, refill + 8)
-	check("leave: an AI racer joins in the free workshop at level one, without restarting the race - five people and one AI racer", filler ~= nil and filler.level == 1 and #bots() == 1 and figureCount() == 1 and core.roundId == firstRound, #bots())
+	check("leave: an AI racer joins in the free place at level one, without restarting the race - five people and one AI racer", filler ~= nil and filler.level == 1 and #bots() == 1 and figureCount() == 1 and core.roundId == firstRound, #bots())
 	task.wait(1.5)
 	do
 		local snap = snapshot(players[1])

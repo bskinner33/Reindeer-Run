@@ -11,8 +11,7 @@ local args = {
 	maxSeconds = 860,
 	rounds = 5,
 	roundSeconds = 75,
-	laterCountdown = 6,
-	config = { COUNTDOWN_SECONDS = 30, CHALLENGER_COUNTDOWN_SECONDS = 4, RESULTS_SECONDS = 14, STUDIO_SELF_TEST = false },
+	config = { CHALLENGER_COUNTDOWN_SECONDS = 4, RESULTS_SECONDS = 14, STUDIO_SELF_TEST = false },
 }
 local ok, result = pcall(function()
 	return StudioTestService:ExecuteMultiplayerTestAsync(args.players, args)

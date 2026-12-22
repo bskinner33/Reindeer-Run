@@ -112,8 +112,8 @@ test("AI racers: one person races five of them, each in a workshop of its own, a
 			eq(next(p.powers), nil, "no powers at the start")
 			eq(#p.toys, 0, "no toys at the start")
 			eq(sim.core:desiredSpeed(p.id, sim.now), sim.core:desiredSpeed(A, sim.now), "the same speed as a person")
-			local home = sim.layout.bases[p.slot].home
-			expect(hypot(sim.pos[p.id].x - home.x, sim.pos[p.id].z - home.z) < 1, "starts at its own workshop")
+			local pad = sim.layout.start.pads[p.slot]
+			expect(hypot(sim.pos[p.id].x - pad.x, sim.pos[p.id].z - pad.z) < 1, "starts on its own place on the start line")
 		end
 	end
 	local standings = sim.core:_computeStandings()
@@ -216,28 +216,34 @@ test("AI racers: the rules treat one exactly like a person (grab, wake, catch, h
 	sim:checkInvariants()
 end)
 
-test("AI racers: only its own chest opens its present, one level per present, and a toy with its powers", function()
-	local sim = race(1, { rolls = { 0.99, 0 } })
+test("AI racers: a present opens only once it is safe and only in the safe zone, one level per present, and a toy with its powers", function()
+	-- (firstToy: the first toy of a race has a button power, as the game is played)
+	local sim = race(1, { firstToy = true, rolls = { 0.99, 0 } })
 	puppets(sim)
 	local bot = bots(sim)[1]
 	local id = bot.id
 	local index = sim:outGift(1, "green")
 	sim:goToGift(id, index)
-	expect(sim:grabAndRun(id, index), "gets a present home (the reindeer are tame in this test)")
-	eq(bot.secured, true, "safe in the village")
-	local other = sim:player(A).slot
-	sim:put(id, sim.layout.bases[other].chest)
-	sim:advance(0.1)
-	local ok, why = sim.core:requestOpen(id, other, sim.pos[id], sim.now)
-	eq(ok, false, "not at somebody else's chest")
-	eq(why, "NotYourBase", "reason")
-	sim:put(id, sim.layout.bases[bot.slot].chest)
-	sim:advance(0.1)
-	expect(sim:open(id), "opens it at its own chest")
+	expect(sim:grab(id, index), "takes a present")
+	local ok, why = sim:open(id)
+	eq(ok, false, "not while it is still in the reindeer's territory")
+	eq(why, "NotSafeYet", "reason")
+	sim:walk(id, { x = 0, z = 0 }, bot.speed, 90, function()
+		return bot.secured or not bot.gift
+	end)
+	eq(bot.secured, true, "safe in the village (the reindeer are tame in this test)")
+	sim:walk(id, sim.layout.regions[1].toWorld(0, 0, -10), bot.speed, 30)
+	ok, why = sim:open(id)
+	eq(ok, false, "not outside the safe zone")
+	eq(why, "NotInSafeZone", "reason")
+	sim:walk(id, sim.layout.regions[1].toWorld(0, 0, 8), bot.speed, 30)
+	expect(sim:open(id), "opens it in the safe zone")
+	eq((sim:open(id)), false, "and only once")
 	eq(bot.level, 2, "exactly one level up")
 	eq(bot.completed, 1, "one present opened")
 	eq(#bot.toys, 1, "one toy")
 	expect(next(bot.powers) ~= nil or bot.lives == sim.config.LIVES, "the toy's power is its own, for this race")
+	expect((bot.powers.Zoom or 0) > 0 or (bot.powers.Dash or 0) > 0, "its first toy has a button to press (Zoom or Dash), by the same rule as a person's first toy")
 	eq(botStats(sim), 0, "nothing is counted for an AI racer")
 	sim:checkInvariants()
 end)
@@ -316,8 +322,58 @@ test("AI racers: a person who arrives during a race takes the workshop of the on
 	local last = sim.rivalEvents[#sim.rivalEvents]
 	eq(last.action, "left", "the server script is told to take its figure away")
 	eq(last.id, id, "that one")
-	local home = sim.layout.bases[slot].home
-	expect(hypot(sim.pos[B].x - home.x, sim.pos[B].z - home.z) < 1, "the newcomer is put at that workshop")
+	local pad = sim.layout.start.pads[slot]
+	expect(hypot(sim.pos[B].x - pad.x, sim.pos[B].z - pad.z) < 1, "the newcomer starts on the start line, in that place")
+	sim:checkInvariants()
+end)
+
+test("AI racers at headquarters: they wait on the start line, the first place is kept for a person, and one person races five of them within seconds", function()
+	local sim = TestKit.newSim({ rivals = true, lobby = true, tame = true })
+	sim:join(A, "Ann")
+	sim:advance(3)
+	eq(sim.core.phase, "Lobby", "nobody is ready yet")
+	eq(#bots(sim), 5, "five AI racers are here")
+	local taken = {}
+	for _, p in ipairs(bots(sim)) do
+		expect(p.pad ~= nil and p.pad >= 2, "the first place is kept for a person")
+		expect(not taken[p.pad], "one place each")
+		taken[p.pad] = true
+		local pad = sim.layout.start.pads[p.pad]
+		expect(hypot(sim.pos[p.id].x - pad.x, sim.pos[p.id].z - pad.z) < 1.5, "standing on its place")
+	end
+	sim:advance(60)
+	eq(sim.core.phase, "Lobby", "AI racers never start a race by themselves")
+	expect(sim:ready(A), "READY TO RACE")
+	eq(sim:player(A).pad, 1, "the person takes the first place")
+	sim:advance(sim.config.READY_COUNTDOWN_SECONDS + 0.3)
+	eq(sim.core.phase, "Racing", "the race starts after the short countdown")
+	eq(#racers(sim), 6, "six racers")
+	eq(sim:player(A).slot, 1, "the person first")
+	eq(botStats(sim), 0, "nothing is counted for an AI racer")
+	sim:checkInvariants()
+end)
+
+test("AI racers at headquarters: somebody who is not ready keeps no place; pressing Ready during the race takes an AI racer's", function()
+	local sim = TestKit.newSim({ rivals = true, lobby = true, tame = true })
+	sim:join(A, "Ann")
+	sim:join(B, "Ben")
+	sim:advance(2)
+	expect(sim:ready(A), "A is ready")
+	sim:advance(sim.config.LOBBY_WAIT_SECONDS + 0.5)
+	eq(sim.core.phase, "Racing", "the race starts without B")
+	eq(#racers(sim), 6, "A and five AI racers")
+	eq(#bots(sim), 5, "five of them")
+	eq(sim:player(B).racing, false, "B is at headquarters")
+	sim:advance(5)
+	expect(sim:ready(B), "B presses READY TO RACE")
+	sim:advance(0.6)
+	eq(sim.core.roundId, 1, "the same race")
+	eq(sim:player(B).racing, true, "B is in")
+	eq(sim:player(B).level, 1, "from level one")
+	eq(#racers(sim), 6, "still six racers")
+	eq(#bots(sim), 4, "an AI racer made way")
+	local pad = sim.layout.start.pads[sim:player(B).slot]
+	expect(hypot(sim.pos[B].x - pad.x, sim.pos[B].z - pad.z) < 1, "B starts on the start line")
 	sim:checkInvariants()
 end)
 

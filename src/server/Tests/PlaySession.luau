@@ -52,6 +52,10 @@ local function hypot(x, z)
 	return math.sqrt(x * x + z * z)
 end
 
+local function has(text, piece)
+	return type(text) == "string" and string.find(text, piece, 1, true) ~= nil
+end
+
 -- Which presents are out in every region, as one piece of text.
 local function presentsOut()
 	local parts = {}
@@ -113,9 +117,7 @@ local function levelsProbe(args, ready)
 	waitFor(function()
 		return ready[player]
 	end, 30)
-	waitFor(function()
-		return core.phase == "Racing"
-	end, config.COUNTDOWN_SECONDS + 20)
+	Driver.startRace({ player }, 40)
 	settled(player)
 	local p = record(player)
 	check("probe: solo practice race started", core.phase == "Racing" and p.racing and core.practice)
@@ -149,8 +151,8 @@ local function main(args)
 	local R = config.VILLAGE_RADIUS
 
 	-- 1. World ----------------------------------------------------------------
-	check("world: one region per reindeer and one workshop per racer", #world.regions == levelCount and #world.bases == config.MAX_RACERS)
-	local partCount, motorCount, gates = 0, 0, 0
+	check("world: one region per reindeer, and one trophy room and one place on the start line per racer", #world.regions == levelCount and #world.bases == config.MAX_RACERS and #layout.start.pads == config.MAX_RACERS and world.hq ~= nil)
+	local partCount, motorCount, gates, chests = 0, 0, 0, 0
 	local shadows, loose, lights, emitters, emitting, signs = 0, 0, 0, 0, 0, 0
 	for _, d in ipairs(workspace:GetDescendants()) do
 		if d:IsA("BasePart") then
@@ -174,12 +176,15 @@ local function main(args)
 			motorCount = motorCount + 1
 		elseif d:IsA("ProximityPrompt") and d:GetAttribute("Kind") == "Gate" then
 			gates = gates + 1
+		elseif d:IsA("ProximityPrompt") and d:GetAttribute("Kind") == "Chest" then
+			chests = chests + 1
 		end
 	end
 	info(string.format("world has %d parts; %d reindeer joints", partCount, motorCount))
 	info(string.format("of those parts %d cast a shadow and %d are not anchored (reindeer and characters); %d lights; %d particle emitters, %d of them always on; %d signs", shadows, loose, lights, emitters, emitting, signs))
 	check("world: every reindeer (race + village) is rigged with 6 joints", motorCount == (levelCount + #world.friends) * 6, motorCount)
 	check("world: there are no Travel Gates any more: every region is walked to", gates == 0, gates)
+	check("world: no toy chest has a button any more: presents are opened where their owner stands", chests == 0, chests)
 	local spots, fewest, furthest = 0, math.huge, 0
 	for _, region in ipairs(layout.regions) do
 		spots = spots + #region.gifts
@@ -210,24 +215,27 @@ local function main(args)
 	end, 30)
 	check("session: both client test agents are connected", ready[P1] and ready[P2])
 
-	-- 3. Lobby -------------------------------------------------------------------
-	check("lobby: countdown runs while players gather", core.phase == "Countdown" or core.phase == "Racing", core.phase)
-	if core.phase == "Countdown" then
+	-- 3. Santa's Race Headquarters -------------------------------------------------
+	waitFor(function()
+		return record(P1) ~= nil and record(P2) ~= nil and rootOf(P1) ~= nil and rootOf(P2) ~= nil
+	end, 20)
+	settled(P1)
+	settled(P2)
+	local a, b = record(P1), record(P2)
+	check("headquarters: with nobody ready there is no race and no countdown", core.phase == "Lobby" and core.roundId == 0 and remotes:GetAttribute("Lobby") == true, core.phase)
+	do
 		local snap = nil
 		for _ = 1, 8 do
 			snap = snapshot(P1)
-			if snap and snap.hudReady and snap.banner and string.find(snap.banner, "Race starts") then
+			if snap and snap.hudReady and snap.lobbyOpen and has(snap.banner, "Headquarters") then
 				break
 			end
+			task.wait(0.5)
 		end
-		check("lobby: client HUD is up and shows the countdown", snap ~= nil and snap.hudReady and snap.banner ~= nil and string.find(snap.banner, "Race starts") ~= nil, snap and snap.banner)
-		check("lobby: the main menu greets a new arrival with Play Now, Play With Friends, How to play, Controls and Settings", snap ~= nil and snap.menuOpen == true and snap.menuButtons == "Controls,HowToPlay,PlayNow,PlayWithFriends,Settings", snap and (tostring(snap.menuOpen) .. " " .. tostring(snap.menuButtons)))
-		check("lobby: the menu shows the countdown that is running behind it", snap ~= nil and snap.menuStatus ~= nil and string.find(snap.menuStatus, "starts in") ~= nil, snap and snap.menuStatus)
-		Driver.ask(P1, "panel", { name = "play" })
-		local played = snapshot(P1)
-		check("lobby: Play Now puts the menu away", played ~= nil and played.menuOpen == false, played and tostring(played.menuOpen))
+		check("headquarters: the screen is up and says where the player is", snap ~= nil and snap.hudReady and has(snap.banner, "Headquarters"), snap and snap.banner)
+		check("headquarters: a new arrival sees one big READY TO RACE button with Play with friends, Controls and Settings beside it, and nothing over the view", snap ~= nil and snap.lobbyOpen == true and snap.readyLabel == "READY TO RACE" and snap.dockButtons == "Controls,PlayWithFriends,ReadyButton,Settings" and snap.modalTitle == nil, snap and (tostring(snap.lobbyOpen) .. " " .. tostring(snap.readyLabel) .. " " .. tostring(snap.dockButtons) .. " " .. tostring(snap.modalTitle)))
 		local other = snapshot(P2)
-		check("lobby: both screens show the same sleigh name and that two players are here", snap ~= nil and other ~= nil and snap.session ~= nil and snap.session == other.session and string.find(snap.session, tostring(snap.serverName), 1, true) ~= nil and string.find(snap.session, "2 here", 1, true) ~= nil, snap and snap.session)
+		check("headquarters: both screens show the same sleigh name and that two players are here", snap ~= nil and other ~= nil and snap.session ~= nil and snap.session == other.session and string.find(snap.session, tostring(snap.serverName), 1, true) ~= nil and string.find(snap.session, "2 here", 1, true) ~= nil, snap and snap.session)
 		local function seesOther(s)
 			return s ~= nil and s.othersSeen == 1 and s.othersTagged == 1
 		end
@@ -238,40 +246,68 @@ local function main(args)
 			task.wait(1)
 			snap, other = snapshot(P1), snapshot(P2)
 		end
-		check("lobby: each player can see the other one, with a name over their head", seesOther(snap) and seesOther(other), string.format("%s/%s %s/%s", tostring(snap and snap.othersSeen), tostring(snap and snap.othersTagged), tostring(other and other.othersSeen), tostring(other and other.othersTagged)))
-		check("lobby: both screens count down to the same moment", snap ~= nil and other ~= nil and snap.deadline ~= nil and snap.deadline == other.deadline and snap.roundId == other.roundId, snap and snap.deadline)
-		local a, b = here(P1), here(P2)
-		check("lobby: the players wait together by the big tree", a ~= nil and b ~= nil and flat(a, b) < 70 and hypot(a.x, a.z) < 45 and hypot(b.x, b.z) < 45, a and b and flat(a, b))
+		check("headquarters: each player can see the other one, with a name over their head", seesOther(snap) and seesOther(other), string.format("%s/%s %s/%s", tostring(snap and snap.othersSeen), tostring(snap and snap.othersTagged), tostring(other and other.othersSeen), tostring(other and other.othersTagged)))
+		local at1, at2 = here(P1), here(P2)
+		local function onAvenue(at)
+			return at ~= nil and math.abs(at.x) < 30 and at.z > 36 and at.z < layout.start.z
+		end
+		check("headquarters: the players wait together on the avenue behind the start line, not at a workshop", onAvenue(at1) and onAvenue(at2) and flat(at1, at2) < 45, at1 and at2 and string.format("%.0f,%.0f and %.0f,%.0f", at1.x, at1.z, at2.x, at2.z))
+		-- a player who is still looking around is left alone
+		task.wait(3)
+		check("headquarters: nobody is put into a race they did not ask for", core.phase == "Lobby" and not a.racing and not b.racing and core.roundId == 0, core.phase)
+
+		-- one of the two says "ready"
+		local reply = Driver.pressButton(P1, "Ready")
+		waitFor(function()
+			return core.phase == "Countdown"
+		end, 3)
+		check("ready: one player pressing READY TO RACE starts the countdown", reply.visible == true and core.phase == "Countdown" and core:_wants(a) and not core:_wants(b), core.phase)
+		settled(P1)
+		task.wait(0.8)
+		local wait = core.deadline - Hooks.now()
+		check(string.format("ready: the others get time to press it too (%.0f seconds left)", wait), wait > config.READY_COUNTDOWN_SECONDS + 3 and wait <= config.LOBBY_WAIT_SECONDS, wait)
+		at1 = here(P1)
+		local pad = a.pad and layout.start.pads[a.pad]
+		check("ready: whoever is ready is put on the start line; whoever is not stays where they are", pad ~= nil and at1 ~= nil and flat(at1, pad) < 3 and b.pad == nil and onAvenue(here(P2)), at1 and pad and flat(at1, pad))
+		snap, other = snapshot(P1) or {}, snapshot(P2) or {}
+		check("ready: both screens count down to the same moment", snap.deadline ~= nil and snap.deadline == other.deadline and has(snap.banner, "Race starts") and has(other.banner, "Race starts"), tostring(snap.banner) .. " / " .. tostring(other.banner))
+		check("ready: the one who is ready sees a tick; the other is invited to press, and told how long is left; 1 of 2 is ready", has(snap.readyLabel, "READY!") and other.readyLabel == "READY TO RACE" and has(other.readyNote, "starts in") and snap.peopleHere == 2 and snap.peopleReady == 1, tostring(snap.readyLabel) .. " / " .. tostring(other.readyLabel) .. " / " .. tostring(other.readyNote) .. " / " .. tostring(snap.peopleReady) .. " of " .. tostring(snap.peopleHere))
+		Driver.pressButton(P1, "Ready", true)
+		task.wait(0.3)
+		local denied = Hooks.lastDenied[P1]
+		check("abuse: READY sent to the server again changes nothing", denied ~= nil and denied.action == "Ready" and denied.reason == "AlreadyReady" and core.phase == "Countdown" and core.deadline - Hooks.now() > config.READY_COUNTDOWN_SECONDS + 1, denied and denied.reason)
+
+		-- the other one too: no reason to wait any longer
+		Driver.pressButton(P2, "Ready")
+		waitFor(function()
+			return core:_wants(b)
+		end, 3)
+		local left = core.deadline - Hooks.now()
+		check(string.format("ready: once everybody here is ready the wait is cut short (%.1f seconds left)", left), core:_wants(b) and left <= config.READY_COUNTDOWN_SECONDS + 0.5, left)
 	end
 
 	-- 4. Race start ----------------------------------------------------------------
 	waitFor(function()
 		return core.phase == "Racing"
-	end, config.COUNTDOWN_SECONDS + 15)
-	check("start: race begins after the countdown", core.phase == "Racing", core.phase)
+	end, config.READY_COUNTDOWN_SECONDS + 10)
+	check("start: the race begins when the countdown ends", core.phase == "Racing" and core.roundId == 1, core.phase)
 	settled(P1)
 	settled(P2)
 	task.wait(1)
-	local a, b = record(P1), record(P2)
 	local outAtStart = presentsOut()
 	check("start: both players are racers in a real race (not practice)", a.racing and b.racing and core.practice == false)
 	do
-		-- P2 never pressed Play Now: the game does not wait for the menu
-		local behind = snapshot(P2)
-		check("start: a player still looking at the main menu is in the race all the same, and the menu says so", behind ~= nil and behind.menuOpen == true and b.racing == true and behind.menuStatus ~= nil and string.find(behind.menuStatus, "race is on", 1, true) ~= nil, behind and (tostring(behind.menuOpen) .. " " .. tostring(behind.menuStatus)))
-		Driver.ask(P1, "panel", { name = "play" })
-		Driver.ask(P2, "panel", { name = "play" })
 		local guided = snapshot(P1)
-		check("start: a first-time player is guided step by step (1/4 on the way to the first reindeer)", guided ~= nil and guided.step == "1/4" and guided.menuOpen == false, guided and tostring(guided.step))
+		check("start: the READY button has gone, and a first-time player is guided step by step (1/5 on the way to the first reindeer)", guided ~= nil and guided.step == "1/5" and guided.lobbyOpen == false, guided and (tostring(guided.step) .. " / " .. tostring(guided.lobbyOpen)))
 		check("start: the world is sent to each device bit by bit (instance streaming is on)", guided ~= nil and guided.streaming == true and workspace.StreamingEnabled == true, guided and tostring(guided.streaming))
 	end
-	check("start: separate workshops", a.slot ~= b.slot and a.slot ~= nil and b.slot ~= nil)
+	check("start: separate places on the start line", a.slot ~= b.slot and a.slot ~= nil and b.slot ~= nil)
 	check("start: equal stats and no powers", a.level == 1 and b.level == 1 and a.lives == 3 and b.lives == 3 and a.speed == b.speed and a.grace == b.grace and next(a.powers) == nil and next(b.powers) == nil)
 	for _, player in ipairs({ P1, P2 }) do
 		local p = record(player)
 		local position = here(player)
-		local home = layout.bases[p.slot].home
-		check("start: " .. player.Name .. " is physically standing at their own workshop", position ~= nil and flat(position, home) < 8, position and flat(position, home))
+		local pad = layout.start.pads[p.slot]
+		check("start: " .. player.Name .. " starts from their own place on the start line (nobody is sent to a workshop)", position ~= nil and flat(position, pad) < 6, position and flat(position, pad))
 		local _, humanoid = rootOf(player)
 		check("start: " .. player.Name .. " walks at the travelling speed on the server", humanoid ~= nil and math.abs(humanoid.WalkSpeed - config.TRAVEL_SPEED) < 0.01, humanoid and humanoid.WalkSpeed)
 	end
@@ -297,7 +333,9 @@ local function main(args)
 			check("start: every reindeer loaded on the client is animated and asleep ones lie down (little of the world is loaded)", fine(deerSnap), deerSnap and (deerSnap.deerAnimated .. "/" .. deerSnap.deer .. " low " .. deerSnap.deerSleepingLow .. " of " .. tostring(deerSnap.deerAsleep)))
 			info(string.format("with little of the world loaded, %d of the %d sleeping reindeer are on the client at the workshop", deerSnap and deerSnap.deerAsleep or -1, levelCount))
 		else
-			check("start: all reindeer are animated on the client and asleep ones lie down", snap ~= nil and snap.deerAnimated == snap.deer and snap.deerSleepingLow >= levelCount, snap and (snap.deerAnimated .. "/" .. snap.deer .. " low " .. snap.deerSleepingLow))
+			-- (the territories are too big now for all seven sleeping reindeer to be on a device at the start line)
+			check("start: every reindeer on the client is animated and the sleeping ones lie down (Comet's among them)", snap ~= nil and snap.deerAnimated == snap.deer and snap.deerSleepingLow == snap.deerAsleep and snap.deerAsleep >= 1, snap and (snap.deerAnimated .. "/" .. snap.deer .. " low " .. snap.deerSleepingLow .. " of " .. tostring(snap.deerAsleep)))
+			info(string.format("at the start line %d of the %d sleeping reindeer are on the device", snap and snap.deerAsleep or -1, levelCount))
 		end
 		check("start: HUD standings list both racers", snap ~= nil and snap.standingsRows == 2, snap and snap.standingsRows)
 		check("start: no power buttons yet (nobody has a toy)", snap ~= nil and snap.powerButtons == "" and (snap.powersAttr or "") == "", snap and snap.powerButtons)
@@ -320,7 +358,7 @@ local function main(args)
 		threadDone = true
 	end)
 	check("travel: walking out of the village takes you into the first region (no gate, no teleport)", goToRegion(P1))
-	info(string.format("walking from the workshop into the first region took %.0f seconds", os.clock() - walkStarted))
+	info(string.format("walking from the start line into the first region took %.0f seconds", os.clock() - walkStarted))
 	waitFor(function()
 		return threadDone
 	end, 60)
@@ -392,6 +430,9 @@ local function main(args)
 	check("presents: the carrier visibly holds a present", W.Character ~= nil and W.Character:FindFirstChild("CarriedPresent") ~= nil)
 	local _, wHumanoid = rootOf(W)
 	check("presents: carrying slows you to the running speed", wHumanoid ~= nil and math.abs(wHumanoid.WalkSpeed - w.speed) < 0.01 and w.speed < config.TRAVEL_SPEED, wHumanoid and wHumanoid.WalkSpeed)
+	Driver.pressButton(W, "Open", true)
+	task.wait(0.3)
+	check("abuse: OPEN sent to the server while the present is still out in the territory is refused", Hooks.lastDenied[W] ~= nil and Hooks.lastDenied[W].reason == "NotSafeYet" and #w.toys == 0 and w.level == 1, Hooks.lastDenied[W] and Hooks.lastDenied[W].reason)
 	waitFor(function()
 		return deer1.mode ~= "sleep"
 	end, 3)
@@ -417,33 +458,23 @@ local function main(args)
 	local wPos = here(W)
 	check("escape: the player is in the village, where they crossed (nobody is teleported)", wPos ~= nil and hypot(wPos.x, wPos.z) < R + 1 and hypot(wPos.x, wPos.z) > R - 25, wPos and hypot(wPos.x, wPos.z))
 	check("reindeer: it chased the carrier (left its bed)", modesSeen.chase == true and movedFromHome > 3, movedFromHome)
-	task.wait(1)
-	check("escape: the present waits on the player's own toy chest; nothing is carried any more", partsVisible(world.bases[w.slot].secured.parts) and W.Character:FindFirstChild("CarriedPresent") == nil)
+	task.wait(0.8)
+	check("escape: the present stays in the player's hands - there is no chest to carry it to", W.Character ~= nil and W.Character:FindFirstChild("CarriedPresent") ~= nil and w.gift ~= nil and w.secured == true)
 	do
 		local snap = snapshot(W)
-		check("escape: the hint and the arrow now lead to the toy chest", snap ~= nil and snap.objectiveAttr == "OpenPresent" and snap.hasTarget == true and snap.marker == true, snap and snap.objectiveAttr)
+		check("escape: a big OPEN PRESENT button is on the screen and the hint says to press it", snap ~= nil and snap.objectiveAttr == "OpenPresent" and snap.openVisible == true and has(snap.openLabel, "OPEN PRESENT") and snap.safeAttr == true, snap and (tostring(snap.objectiveAttr) .. " / " .. tostring(snap.openLabel)))
 	end
 	local livesBefore = w.lives
-	task.wait(2)
+	task.wait(1.5)
 	check("escape: no catch is possible in the village", w.lives == livesBefore and w.gift ~= nil)
-	waitFor(function()
-		return deer1.mode == "sleep"
-	end, 45)
-	watching = false
-	check("reindeer: it walked home and went back to sleep", deer1.mode == "sleep" and modesSeen["return"] == true, deer1.mode)
-	check("reindeer: it never set foot in the village", nearestTree >= R, nearestTree)
 
 	-- 8. Opening rules -----------------------------------------------------------------------------
-	-- pressed by the real client first (Roblox itself may swallow a far-away
-	-- press), then the same request forged straight at the server handler
-	press(W, { kind = "Chest", slot = l.slot })
-	local forgedOk, forgedWhy = actions.open(W, l.slot)
-	task.wait(0.6)
-	check("abuse: opening at another player's Toy Chest is refused", forgedOk == false and forgedWhy == "NotYourBase" and w.gift ~= nil and w.secured and w.level == 1 and #w.toys == 0, forgedWhy)
-	press(L, { kind = "Chest", slot = w.slot })
-	forgedOk, forgedWhy = actions.open(L, w.slot)
-	task.wait(0.6)
-	check("abuse: another player cannot open my present at my chest", forgedOk == false and w.gift ~= nil and w.level == 1 and l.level == 1 and #l.toys == 0, forgedWhy)
+	-- somebody else asks: through the game's own remote first, as a cheating
+	-- client would, then the same request straight at the server handler
+	Driver.pressButton(L, "Open", true)
+	task.wait(0.3)
+	local forgedOk, forgedWhy = actions.open(L)
+	check("abuse: nobody can open somebody else's present: OPEN from a player with empty hands is refused", forgedOk == false and forgedWhy == "NoPresent" and Hooks.lastDenied[L] ~= nil and Hooks.lastDenied[L].action == "Open" and w.gift ~= nil and w.secured and w.level == 1 and l.level == 1 and #l.toys == 0 and #w.toys == 0, forgedWhy)
 	local lPos = here(L)
 	local farIndex, farFromL = nil, 0
 	for index, gift in ipairs(core.gifts[1]) do
@@ -471,7 +502,7 @@ local function main(args)
 	end
 	forgedOk, forgedWhy = actions.grab(L, 1, hiddenIndex)
 	check("abuse: a forged grab for a present that is not out is refused", forgedOk == false and l.gift == nil, forgedWhy)
-	check("open: opening at your own Toy Chest works", openPresent(W))
+	check("open: pressing OPEN PRESENT opens it, right where the player stands in the safe zone", (openPresent(W)))
 	check("open: exactly one level unlocked and one toy awarded", w.level == 2 and w.completed == 1 and #w.toys == 1, w.level)
 	task.wait(0.5)
 	check("open: the toy is displayed on the workshop shelf", #world.bases[w.slot].toys:GetChildren() == 1, #world.bases[w.slot].toys:GetChildren())
@@ -494,9 +525,24 @@ local function main(args)
 		check("open: the toy's power reaches the client, with a button for it if it is a button power", snap ~= nil and (snap.powersAttr or "") == table.concat(expected, ",") and snap.powerButtons == table.concat(buttons, ","), snap and (tostring(snap.powersAttr) .. " / " .. tostring(snap.powerButtons)))
 		info(string.format("the first toy was '%s' giving '%s'", tostring(w.toys[1]), table.concat(expected, ",")))
 	end
-	press(W, { kind = "Chest", slot = w.slot })
-	task.wait(0.6)
-	check("open: pressing the chest again gives nothing", w.level == 2 and #w.toys == 1)
+	Driver.pressButton(W, "Open", true)
+	task.wait(0.4)
+	check("open: asking again gives nothing (one present, one toy, one level)", w.level == 2 and #w.toys == 1 and w.completed == 1 and Hooks.lastDenied[W] ~= nil and Hooks.lastDenied[W].reason == "NoPresent", Hooks.lastDenied[W] and Hooks.lastDenied[W].reason)
+	do
+		local first = nil
+		for _, name in ipairs(config.FIRST_TOY_POWERS) do
+			if core:powerLevel(w, name) > 0 then
+				first = name
+			end
+		end
+		check("open: the first toy of the race has a button power (Zoom or Dash), whatever the luck", first ~= nil, W:GetAttribute("RRPowers"))
+	end
+	waitFor(function()
+		return deer1.mode == "sleep"
+	end, 60)
+	watching = false
+	check("reindeer: it walked home and went back to sleep", deer1.mode == "sleep" and modesSeen["return"] == true, deer1.mode)
+	check("reindeer: it never set foot in the village", nearestTree >= R, nearestTree)
 	waitFor(function()
 		return outCount(1) == perRegion
 	end, config.GIFT_RETURN_SECONDS + 3)
@@ -510,11 +556,13 @@ local function main(args)
 		while w.level <= levelCount and core.phase == "Racing" and w.completed < levelCount do
 			local levelBefore = w.level
 			local isLast = levelBefore == levelCount
-			local ok, detail = playLevel(W, "green", isLast and function()
+			if isLast then
+				-- (the last level waits until the other player's part of the test is over)
 				waitFor(function()
 					return loserDone
-				end, 300)
-			end or nil)
+				end, 420)
+			end
+			local ok, detail = playLevel(W, "green")
 			if not ok then
 				winnerReport.failed = string.format("level %d: %s", levelBefore, tostring(detail))
 				break
@@ -528,7 +576,35 @@ local function main(args)
 	end)
 
 	-- 10. The other player: finish level 1, use a power, then get caught three times ---------------------
-	check("level: the second player can complete level 1 too", (playLevel(L, "green")))
+	do
+		local home = false
+		for _ = 1, 5 do
+			if l.timeoutUntil > 0 then
+				waitFor(function()
+					return l.timeoutUntil == 0
+				end, config.TIMEOUT_SECONDS + 3)
+			end
+			settled(L)
+			if not l.inArena then
+				goToRegion(L)
+			end
+			local index = pickGift(L, "green")
+			if index and fetchGift(L, index) and runHome(L) then
+				home = true
+				break
+			end
+		end
+		check("level: the second player can bring a present home too", home and l.secured == true)
+		-- and then presses nothing at all
+		local safeAt = os.clock()
+		task.wait(1)
+		local hint = (snapshot(L) or {}).openHint
+		waitFor(function()
+			return l.completed == 1
+		end, config.AUTO_OPEN_SECONDS + 5)
+		local took = os.clock() - safeAt
+		check(string.format("open: a safe present that nobody presses OPEN for opens by itself after %d seconds (%.0f), and the button says so", config.AUTO_OPEN_SECONDS, took), l.completed == 1 and took > config.AUTO_OPEN_SECONDS - 3 and took < config.AUTO_OPEN_SECONDS + 4 and has(hint, "opens by itself"), tostring(hint))
+	end
 	check("level: the second player is on level 2 with one toy", l.level == 2 and #l.toys == 1, l.level)
 
 	-- a power button, pressed on the real client through the game's own remote
@@ -545,7 +621,7 @@ local function main(args)
 		local before = humanoid and humanoid.WalkSpeed or 0
 		local reply = pressPower(L, "Zoom")
 		local during = humanoid and humanoid.WalkSpeed or 0
-		check("power: pressing Zoom on the client speeds the real character up, and the button rests", reply.sent == true and during > before + 3 and reply.resting == true, string.format("%.1f -> %.1f", before, during))
+		check("power: pressing Zoom on the client speeds the real character up, and the button shows it (lit, then resting)", reply.sent == true and during > before + 3 and reply.before == "ready" and (reply.state == "active" or reply.state == "resting"), string.format("%.1f -> %.1f, button %s -> %s", before, during, tostring(reply.before), tostring(reply.state)))
 		local usedBefore = l.cooldowns.Zoom
 		pressPower(L, "Zoom")
 		local denied = Hooks.lastDenied[L]
@@ -630,7 +706,7 @@ local function main(args)
 	end, 10)
 	task.wait(0.5)
 	lPos = here(L)
-	check("reset: the player respawns at their own workshop, not out in the region", lPos ~= nil and flat(lPos, layout.bases[l.slot].home) < 8 and l.inArena == false, lPos and flat(lPos, layout.bases[l.slot].home))
+	check("reset: the player comes back at the edge of the village by their region (in the safe zone), not out in the region", lPos ~= nil and flat(lPos, camp) < 8 and l.inArena == false, lPos and flat(lPos, camp))
 	_, lHumanoid = rootOf(L)
 	check("timeout: the player cannot move (even after respawning)", lHumanoid ~= nil and lHumanoid.WalkSpeed == 0 and l.timeoutUntil > 0, lHumanoid and lHumanoid.WalkSpeed)
 	forgedOk, forgedWhy = actions.grab(L, 2, pickGift(L, "green"))
@@ -654,7 +730,7 @@ local function main(args)
 	-- 11. Finish the race ----------------------------------------------------------------------------
 	waitFor(function()
 		return winnerFinished
-	end, 480)
+	end, 900)
 	check("race: the leading player completed every level", winnerFinished and winnerReport.failed == nil and w.completed == levelCount, winnerReport.failed or w.completed)
 	local oneAtATime = true
 	local retries = 0
@@ -675,7 +751,8 @@ local function main(args)
 	end)
 	check("race: standings list the winner first and the other player's progress", #standings == 2 and standings[1].name == W.DisplayName and standings[2].completed == 1, #standings)
 	wPos = here(W)
-	check("race: the winner stands on the podium", wPos ~= nil and wPos.y > 5 and flat(wPos, layout.village.podium) < 6, wPos and wPos.y)
+	check("race: the winner stands on the podium", wPos ~= nil and wPos.y > layout.village.podium.y - 2.5 and flat(wPos, layout.village.podium) < 6, wPos and string.format("%.0f studs away, height %.1f", flat(wPos, layout.village.podium), wPos.y))
+	task.wait(2.4) -- (the winner on the podium first, then the results card)
 	for _, player in ipairs({ W, L }) do
 		local snap = snapshot(player)
 		check("race: " .. player.Name .. "'s screen shows the results exactly once", snap ~= nil and snap.notes.RaceOver == 1 and snap.modalTitle ~= nil and string.find(snap.modalTitle, "wins") ~= nil, snap and tostring(snap.modalTitle))
@@ -683,11 +760,30 @@ local function main(args)
 	forgedOk, forgedWhy = actions.grab(L, 2, 1)
 	check("race: nothing can be done during the results", forgedOk == false and l.gift == nil, forgedWhy)
 
-	-- 12. Rematch ------------------------------------------------------------------------------------------
+	-- 12. Back to headquarters, and the rematch -----------------------------------------------------------
 	waitFor(function()
-		return core.phase == "Racing" and core.roundId == 2
-	end, config.RESULTS_SECONDS + config.COUNTDOWN_SECONDS + 15)
-	check("rematch: a new race starts automatically", core.phase == "Racing" and core.roundId == 2, core.phase)
+		return core.phase == "Lobby"
+	end, config.RESULTS_SECONDS + 12)
+	check("results: afterwards everybody is back at headquarters, and the next race waits for READY TO RACE", core.phase == "Lobby" and core.roundId == 1 and not w.racing and not l.racing, core.phase)
+	settled(W)
+	settled(L)
+	task.wait(1.2)
+	do
+		local back = snapshot(L) or {}
+		local spot = here(L)
+		check("results: the READY TO RACE button is back, the power buttons are gone, and the player stands behind the start line", back.lobbyOpen == true and back.readyLabel == "READY TO RACE" and back.powerButtons == "" and spot ~= nil and spot.z > 36 and spot.z < layout.start.z, tostring(back.lobbyOpen) .. " / " .. tostring(back.readyLabel) .. " / " .. tostring(back.powerButtons))
+		local clean = true
+		for _, player in ipairs({ W, L }) do
+			local p = record(player)
+			if not (p.level == 1 and p.completed == 0 and #p.toys == 0 and next(p.powers) == nil and p.gift == nil and p.lives == 3) then
+				clean = false
+			end
+		end
+		check("results: nothing of the last race is kept: no level, toy, power or present", clean)
+		task.wait(4)
+		check("results: no race starts by itself while nobody has pressed the button", core.phase == "Lobby" and core.roundId == 1, core.phase)
+	end
+	check("rematch: both press READY TO RACE and a new race starts", Driver.startRace({ W, L }) and core.roundId == 2, core.phase)
 	settled(W)
 	settled(L)
 	task.wait(1)
@@ -702,7 +798,7 @@ local function main(args)
 	check("rematch: every round stat and every toy power is reset for both players (no carried-over advantage)", resetOk)
 	local shelvesEmpty, deerHome = true, true
 	for _, base in ipairs(world.bases) do
-		if #base.toys:GetChildren() > 0 or partsVisible(base.secured.parts) then
+		if #base.toys:GetChildren() > 0 then
 			shelvesEmpty = false
 		end
 	end
@@ -762,7 +858,7 @@ local function main(args)
 	check("leave: the departed player is removed from the race", core.players[L.UserId] == nil)
 	check("leave: their carried present is returned, not lost or duplicated", heldLevel ~= nil and core.gifts[heldLevel][heldIndex].owner == nil and partsVisible(world.regions[heldLevel].gifts[heldIndex].parts), heldLevel)
 	check("leave: the remaining player keeps playing (as practice)", core.phase == "Racing" and w.racing and core.practice == true, core.phase)
-	check("leave: the empty workshop is unclaimed again", world.bases[leaverSlot].sign.Text == "Workshop " .. leaverSlot, world.bases[leaverSlot].sign.Text)
+	check("leave: their trophy room is unclaimed again", world.bases[leaverSlot].sign.Text == "Trophy Room " .. leaverSlot, world.bases[leaverSlot].sign.Text)
 	check("leave: the remaining player can still play", goToRegion(W))
 
 	-- 15. Health -----------------------------------------------------------------------------------------------------
@@ -786,6 +882,12 @@ function PlaySession.run(args)
 		Driver.run(require(script.Parent:WaitForChild("HudSession")).main, args)
 	elseif scenario == "photo" then
 		Driver.run(require(script.Parent:WaitForChild("PhotoSession")).main, args)
+	elseif scenario == "slice" then
+		Driver.run(require(script.Parent:WaitForChild("SliceSession")).main, args)
+	elseif scenario == "review" then
+		Driver.run(require(script.Parent:WaitForChild("ReviewSession")).main, args)
+	elseif scenario == "powers" then
+		Driver.run(require(script.Parent:WaitForChild("PowerSession")).main, args)
 	elseif scenario == "rivals" then
 		Driver.run(require(script.Parent:WaitForChild("RivalSession")).rivals, args)
 	elseif scenario == "crowd" or scenario == "soak" then

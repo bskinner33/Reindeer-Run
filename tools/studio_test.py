@@ -5,6 +5,7 @@
     python tools/studio_test.py play    # real play session: 1 server + 2 clients
     python tools/studio_test.py levels  # balance probe: one bot plays every level
     python tools/studio_test.py balance # tuning table: pretend players with different bags of toys
+    python tools/studio_test.py slice   # the whole experience once through: headquarters, a present, its toy, the next reindeer
     python tools/studio_test.py rivals1 # one person and five AI racers: a whole race and the rematch
     python tools/studio_test.py rivals3 # three people, with AI racers making way and filling in
     python tools/studio_test.py rivals6 # six people: no AI racers until somebody leaves
@@ -170,39 +171,53 @@ class SimulatedDevice:
 
 # name -> (script in tools/studio/, default timeout in seconds, place file)
 SUITES = {
-    "unit": ("unit.luau", 2700, TEST_PLACE),
-    "play": ("play.luau", 1080, TEST_PLACE),
-    "levels": ("levels.luau", 1080, TEST_PLACE),
+    "unit": ("unit.luau", 3600, TEST_PLACE),
+    "play": ("play.luau", 1700, TEST_PLACE),
+    "levels": ("levels.luau", 1700, TEST_PLACE),
     "release": ("release.luau", 360, PLAY_PLACE),
-    "hud": ("hud.luau", 420, TEST_PLACE),
+    "hud": ("hud.luau", 640, TEST_PLACE),
     "crowd4": ("crowd4.luau", 1440, TEST_PLACE),
     "crowd3": ("crowd3.luau", 1440, TEST_PLACE),
     "soak": ("soak.luau", 960, TEST_PLACE),
-    "balance": ("balance.luau", 900, TEST_PLACE),
+    "balance": ("balance.luau", 2700, TEST_PLACE),
     "crowd6": ("crowd6.luau", 1680, TEST_PLACE),
     "soak6": ("soak6.luau", 1900, TEST_PLACE),
     # the AI racers in real sessions: one person and five of them (a whole race), three people
     # with AI racers making way and filling in, six people and none, and repeated races with both
+    # one person's first few minutes, step by step: headquarters, READY, a present, OPEN, the first magic toy
+    "slice": ("slice.luau", 900, TEST_PLACE),
+    "powers": ("powers.luau", 900, TEST_PLACE),
+    # the owner's Studio-only review tools (jump to any level, every magic toy): do they work,
+    # and are they on only where they should be
+    "review": ("review.luau", 900, TEST_PLACE),
     "rivals1": ("rivals1.luau", 2500, TEST_PLACE),
     "rivals3": ("rivals3.luau", 1900, TEST_PLACE),
     "rivals6": ("rivals6.luau", 1300, TEST_PLACE),
     "soakai": ("soakai.luau", 960, TEST_PLACE),
     # not a test: stages scenes for the pictures on the game's page (use with --shots --plain-avatars)
-    "photo": ("photo.luau", 780, TEST_PLACE),
+    "photo": ("photo.luau", 900, TEST_PLACE),
     # not a test: prints every region as a map made of letters, and the first difficulty table
-    "map": ("map.luau", 900, TEST_PLACE),
+    "map": ("map.luau", 1500, TEST_PLACE),
 }
-# `all` = the regression suites. The older sessions (play, hud, crowd, soak) run
-# with the AI racers switched off: they are the original game with people only.
-# The rivals suites and soakai run with them on. Not in `all`: the solo balance
+# `all` = the regression suites. `map` measures every place a present can be
+# (no trivial pickups, no impossible green ones) and `slice` walks one person
+# through their first minutes, from headquarters to the second reindeer. The
+# older sessions (play, crowd, soak) run with the AI racers switched off: they
+# are the game with people only. slice, hud, the rivals suites and soakai run
+# with them on. Not in `all`: the solo balance
 # probe (`levels`), the tuning table (`balance`), and the release-candidate runs
 # with a full server of six (`rivals6`, `crowd6`, and `soak6`: twelve races in a
 # row) - `rc` runs `all` plus those three.
-ALL = ["unit", "release", "play", "hud", "rivals1", "rivals3", "crowd4", "crowd3", "soak", "soakai"]
+ALL = ["unit", "map", "release", "slice", "powers", "play", "hud", "rivals1", "rivals3", "crowd4", "crowd3", "soak", "soakai"]
 RC = ALL + ["rivals6", "crowd6", "soak6"]
 
 
 def main() -> int:
+    # (the game's words have pictures in them that a Windows console cannot always print)
+    try:
+        sys.stdout.reconfigure(errors="replace")
+    except (AttributeError, ValueError):
+        pass
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("suite", choices=list(SUITES) + ["all", "rc"])
     parser.add_argument("--timeout", type=int, default=0, help="seconds (default depends on the suite)")
@@ -216,11 +231,60 @@ def main() -> int:
                         "(comma separated, e.g. iphone_7,ipad_air_5th_generation). Known ids: " + ", ".join(DEVICES))
     parser.add_argument("--only", default="", help="unit suite: run only the tests whose name contains this text, and no reports "
                         "(a quick partial run while working - never a substitute for the whole suite)")
-    parser.add_argument("--reports", default="", choices=["", "all", "balance", "rivals", "none"], help="unit suite: which of the tuning "
+    parser.add_argument("--reports", default="", choices=["", "all", "balance", "rivals", "placement", "none"], help="unit suite: which of the tuning "
                         "tables to print (default: all, or none with --only)")
+    parser.add_argument("--levels", default="", help="unit suite with --reports placement: measure these levels only (e.g. 6,7)")
     args = parser.parse_args()
     devices = [d.strip() for d in args.device.split(",") if d.strip()]
 
+    with OneAtATime():
+        return run_suites(args, devices)
+
+
+class OneAtATime:
+    """One suite at a time on this PC, and no build while one is running (the
+    suites read the files in build/). A second run waits here for the first."""
+
+    LOCK = BUILD / "suite.lock"
+
+    @staticmethod
+    def alive(pid: int) -> bool:
+        if os.name != "nt":
+            try:
+                os.kill(pid, 0)
+            except OSError:
+                return False
+            return True
+        out = subprocess.run(["tasklist", "/FI", f"PID eq {pid}", "/NH"], capture_output=True, text=True).stdout
+        return str(pid) in out
+
+    def __enter__(self):
+        BUILD.mkdir(exist_ok=True)
+        told = False
+        while True:
+            try:
+                handle = os.open(self.LOCK, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+                os.write(handle, str(os.getpid()).encode())
+                os.close(handle)
+                return self
+            except FileExistsError:
+                try:
+                    owner = int(self.LOCK.read_text().strip() or "0")
+                except (OSError, ValueError):
+                    owner = 0
+                if owner and not self.alive(owner):
+                    self.LOCK.unlink(missing_ok=True)
+                    continue
+                if not told:
+                    print(f"another suite is running (process {owner}); waiting for it ...", flush=True)
+                    told = True
+                time.sleep(10)
+
+    def __exit__(self, *_):
+        self.LOCK.unlink(missing_ok=True)
+
+
+def run_suites(args, devices) -> int:
     if not args.no_build:
         subprocess.check_call([sys.executable, str(ROOT / "tools" / "build_place.py")])
         subprocess.check_call([sys.executable, str(ROOT / "tools" / "build_place.py"), "--with-tests"]
@@ -238,6 +302,8 @@ def main() -> int:
                 # on a simulated device the device itself is the screen under test
                 extra = ", stateSeconds = 6" if args.shots else ""
                 text = text.replace("realOnly = false", "realOnly = true" + extra)
+            if name == "unit" and args.levels:
+                text = text.replace("local LEVELS = nil", "local LEVELS = { %s }" % ", ".join(str(int(x)) for x in args.levels.split(",")), 1)
             if name == "unit" and (args.only or args.reports):
                 if args.only:
                     text = text.replace("local ONLY = nil", "local ONLY = " + json.dumps(args.only), 1)

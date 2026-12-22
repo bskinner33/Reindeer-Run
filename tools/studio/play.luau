@@ -6,12 +6,10 @@ local StudioTestService = game:GetService("StudioTestService")
 local args = {
 	reindeerRunTest = true,
 	players = 2,
-	maxSeconds = 900,
-	menu = true, -- arrive the way a real player does: at the main menu
+	maxSeconds = 1500,
 	config = { RIVALS_ENABLED = false,
-		COUNTDOWN_SECONDS = 10,
 		CHALLENGER_COUNTDOWN_SECONDS = 4,
-		RESULTS_SECONDS = 6,
+		RESULTS_SECONDS = 10,
 		STUDIO_SELF_TEST = false,
 	},
 }

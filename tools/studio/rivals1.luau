@@ -10,7 +10,7 @@ local args = {
 	maxSeconds = 2300,
 	raceSeconds = 1500,
 	holdAt = 3,
-	config = { COUNTDOWN_SECONDS = 20, CHALLENGER_COUNTDOWN_SECONDS = 4, RESULTS_SECONDS = 14, STUDIO_SELF_TEST = false },
+	config = { CHALLENGER_COUNTDOWN_SECONDS = 4, RESULTS_SECONDS = 14, STUDIO_SELF_TEST = false },
 }
 local ok, result = pcall(function()
 	return StudioTestService:ExecuteMultiplayerTestAsync(args.players, args)

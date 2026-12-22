@@ -9,8 +9,7 @@ local args = {
 	maxSeconds = 1700,
 	rounds = 12,
 	roundSeconds = 75,
-	laterCountdown = 6,
-	config = { RIVALS_ENABLED = false, COUNTDOWN_SECONDS = 30, CHALLENGER_COUNTDOWN_SECONDS = 4, RESULTS_SECONDS = 14, STUDIO_SELF_TEST = false },
+	config = { RIVALS_ENABLED = false, CHALLENGER_COUNTDOWN_SECONDS = 4, RESULTS_SECONDS = 14, STUDIO_SELF_TEST = false },
 }
 local ok, result = pcall(function()
 	return StudioTestService:ExecuteMultiplayerTestAsync(args.players, args)

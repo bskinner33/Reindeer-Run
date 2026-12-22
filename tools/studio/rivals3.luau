@@ -9,7 +9,7 @@ local args = {
 	scenario = "rivals",
 	maxSeconds = 1700,
 	carrySeconds = 300,
-	config = { COUNTDOWN_SECONDS = 30, CHALLENGER_COUNTDOWN_SECONDS = 4, RESULTS_SECONDS = 14, RIVAL_REFILL_SECONDS = 8, STUDIO_SELF_TEST = false },
+	config = { CHALLENGER_COUNTDOWN_SECONDS = 4, RESULTS_SECONDS = 14, RIVAL_REFILL_SECONDS = 8, STUDIO_SELF_TEST = false },
 }
 local ok, result = pcall(function()
 	return StudioTestService:ExecuteMultiplayerTestAsync(args.players, args)

@@ -3,7 +3,7 @@
 
 	Started by `python tools/studio_test.py photo --shots --plain-avatars`. Not a
 	test: it stages moments of the real game with four test clients (and the two
-	AI racers that fill the other workshops) and holds
+	AI racers that fill the other places on the start line) and holds
 	each one long enough for tools/window_shots.py to photograph every client
 	window. Each client is given a different camera, some with the screen display
 	hidden and some with the game's title laid over the view.
@@ -13,7 +13,7 @@
 	  * Comet is made as fast as a carrier for the chase picture, so that she is
 	    in the frame; in the game she is slower
 	  * one puppet is moved to the last level to show the winner's fireworks
-	  * the AI racers are kept waiting at their workshops while the scenes with
+	  * the AI racers are kept waiting at the start line while the scenes with
 	    Comet are set up, then let go and photographed playing by themselves
 	Everything in view is drawn by the game itself.
 
@@ -114,22 +114,48 @@ function PhotoSession.main(args)
 	local PLAIN = { hud = false, tags = false, logo = false }
 	local PLAY = { cam = "free", hud = true, tags = true, logo = false }
 
-	-- 1. The menu over the village, during the countdown -------------------------------------------
-	ask(players[1], "panel", { name = "menu" })
-	scene("menu and village", {
-		with(PLAY, {}),
-		with(PLAIN, { cam = "fixed", eye = v(78, 52, 104), target = v(0, 10, 0), fov = 50 }),
-		with(PLAIN, { cam = "fixed", eye = v(30, 10, 40), target = v(0, 16, 0), fov = 55 }),
-		with(PLAIN, { cam = "fixed", eye = v(78, 52, 104), target = v(0, 10, 0), fov = 50, logo = { place = "top" } }),
-	})
-	ask(players[1], "panel", { name = "play" })
+	-- 1. Santa's Race Headquarters ------------------------------------------------------------------
 	waitFor(function()
-		return core.phase == "Racing"
-	end, config.COUNTDOWN_SECONDS + 30)
+		return core.phase == "Lobby" and record(players[1]) ~= nil
+	end, 30)
 	for _, player in ipairs(players) do
 		settled(player)
 	end
-	-- (staged: the AI racers wait at their workshops until the scenes with Comet are done,
+	local lineZ = layout.start.z
+	scene("headquarters: the READY TO RACE button, and the village", {
+		with(PLAY, {}),
+		with(PLAIN, { cam = "fixed", eye = v(96, 60, 128), target = v(0, 10, 20), fov = 50 }),
+		with(PLAIN, { cam = "fixed", eye = v(26, 12, lineZ - 36), target = v(0, 7, lineZ + 4), fov = 55 }),
+		with(PLAIN, { cam = "fixed", eye = v(96, 60, 128), target = v(0, 10, 20), fov = 50, logo = { place = "top" } }),
+	})
+	-- three of the four press READY TO RACE and stand on the start line with the AI racers;
+	-- the first player's screen still shows the button, and the countdown
+	for i = 2, #players do
+		task.spawn(Driver.getReady, players[i])
+	end
+	waitFor(function()
+		return core.phase == "Countdown"
+	end, 8)
+	task.wait(1.5)
+	scene("headquarters: racers gathering on the start line", {
+		with(PLAY, {}),
+		with(PLAIN, { cam = "fixed", eye = v(-20, 8, lineZ + 22), target = v(2, 5, lineZ - 4), fov = 55 }),
+		with(PLAIN, { cam = "fixed", eye = v(24, 14, lineZ - 30), target = v(0, 7, lineZ + 6), fov = 50 }),
+		with(PLAIN, { cam = "fixed", eye = v(22, 9, lineZ + 20), target = v(-2, 5, lineZ - 4), fov = 55, logo = { place = "top" } }),
+	}, math.min(hold, 7))
+	-- the last one presses too: 3, 2, 1 on the start line
+	Driver.getReady(players[1])
+	waitFor(function()
+		return core.phase == "Racing" or (core.phase == "Countdown" and core.deadline - Driver.Hooks.now() < 3.2)
+	end, config.LOBBY_WAIT_SECONDS + 5)
+	info(string.format("SCENE the countdown on the start line from %d (wall clock), %.0fs into the session", os.time(), os.clock() - started))
+	waitFor(function()
+		return core.phase == "Racing"
+	end, config.LOBBY_WAIT_SECONDS + 30)
+	for _, player in ipairs(players) do
+		settled(player)
+	end
+	-- (staged: the AI racers wait at the start line until the scenes with Comet are done,
 	-- so that she is still asleep when the star of the pictures creeps up on her)
 	local rivals = Driver.Hooks.rivals
 	local function holdRivals(waiting)
@@ -267,20 +293,20 @@ function PhotoSession.main(args)
 		end
 	end
 
-	-- 5. Opening the present ----------------------------------------------------------------------------
-	local base = layout.bases[p.slot]
-	local outward = math.sqrt(base.chest.x ^ 2 + base.chest.z ^ 2)
-	local ox, oz = base.chest.x / outward, base.chest.z / outward
+	-- 5. Opening the present, right where the racer stands in the safe zone ---------------------------------
 	for i, player in ipairs(players) do
 		local setup = ({
 			with(PLAY, {}),
-			with(PLAIN, { cam = "fixed", eye = v(base.chest.x + ox * 16 - oz * 8, 8, base.chest.z + oz * 16 + ox * 8), target = v(base.chest.x, 3, base.chest.z), fov = 50 }),
-			with(PLAIN, { cam = "fixed", eye = v(base.chest.x - ox * 18 + oz * 6, 10, base.chest.z - oz * 18 - ox * 6), target = v(base.chest.x, 3, base.chest.z), fov = 50 }),
+			with(PLAIN, { cam = "chase", who = P.UserId, back = 11, side = 6, up = 4, lean = 0.1 }),
+			with(PLAIN, { cam = "chase", who = P.UserId, back = -12, side = 5, up = 5, lean = 0 }),
 			with(PLAY, {}),
 		})[i]
 		task.spawn(ask, player, "photo", setup, 5)
 	end
 	if p.gift and p.secured then
+		settled(P)
+		info(string.format("SCENE safe with the present: the OPEN PRESENT button, from %d (wall clock), %.0fs into the session", os.time(), os.clock() - started))
+		task.wait(math.min(hold, 5))
 		local opened = openPresent(P)
 		info(string.format("SCENE opening the present from %d (wall clock), %.0fs into the session; opened %s", os.time(), os.clock() - started, tostring(opened)))
 		task.wait(hold)
@@ -325,7 +351,7 @@ function PhotoSession.main(args)
 			end
 			return false
 		end, 30)
-		follow(7, "an AI racer back at its workshop")
+		follow(7, "an AI racer safe with its present")
 		for _, player in ipairs(players) do
 			task.spawn(ask, player, "photo", with(PLAY, {}), 5)
 		end
@@ -348,8 +374,8 @@ function PhotoSession.main(args)
 		for i, player in ipairs(players) do
 			local setup = ({
 				with(PLAY, {}),
-				with(PLAIN, { cam = "fixed", eye = v(78, 40, 104), target = v(0, 34, 0), fov = 55 }),
-				with(PLAIN, { cam = "fixed", eye = v(-46, 12, 62), target = v(0, 30, 0), fov = 60, logo = { place = "bottomleft", width = 0.42 } }),
+				with(PLAIN, { cam = "fixed", eye = v(96, 46, 128), target = v(0, 34, 0), fov = 55 }),
+				with(PLAIN, { cam = "fixed", eye = v(layout.village.podium.x - 22, 9, layout.village.podium.z + 15), target = v(layout.village.podium.x, 8, layout.village.podium.z), fov = 55, logo = { place = "bottomleft", width = 0.42 } }),
 				with(PLAY, {}),
 			})[i]
 			task.spawn(ask, player, "photo", setup, 5)
@@ -363,7 +389,7 @@ function PhotoSession.main(args)
 	scene("title cards", {
 		with(PLAIN, { logo = { place = "center", backdrop = true, width = 0.8 } }),
 		with(PLAIN, { logo = { place = "center", backdrop = true, width = 0.5, stacked = true } }),
-		with(PLAIN, { cam = "fixed", eye = v(78, 52, 104), target = v(0, 10, 0), fov = 50, logo = { place = "center", width = 0.7 } }),
+		with(PLAIN, { cam = "fixed", eye = v(96, 60, 128), target = v(0, 10, 20), fov = 50, logo = { place = "center", width = 0.7 } }),
 		with(PLAIN, { logo = { place = "center", backdrop = true, width = 0.8, tagline = false } }),
 	}, 14)
 	check("the photo session ran to the end", true)

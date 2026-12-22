@@ -5,10 +5,12 @@
 	test session with three or four clients. Runs on the server and plays every
 	connected player like a puppet (see Tests/Driver).
 
-	crowd : everyone walks out to the first region together, several players
-	        press the same present at the same moment, two leaders open their last present at
-	        the same moment, a player leaves while carrying a present, another
-	        leaves between races, and the rematch starts clean.
+	crowd : all but one press READY TO RACE and the race starts without the
+	        last, who then joins it; everyone walks out to the first region
+	        together, several players press the same present at the same moment,
+	        two leaders press OPEN PRESENT on their last present at the same
+	        moment, a player leaves while carrying a present, another leaves
+	        between races, and the rematch starts clean.
 	soak  : several races in a row (ended by the race time limit, with catches,
 	        time-outs and resets in every one), measuring instances, memory and
 	        frame rate after each, then a race nobody plays (restart for idleness).
@@ -137,12 +139,63 @@ local function gather(args)
 		allReady = allReady and Driver.ready[player] == true
 	end
 	check("session: every client's test agent is connected", allReady)
-	check("lobby: the countdown waits while players gather", core.phase == "Countdown", core.phase)
 	waitFor(function()
-		return core.phase == "Racing"
-	end, config.COUNTDOWN_SECONDS + 30)
-	-- later countdowns in this test can be short
-	config.COUNTDOWN_SECONDS = args.laterCountdown or 8
+		for _, player in ipairs(players) do
+			if not (record(player) and rootOf(player)) then
+				return false
+			end
+		end
+		return true
+	end, 20)
+	for _, player in ipairs(players) do
+		settled(player)
+	end
+	check("headquarters: everybody is here and nobody has pressed READY TO RACE - no race, no countdown", core.phase == "Lobby" and core.roundId == 0, core.phase)
+	if args.scenario == "crowd" and #players >= 3 then
+		-- Not everybody has to be ready: all but one press the button.
+		local early, late = {}, players[#players]
+		for i = 1, #players - 1 do
+			early[i] = players[i]
+		end
+		local pressedAt = os.clock()
+		forAll(early, function(player)
+			return Driver.getReady(player)
+		end, 15)
+		local lined = true
+		for _, player in ipairs(early) do
+			lined = lined and record(player).pad ~= nil
+		end
+		local lp = record(late)
+		check(string.format("ready: %d of %d press READY TO RACE - the countdown runs for them, and the one who has not pressed is left where they are", #early, #players), core.phase == "Countdown" and lined and lp.pad == nil and not core:_wants(lp), core.phase)
+		waitFor(function()
+			return core.phase == "Racing"
+		end, config.LOBBY_WAIT_SECONDS + 10)
+		local took = os.clock() - pressedAt
+		local racers = 0
+		for _, q in pairs(core.players) do
+			if q.racing then
+				racers = racers + 1
+			end
+		end
+		check(string.format("start: the race does not wait for everybody - it starts after %.0f seconds with the %d who are ready", took, #early), core.phase == "Racing" and core.roundId == 1 and racers == #early and not lp.racing and took > config.LOBBY_WAIT_SECONDS - 4 and took < config.LOBBY_WAIT_SECONDS + 8, string.format("%s, %d racers, %.0fs", core.phase, racers, took))
+		for _, player in ipairs(early) do
+			settled(player)
+		end
+		task.wait(1.5)
+		-- the one who was not ready joins the race that is running
+		local snap = snapshot(late) or {}
+		check("late: the player who was not ready is still at headquarters, and their screen offers JOIN THE RACE", snap.lobbyOpen == true and type(snap.readyLabel) == "string" and string.find(snap.readyLabel, "JOIN", 1, true) ~= nil, tostring(snap.readyLabel))
+		local reply = Driver.pressButton(late, "Ready")
+		waitFor(function()
+			return lp.racing
+		end, 4)
+		settled(late)
+		task.wait(0.5)
+		local at = here(late)
+		check("late: one press and they are in the same race, at level one, on a place of their own on the start line", reply.visible == true and lp.racing == true and core.roundId == 1 and core.phase == "Racing" and lp.level == 1 and lp.slot ~= nil and at ~= nil and flat(at, layout.start.pads[lp.slot]) < 6, at and lp.slot and flat(at, layout.start.pads[lp.slot]))
+	else
+		Driver.startRace(players, config.LOBBY_WAIT_SECONDS + 15)
+	end
 	for _, player in ipairs(players) do
 		settled(player)
 	end
@@ -168,13 +221,13 @@ local function roundIsFresh(players)
 				table.insert(problems, player.Name .. " walk speed " .. tostring(humanoid and humanoid.WalkSpeed))
 			end
 			if p.slot == nil or slots[p.slot] then
-				table.insert(problems, player.Name .. " shares workshop " .. tostring(p.slot))
+				table.insert(problems, player.Name .. " shares place " .. tostring(p.slot))
 			else
 				slots[p.slot] = true
 			end
 			local position = here(player)
-			if p.slot and (not position or flat(position, layout.bases[p.slot].home) > 8) then
-				table.insert(problems, player.Name .. " is not standing at their own workshop")
+			if p.slot and (not position or flat(position, layout.start.pads[p.slot]) > 8) then
+				table.insert(problems, player.Name .. " is not standing on their own place on the start line")
 			end
 		end
 	end
@@ -186,9 +239,6 @@ local function worldIsFresh()
 	for slot, base in ipairs(world.bases) do
 		if #base.toys:GetChildren() > 0 then
 			table.insert(problems, "toys left on shelf " .. slot)
-		end
-		if partsVisible(base.secured.parts) then
-			table.insert(problems, "a present left on chest " .. slot)
 		end
 	end
 	local wanted = 0
@@ -256,7 +306,7 @@ function CrowdSession.crowd(args)
 
 	-- 1. Start ---------------------------------------------------------------------------------
 	local fresh, why = roundIsFresh(players)
-	check(string.format("start: all %d players race, each at their own workshop, with equal stats", count), fresh and core.phase == "Racing" and core.practice == false, why)
+	check(string.format("start: all %d players race, each from their own place on the start line, with equal stats", count), fresh and core.phase == "Racing" and core.practice == false, why)
 	do
 		local snap = snapshot(players[count])
 		check(string.format("start: the standings on screen list all %d racers", count), snap ~= nil and snap.standingsRows == count, snap and snap.standingsRows)
@@ -358,7 +408,7 @@ function CrowdSession.crowd(args)
 	end
 	check("presents: two carriers in one region - each either escaped with their present or lost it and one life", carriersOk, table.concat(carrierNotes, ", "))
 	info(table.concat(carrierNotes, ", "))
-	-- both open at their own chests at the same moment
+	-- both press OPEN PRESENT at the same moment, each where they stand in the safe zone
 	local openers = {}
 	for _, player in ipairs({ first, second }) do
 		if player and record(player).gift and record(player).secured then
@@ -368,12 +418,18 @@ function CrowdSession.crowd(args)
 	if #openers > 0 then
 		forAll(openers, function(player)
 			settled(player)
-			local base = layout.bases[record(player).slot]
-			return walkTo(player, { x = base.chest.x, z = base.chest.z }, { level = record(player).level, radius = 6, timeout = 60 })
-		end, 70)
-		Driver.pressEach(openers, function(player)
-			return { kind = "Chest", slot = record(player).slot }
-		end)
+			return true
+		end, 20)
+		task.wait(1) -- (each screen learns ten times a second where its player is)
+		local buttons = 0
+		for _, player in ipairs(openers) do
+			local snap = snapshot(player) or {}
+			if snap.openVisible == true and type(snap.openLabel) == "string" and string.find(snap.openLabel, "OPEN PRESENT", 1, true) then
+				buttons = buttons + 1
+			end
+		end
+		check(string.format("open: %d player(s) with a safe present each have the OPEN PRESENT button on their own screen", #openers), buttons == #openers, buttons)
+		Driver.pressButtonTogether(openers, "Open")
 		waitFor(function()
 			for _, player in ipairs(openers) do
 				if record(player).completed < 1 then
@@ -395,7 +451,7 @@ function CrowdSession.crowd(args)
 				untouched = untouched and p.completed == 0 and p.level == 1 and #p.toys == 0
 			end
 		end
-		check(string.format("open: %d players open at their own chests at the same moment - each gets exactly one toy and one level", #openers), opensOk)
+		check(string.format("open: %d player(s) press OPEN PRESENT at the same moment - each gets exactly one toy and one level", #openers), opensOk)
 		check("open: nobody else gained anything from it", untouched)
 	end
 
@@ -466,7 +522,7 @@ function CrowdSession.crowd(args)
 	check("leave: the departed player is removed from the race", core.players[leaver.UserId] == nil)
 	check("leave: their present is back in its place, not lost and not duplicated", heldLevel ~= nil and core.gifts[heldLevel][heldIndex].owner == nil and partsVisible(world.regions[heldLevel].gifts[heldIndex].parts), heldLevel)
 	check("leave: the race carries on for the others as a real race", core.phase == "Racing" and core.practice == false and core.roundId == roundBefore, core.phase)
-	check("leave: the empty workshop is unclaimed again", world.bases[leaverSlot].sign.Text == "Workshop " .. leaverSlot, world.bases[leaverSlot].sign.Text)
+	check("leave: their trophy room is unclaimed again", world.bases[leaverSlot].sign.Text == "Trophy Room " .. leaverSlot, world.bases[leaverSlot].sign.Text)
 	local remaining = {}
 	for _, player in ipairs(players) do
 		if player ~= leaver then
@@ -496,18 +552,17 @@ function CrowdSession.crowd(args)
 	local leaders = { leaderA, leaderB }
 	forAll(leaders, function(player)
 		settled(player)
-		local base = layout.bases[record(player).slot]
-		return walkTo(player, { x = base.chest.x, z = base.chest.z }, { level = record(player).level, radius = 6, timeout = 60 })
-	end, 70)
-	Driver.pressEach(leaders, function(player)
-		return { kind = "Chest", slot = record(player).slot }
-	end)
+		return true
+	end, 20)
+	task.wait(1)
+	check("finish: both leaders stand in the safe zone with their last present, safe and unopened", a.safeNow == true and b.safeNow == true and a.gift ~= nil and b.gift ~= nil and core.phase == "Racing")
+	Driver.pressButtonTogether(leaders, "Open")
 	waitFor(function()
 		return core.phase == "Results"
 	end, 6)
 	task.wait(1.2)
 	local winners = (a.completed == levelCount and 1 or 0) + (b.completed == levelCount and 1 or 0)
-	check("finish: two players open their last present at the same moment - the race ends with exactly one winner", core.phase == "Results" and winners == 1 and (core.winnerId == leaderA.UserId or core.winnerId == leaderB.UserId) and core.endReason == "Won", string.format("phase %s, %d finished", tostring(core.phase), winners))
+	check("finish: two players press OPEN PRESENT on their last present at the same moment - the race ends with exactly one winner", core.phase == "Results" and winners == 1 and (core.winnerId == leaderA.UserId or core.winnerId == leaderB.UserId) and core.endReason == "Won", string.format("phase %s, %d finished", tostring(core.phase), winners))
 	local winner, runnerUp = leaderA, leaderB
 	if b.completed == levelCount then
 		winner, runnerUp = leaderB, leaderA
@@ -520,13 +575,14 @@ function CrowdSession.crowd(args)
 		standings = HttpService:JSONDecode(remotes:GetAttribute("Standings"))
 	end)
 	check("finish: the results list the winner first, then the runner-up, and not the player who left", #standings == #remaining and standings[1].name == winner.DisplayName and standings[2].name == runnerUp.DisplayName and remotes:GetAttribute("WinnerName") == winner.DisplayName, #standings)
+	task.wait(2.4) -- (the winner on the podium first, then the results card)
 	for _, player in ipairs(remaining) do
 		local snap = snapshot(player)
 		check("finish: " .. player.Name .. "'s screen shows the results exactly once", snap ~= nil and snap.notes.RaceOver == 1 and snap.modalTitle ~= nil and string.find(snap.modalTitle, "wins") ~= nil, snap and tostring(snap.modalTitle))
 	end
-	press(runnerUp, { kind = "Chest", slot = r.slot })
-	task.wait(0.5)
-	check("finish: pressing the chest again during the results changes nothing", r.completed == levelCount - 1 and core.winnerId == winner.UserId)
+	Driver.pressButton(runnerUp, "Open", true)
+	task.wait(0.3)
+	check("finish: OPEN sent to the server during the results changes nothing", r.completed == levelCount - 1 and #r.toys == levelCount - 1 and core.winnerId == winner.UserId and Hooks.lastDenied[runnerUp] ~= nil and Hooks.lastDenied[runnerUp].reason == "NotRacing", Hooks.lastDenied[runnerUp] and Hooks.lastDenied[runnerUp].reason)
 
 	-- 7. Somebody leaves between races, then the rematch -------------------------------------------------------
 	local stayers = {}
@@ -536,11 +592,13 @@ function CrowdSession.crowd(args)
 		extra:Kick("automated test: a player leaves during the results")
 		stayers = { leaderA, leaderB }
 	else
-		-- three players: the runner-up leaves during the countdown to the rematch
+		-- three players: back at headquarters the winner presses READY TO RACE,
+		-- and the runner-up leaves during the countdown to the rematch
 		waitFor(function()
-			return core.phase == "Countdown"
-		end, config.RESULTS_SECONDS + 5)
-		check("between races: the countdown to the rematch is running", core.phase == "Countdown", core.phase)
+			return core.phase == "Lobby"
+		end, config.RESULTS_SECONDS + 8)
+		Driver.getReady(winner)
+		check("between races: back at headquarters the winner is ready, and the countdown to the rematch is running", core.phase == "Countdown" and core.roundId == roundBefore, core.phase)
 		runnerUp:Kick("automated test: a player leaves during the countdown")
 		stayers = { winner }
 	end
@@ -550,9 +608,11 @@ function CrowdSession.crowd(args)
 	end, 15)
 	check("between races: the player who left is removed", core.players[gone.UserId] == nil)
 	waitFor(function()
-		return core.phase == "Racing" and core.roundId == roundBefore + 1
-	end, config.RESULTS_SECONDS + config.COUNTDOWN_SECONDS + 20)
-	check("rematch: a new race starts by itself", core.phase == "Racing" and core.roundId == roundBefore + 1, core.phase)
+		return core.phase == "Lobby" or core.phase == "Countdown"
+	end, config.RESULTS_SECONDS + 8)
+	check("between races: after the results everybody still here is back at headquarters", (core.phase == "Lobby" or core.phase == "Countdown") and core.roundId == roundBefore, core.phase)
+	Driver.startRace(stayers, config.LOBBY_WAIT_SECONDS + 15)
+	check("rematch: whoever is still here presses READY TO RACE and a new race starts", core.phase == "Racing" and core.roundId == roundBefore + 1, core.phase)
 	for _, player in ipairs(stayers) do
 		settled(player)
 	end
@@ -617,6 +677,8 @@ function CrowdSession.soak(args)
 	local roundSeconds = args.roundSeconds or 75
 	local health = Driver.startHealth()
 	local watch = startWatch()
+	-- after every race everybody is back at headquarters: each player presses READY TO RACE again, on their own screen
+	local stopReady = Driver.keepReady(players)
 
 	local fresh, why = roundIsFresh(players)
 	check(string.format("start: all %d players race", count), fresh and core.practice == false, why)
@@ -741,7 +803,7 @@ function CrowdSession.soak(args)
 		waitFor(function()
 			return puppetsDone
 		end, 9)
-		check(string.format("round %d: every test player stopped when the race ended", round), puppetsDone and (core.phase == "Results" or core.phase == "Countdown"), tostring(core.phase))
+		check(string.format("round %d: every test player stopped when the race ended", round), puppetsDone and (core.phase == "Results" or core.phase == "Lobby" or core.phase == "Countdown"), tostring(core.phase))
 		played = played + 1
 		table.insert(rates, { rate = (health.beats - beatsBefore) / math.max(0.001, health.time - timeBefore), slow = health.slow - slowBefore })
 	end
@@ -755,6 +817,7 @@ function CrowdSession.soak(args)
 		return core.phase == "Racing" and core.roundId == idleRound
 	end, 40)
 	check("idle: the next race starts", core.phase == "Racing" and core.roundId == idleRound, core.phase)
+	stopReady() -- from here nobody presses anything by themselves
 	for _, player in ipairs(players) do
 		settled(player)
 		stop(player)
@@ -831,27 +894,24 @@ function CrowdSession.soak(args)
 		return core.phase ~= "Racing" or core.roundId ~= idleRound
 	end, 25)
 	local quietFor = os.clock() - idleStart
-	check("idle: when nobody plays, the race is restarted after the set time (14 s in this test)", core.phase == "Countdown" and quietFor >= 9 and quietFor <= 20, string.format("phase %s after %.0fs", tostring(core.phase), quietFor))
+	check("idle: when nobody plays, the race is called off after the set time (14 s in this test) and everybody is back at headquarters", core.phase == "Lobby" and core.roundId == idleRound and quietFor >= 9 and quietFor <= 20, string.format("phase %s after %.0fs", tostring(core.phase), quietFor))
 	do
 		local snap = snapshot(players[1])
 		check("idle: players were warned first, then told about the restart", snap ~= nil and (snap.notes.IdleWarning or 0) == 1 and (snap.notes.IdleRestart or 0) == 1, snap and HttpService:JSONEncode(snap.notes))
 	end
-	waitFor(function()
-		return core.phase == "Racing" and core.roundId == idleRound + 1
-	end, 30)
-	for _, player in ipairs(players) do
-		settled(player)
-	end
+	task.wait(3)
+	check("idle: no new race starts until somebody presses READY TO RACE", core.phase == "Lobby" and core.roundId == idleRound, core.phase)
+	Driver.startRace(players, config.LOBBY_WAIT_SECONDS + 15)
 	task.wait(0.6)
 	fresh, why = roundIsFresh(players)
-	check("idle: everybody gets a fresh race afterwards", core.phase == "Racing" and core.roundId == idleRound + 1 and fresh, why)
+	check("idle: everybody gets a fresh race when they are ready again", core.phase == "Racing" and core.roundId == idleRound + 1 and fresh, why)
 	-- one player walking about is enough to keep a race alive
 	local walker = players[1]
-	local base = layout.bases[record(walker).slot]
+	local spotA, spotB = layout.lobbySpot(1), layout.lobbySpot(5)
 	local walkStart = os.clock()
 	while os.clock() - walkStart < 19 and core.roundId == idleRound + 1 and core.phase == "Racing" do
-		walkTo(walker, { x = base.home.x * 1.25, z = base.home.z * 1.25 }, { radius = 3, timeout = 6 })
-		walkTo(walker, { x = base.home.x, z = base.home.z }, { radius = 3, timeout = 6 })
+		walkTo(walker, { x = spotA.x, z = spotA.z }, { radius = 3, timeout = 6 })
+		walkTo(walker, { x = spotB.x, z = spotB.z }, { radius = 3, timeout = 6 })
 	end
 	check("idle: one player walking about keeps the race going past that time", core.phase == "Racing" and core.roundId == idleRound + 1 and os.clock() - walkStart >= 18, string.format("phase %s after %.0fs", tostring(core.phase), os.clock() - walkStart))
 

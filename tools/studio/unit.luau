@@ -4,6 +4,7 @@ local HttpService = game:GetService("HttpService")
 -- (tools/studio_test.py --only and --reports change the next two lines for a quick partial run)
 local ONLY = nil
 local REPORTS = "all"
+local LEVELS = nil -- (--levels: the placement report for these levels only)
 local tests = game:GetService("ServerScriptService"):WaitForChild("ReindeerRun"):WaitForChild("Tests")
 local clockStart = os.clock()
 local ok, summary = pcall(function()
@@ -22,6 +23,10 @@ if ONLY then
 end
 local clockTests = os.clock()
 local okBalance, balance = pcall(function()
+	if REPORTS == "placement" then
+		-- every place for a present, measured (seconds on the run, how near the reindeer came)
+		return (require(tests:WaitForChild("BotSim")).placement(LEVELS))
+	end
 	if REPORTS ~= "all" and REPORTS ~= "balance" then
 		return {}
 	end
