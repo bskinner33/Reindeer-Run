@@ -319,6 +319,12 @@ local function buildRegion(config, layout, index, level, count)
 			nav.walker[i] = nav.player[i]
 		end
 	end
+	-- A reindeer whose charge crosses crevasses and open water (Beacon) has a map of
+	-- its own for that: the reindeer's map without the flat walls.
+	local flies = level.charge ~= nil and level.charge.fly == true
+	if flies then
+		nav.flyer = table.clone(nav.deer)
+	end
 	local function mark(layer, minX, maxX, minZ, maxZ, test)
 		local ix0 = math.max(0, math.floor((minX - nav.minX) / cell))
 		local ix1 = math.min(nav.nx - 1, math.floor((maxX - nav.minX) / cell))
@@ -333,6 +339,9 @@ local function buildRegion(config, layout, index, level, count)
 		end
 	end
 	local pads = { deer = deerPad, player = playerPad, walker = playerPad }
+	if flies then
+		pads.flyer = deerPad
+	end
 	for _, o in ipairs(region.obstacles) do
 		for layerName, pad in pairs(pads) do
 			local reach = o.r + pad
@@ -345,7 +354,8 @@ local function buildRegion(config, layout, index, level, count)
 		local reachX = math.abs(rect.dx) * rect.hl + math.abs(rect.dz) * rect.ht
 		local reachZ = math.abs(rect.dz) * rect.hl + math.abs(rect.dx) * rect.ht
 		for layerName, pad in pairs(pads) do
-			if rect.solid or layerName ~= "player" then
+			local flownOver = layerName == "flyer" and (rect.kind == "crevasse" or rect.kind == "water")
+			if (rect.solid or layerName ~= "player") and not flownOver then
 				mark(nav[layerName], rect.x - reachX - pad, rect.x + reachX + pad, rect.z - reachZ - pad, rect.z + reachZ + pad, function(px, pz)
 					return rectDistance(rect, px, pz) < pad
 				end)

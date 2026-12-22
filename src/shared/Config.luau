@@ -410,13 +410,13 @@ Config.LEVELS = {
 		theme = "hollow",
 		depth = 374,
 		speed = 11.6,
-		gallop = 18,
+		gallop = 16,
 		lead = 0.5,
 		notice = 70,
 		hide = 2.5,
 		magic = 0.8,
 		-- (candidate 4: the territory is narrower, so he dashes from a little nearer and rests a little longer)
-		charge = { range = 23, windup = 0.9, speed = 38, duration = 1.25, recover = 1.7, cooldown = 7.2 },
+		charge = { range = 20, windup = 0.9, speed = 36, duration = 1.25, recover = 1.7, cooldown = 8.0 },
 	},
 	{
 		name = "Blitzen",
@@ -426,7 +426,7 @@ Config.LEVELS = {
 		theme = "lake",
 		depth = 386,
 		speed = 11.8,
-		gallop = 19,
+		gallop = 17,
 		lead = 0.6,
 		notice = 40,
 		hide = 5,
@@ -466,7 +466,8 @@ Config.LEVELS = {
 		--   charge Northern Lights Charge: only at somebody who carries the Star
 		--          Mark; aimed at where they stood when it began (`still`), announced
 		--          for `windup` seconds with a lane of light, and carried on `overshoot`
-		--          studs past that spot: step out of the lane.
+		--          studs past that spot: step out of the lane. With `fly` it crosses
+		--          crevasses and open water (rock, landmarks and the borders stop it).
 		name = "Beacon",
 		place = "Starlight Summit",
 		blurb = "The legendary ninth reindeer. Stay out of his light!",
@@ -474,15 +475,16 @@ Config.LEVELS = {
 		theme = "summit",
 		depth = 412,
 		speed = 12.0,
-		gallop = 20,
+		gallop = 22,
 		lead = 0.6,
+		cutoff = 0.35, -- (like Vixen, he heads for your way home, not for where you are)
 		notice = 50,
 		hide = 5,
-		yawn = 0.6,
+		yawn = 0.3,
 		magic = 0.5,
 		boss = true,
-		beam = { first = 3.5, cooldown = 8, near = 9, windup = 0.9, seconds = 2.3, arc = 1.7, half = 0.16, range = 80, searchArc = 2.8, mark = 7 },
-		charge = { range = 64, windup = 1.25, speed = 44, duration = 1.8, recover = 1.6, cooldown = 3.5, marked = true, still = true, overshoot = 40 },
+		beam = { first = 2, cooldown = 5, near = 9, windup = 0.9, seconds = 1.8, arc = 1.3, half = 0.22, range = 90, searchArc = 2.8, mark = 8 },
+		charge = { range = 64, windup = 1.05, speed = 48, duration = 1.7, recover = 1.6, cooldown = 3.0, marked = true, still = true, overshoot = 40, fly = true },
 	},
 }
 

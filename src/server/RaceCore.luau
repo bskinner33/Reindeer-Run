@@ -1912,14 +1912,22 @@ function RaceCore:_startCharge(level, deer, tx, tz, vx, vz, now, windup)
 	-- The dash stops a little past the spot it aimed at (so a dodged reindeer
 	-- ends up beside or behind the player), or at the first thing in its way.
 	local length = math.min(charge.speed * charge.duration, aimDist + (charge.overshoot or config.CHARGE_OVERSHOOT))
-	local free = 0
-	while free < length do
-		local probe = free + 1.5
-		if Nav.blocked(nav, "deer", deer.x + deer.dirX * probe, deer.z + deer.dirZ * probe) then
+	-- (a charge that flies - Beacon's - crosses crevasses and open water, and ends on
+	-- the last ground a reindeer can stand on)
+	local flying = charge.fly and nav.flyer ~= nil
+	local free, reach = 0, 0
+	while reach < length do
+		local probe = reach + 1.5
+		local x, z = deer.x + deer.dirX * probe, deer.z + deer.dirZ * probe
+		if Nav.blocked(nav, flying and "flyer" or "deer", x, z) then
 			break
 		end
-		free = probe
+		if not Nav.blocked(nav, "deer", x, z) then
+			free = probe
+		end
+		reach = probe
 	end
+	deer.fly = flying or nil
 	deer.laneLength = math.max(2, math.min(length, free))
 	deer.chargeLeft = deer.laneLength
 	deer.path = nil
@@ -2053,6 +2061,16 @@ function RaceCore:_stepDeer(level, now, dt)
 	if deer.dozeUntil then
 		if now < deer.dozeUntil then
 			if deer.mode ~= "doze" then
+				if deer.fly then
+					-- sung to sleep in mid-air: he comes down on the nearest ground
+					deer.fly = nil
+					if Nav.blocked(region.nav, "deer", deer.x, deer.z) then
+						local fx, fz = Nav.nearestFree(region.nav, "deer", deer.x, deer.z, 10)
+						if fx then
+							deer.x, deer.z = fx, fz
+						end
+					end
+				end
 				deer.mode = "doze"
 				deer.height = 0
 				deer.again, deer.second = false, false
@@ -2285,13 +2303,27 @@ function RaceCore:_stepDeer(level, now, dt)
 	elseif deer.mode == "charge" then
 		local stepLength = math.min(cfg.charge.speed * slow * dt, deer.chargeLeft or 0)
 		local nx, nz = deer.x + deer.dirX * stepLength, deer.z + deer.dirZ * stepLength
-		local blocked = Nav.blocked(region.nav, "deer", nx, nz)
+		local blocked = Nav.blocked(region.nav, deer.fly and "flyer" or "deer", nx, nz)
 		if not blocked then
 			deer.x, deer.z = nx, nz
+		end
+		if deer.fly then
+			-- over a crevasse he is in the air
+			deer.height = Nav.blocked(region.nav, "deer", deer.x, deer.z) and 3 or 0
 		end
 		deer.chargeLeft = (deer.chargeLeft or 0) - stepLength
 		deer.hx, deer.hz = deer.dirX, deer.dirZ
 		if blocked or deer.chargeLeft <= 0.01 or now >= deer.modeUntil then
+			if deer.fly then
+				-- (slowed by a snow flurry he may come down short of his mark: never in a crevasse)
+				deer.fly, deer.height = nil, 0
+				if Nav.blocked(region.nav, "deer", deer.x, deer.z) then
+					local fx, fz = Nav.nearestFree(region.nav, "deer", deer.x, deer.z, 10)
+					if fx then
+						deer.x, deer.z = fx, fz
+					end
+				end
+			end
 			deer.mode = "recover"
 			local again = cfg.charge.again
 			if again and not deer.second and known > 0 then
