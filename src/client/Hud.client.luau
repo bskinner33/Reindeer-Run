@@ -1756,6 +1756,8 @@ notifyEvent.OnClientEvent:Connect(function(kind, data)
 		showToast("You are back in the race!", GREEN, 2)
 	elseif kind == "PowerUsed" then
 		Sfx.power(data.power)
+		-- (a toy card that is still up is put away: the player has moved on, and the words belong in the middle)
+		hideReveal()
 		-- the button lights up at once (PowerBar); the words say what the power is doing
 		if bar:onPowerUsed(data) then
 			-- the first press of the first magic button: that is the lesson
