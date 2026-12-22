@@ -33,6 +33,7 @@ import json
 import os
 import subprocess
 import sys
+import tempfile
 import time
 from pathlib import Path
 
@@ -243,9 +244,11 @@ def main() -> int:
 
 class OneAtATime:
     """One suite at a time on this PC, and no build while one is running (the
-    suites read the files in build/). A second run waits here for the first."""
+    suites read the files in build/). A second run waits here for the first.
+    The lock is for the whole PC, not for one checkout: a second copy of the
+    repository (a git worktree) waits its turn for Studio like any other run."""
 
-    LOCK = BUILD / "suite.lock"
+    LOCK = Path(tempfile.gettempdir()) / "reindeer-run-suite.lock"
 
     @staticmethod
     def alive(pid: int) -> bool:
