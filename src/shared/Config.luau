@@ -110,7 +110,10 @@ Config.RIVAL_REPATH_SECONDS = 1.2 -- how often one may work out a new way round 
 --   patience   seconds of extra rest for every level they are ahead of the best person,
 --              beyond the difficulty's `lead` (kind to beginners; a handicap on the AI
 --              racer only: no person is made faster or given anything)
---   look       colours and hat of their figure (server/World/RivalModel)
+--   look       how their figure is dressed (server/World/RivalModel): `outfit` is one of
+--              skater / elf / racer / candy / puffer, `sign` is the one colour that is
+--              theirs (the edge of their name tag and of their race bib), the rest are
+--              the colours of the clothes. Looks only: nothing here changes how they play.
 Config.RIVAL_ROSTER = {
 	{
 		key = "Frost",
@@ -119,7 +122,7 @@ Config.RIVAL_ROSTER = {
 		pace = 0.94, reaction = 0.5, notice = 0.8, hesitation = 0.7, fumble = 0.6, rest = 8, ponder = 3, dawdle = 0.25, shortcuts = 0.55, hides = 0.2, magic = 0.7, reach = 90, whim = 40,
 		wants = { red = 40, gold = 70, deer = 40 },
 		patience = 5,
-		look = { coat = { 96, 170, 235 }, trim = { 240, 248, 255 }, hat = "bobble", skin = { 236, 200, 170 } },
+		look = { outfit = "skater", sign = { 88, 166, 236 }, coat = { 88, 166, 236 }, trim = { 240, 248, 255 }, legs = { 58, 78, 120 }, boots = { 226, 234, 244 }, hat = "bobble", skin = { 236, 200, 170 } },
 	},
 	{
 		key = "Jingle",
@@ -128,7 +131,7 @@ Config.RIVAL_ROSTER = {
 		pace = 0.86, reaction = 0.8, notice = 0.6, hesitation = 1.3, fumble = 1.0, rest = 12, ponder = 5, dawdle = 0.4, shortcuts = 0.2, hides = 0.8, magic = 0.4, reach = 15, whim = 25,
 		wants = { red = 400, gold = 600, deer = 150 },
 		patience = 6,
-		look = { coat = { 70, 170, 96 }, trim = { 250, 214, 80 }, hat = "elf", skin = { 244, 214, 190 } },
+		look = { outfit = "elf", sign = { 58, 178, 96 }, coat = { 58, 168, 92 }, trim = { 250, 214, 80 }, legs = { 190, 44, 54 }, boots = { 40, 104, 62 }, mitts = { 190, 44, 54 }, hat = "elf", skin = { 244, 214, 190 } },
 	},
 	{
 		key = "Blizzard",
@@ -137,7 +140,7 @@ Config.RIVAL_ROSTER = {
 		pace = 0.98, reaction = 0.45, notice = 0.75, hesitation = 0.35, fumble = 0.35, rest = 5, ponder = 1.5, dawdle = 0.1, shortcuts = 0.5, hides = 0, magic = 0.8, reach = 140, whim = 50,
 		wants = { red = -40, gold = -90, deer = -10 },
 		patience = 3,
-		look = { coat = { 214, 64, 69 }, trim = { 40, 44, 60 }, hat = "flaps", skin = { 214, 170, 140 } },
+		look = { outfit = "racer", sign = { 226, 66, 66 }, coat = { 206, 54, 60 }, trim = { 40, 44, 60 }, legs = { 36, 38, 50 }, boots = { 58, 60, 72 }, hat = "flaps", skin = { 214, 170, 140 } },
 	},
 	{
 		key = "Peppermint",
@@ -146,7 +149,7 @@ Config.RIVAL_ROSTER = {
 		pace = 0.92, reaction = 0.6, notice = 0.7, hesitation = 0.8, fumble = 0.6, rest = 8, ponder = 4, dawdle = 0.45, shortcuts = 0.8, hides = 0.5, magic = 0.6, reach = 70, whim = 200,
 		wants = { red = 10, gold = 30, deer = 20 },
 		patience = 5,
-		look = { coat = { 250, 250, 250 }, trim = { 220, 50, 70 }, hat = "stripe", skin = { 170, 120, 90 } },
+		look = { outfit = "candy", sign = { 244, 108, 160 }, coat = { 250, 250, 250 }, trim = { 236, 72, 124 }, legs = { 250, 250, 250 }, boots = { 236, 72, 124 }, hat = "stripe", skin = { 170, 120, 90 } },
 	},
 	{
 		key = "Snowball",
@@ -155,7 +158,7 @@ Config.RIVAL_ROSTER = {
 		pace = 0.98, reaction = 0.32, notice = 0.93, hesitation = 0.3, fumble = 0.3, rest = 6, ponder = 2, dawdle = 0.08, shortcuts = 0.95, hides = 0.4, magic = 0.95, reach = 50, whim = 20,
 		wants = { red = 80, gold = 140, deer = 80, plan = true },
 		patience = 4,
-		look = { coat = { 150, 110, 210 }, trim = { 255, 255, 255 }, hat = "earmuffs", skin = { 250, 224, 196 } },
+		look = { outfit = "puffer", sign = { 160, 116, 226 }, coat = { 150, 110, 210 }, trim = { 255, 255, 255 }, legs = { 88, 70, 140 }, boots = { 244, 246, 252 }, hat = "earmuffs", skin = { 250, 224, 196 } },
 	},
 }
 -- How good they are, for tuning after playing. Each line changes the habits above:
@@ -656,5 +659,45 @@ Config.BASE_COLORS = {
 	{ 240, 130, 60 }, -- gingerbread orange
 }
 Config.BASE_COLOR_NAMES = { "Red", "Green", "Blue", "Gold", "Purple", "Orange" }
+
+-- rc4 look: headquarters, the AI racers' figures and the name tags --------------------
+-- Looks only. Nothing in this block changes a rule, a speed, or who is in a race.
+-- The place is "Santa's Race Headquarters"; the club whose crest is on it is ours.
+Config.HQ_NAME = "Santa's Race Headquarters"
+Config.CLUB_NAME = "North Pole Racing Club"
+-- one palette for the arch, the signs, the podium, the start places and the bunting
+Config.CLUB_COLORS = {
+	red = { 170, 30, 44 }, -- deep red
+	green = { 22, 92, 60 }, -- evergreen
+	gold = { 248, 198, 76 },
+	snow = { 246, 248, 252 },
+	ink = { 24, 34, 58 }, -- writing on snow white
+}
+-- Where racers stand at headquarters (shared/Layout): studs between two places on the
+-- start line (it was 6, START_PAD_SPACING above, which is used when this is nil), and
+-- between two waiting places and their rows behind the line (they were 7 and 6).
+Config.HQ_PAD_SPACING = 7
+Config.HQ_LOBBY_SPACING = 8
+Config.HQ_LOBBY_ROW_SPACING = 8
+-- Name tags (client/NameTags). Sizes are for a screen 1080 pixels high and follow the
+-- screen's height down to TAG_SMALLEST_SCREEN of that, so a phone's tags are smaller.
+Config.TAG_NAME_PIXELS = 21 -- height of the letters of a name, close by
+Config.TAG_KIND_PIXELS = 13 -- height of the letters of "AI racer"
+Config.TAG_SMALLEST_SCREEN = 0.62
+Config.TAG_FULL_SIZE_STUDS = 40 -- full size up to here ...
+Config.TAG_SMALL_STUDS = 105 -- ... shrinking to TAG_SMALLEST by here ...
+Config.TAG_SMALLEST = 0.62
+Config.TAG_FADE_STUDS = 110 -- ... then fading, and gone at TAG_GONE_STUDS
+Config.TAG_GONE_STUDS = 150
+Config.TAG_ROWS = 3 -- how many rows a tag may be moved up when another is in its way
+-- the top of the screen belongs to the level dots: a tag is kept below this share of
+-- the screen's height (never fewer pixels than the second number), pushed down by at
+-- most its own height; a tag that would have to go further is not shown
+Config.TAG_TOP_BAND = 0.1
+Config.TAG_TOP_BAND_MIN_PIXELS = 56
+-- AI racers' figures (client/RivalAnimator): posed every frame within the first distance,
+-- every other frame up to the second, and beyond that a few times a second
+Config.RIVAL_ANIMATION_NEAR_STUDS = 110
+Config.RIVAL_ANIMATION_FAR_STUDS = 240
 
 return Config
