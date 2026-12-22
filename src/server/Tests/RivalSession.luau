@@ -352,6 +352,13 @@ local function checkLobby(players, wantedAi, headline)
 		end, 15)
 		info(string.format("lobby: the first player's screen showed the AI racers and their name tags %.1f seconds after the test began to look", os.clock() - waited))
 		check(string.format("lobby: a player sees all %d figures on their own screen, each with a name tag that says \"AI racer\"", wantedAi), snap ~= nil and snap.rivalsSeen == wantedAi and snap.rivalsTagged == wantedAi, snap and string.format("%d seen, %d tagged", snap.rivalsSeen, snap.rivalsTagged) or ("the device gave no picture of its screen: " .. tostring(why)))
+		-- rc4 look: told apart by outfit and colour, marked AI on chest and back, tags drawn whole
+		check(string.format("lobby: the %d figures wear %d different outfits in %d different colours, each colour is the edge of its name tag, and every one has \"AI\" on chest and back", wantedAi, wantedAi, wantedAi), snap ~= nil and snap.rivalOutfits == wantedAi and snap.rivalSigns == wantedAi and snap.rivalEdges == wantedAi and snap.rivalBibs == wantedAi, snap and string.format("%s outfits, %s colours, %s edges, %s with both bibs", tostring(snap.rivalOutfits), tostring(snap.rivalSigns), tostring(snap.rivalEdges), tostring(snap.rivalBibs)))
+		-- (a second look a moment later: in the frame a tag first appears its plate is not yet
+		-- fitted to its words, and what is measured then is not what is seen)
+		task.wait(1)
+		snap = snapshot(players[1]) or snap
+		check("lobby: no name tag covers another, none is cut short, none lies in the top of the screen, none shows through a wall", snap ~= nil and snap.tagsCovering == 0 and snap.tagsCut == 0 and snap.tagsInTop == 0 and snap.tagsThroughWalls == 0 and snap.tagsUnseen == 0, snap and string.format("%s drawn: %s covering, %s cut, %s in the top, %s through walls, %s of racers out of sight", tostring(snap.tagsDrawn), tostring(snap.tagsCovering), tostring(snap.tagsCut), tostring(snap.tagsInTop), tostring(snap.tagsThroughWalls), tostring(snap.tagsUnseen)))
 	else
 		check("lobby: no AI racer figure anywhere", figureCount() == 0 and #CollectionService:GetTagged("ReindeerRunRival") == 0, figureCount())
 		local snap = snapshot(players[1])
@@ -565,6 +572,7 @@ local function solo(args, players)
 
 	-- 1. The AI racers do everything a person does, by themselves ------------------------------------
 	local seenCarry, seenLimbs = false, false
+	local tagLooks, tagFaults = 0, { cut = 0, covering = 0, top = 0, doubled = 0 }
 	waitFor(function()
 		local opened, withOne = 0, 0
 		for _, p in ipairs(bots()) do
@@ -599,6 +607,12 @@ local function solo(args, players)
 			local snap = snapshot(player)
 			if snap then
 				seenCarry = seenCarry or snap.rivalsCarrying >= 1
+				-- (rc4 look) the name tags, every time the screen is looked at during the race
+				tagLooks = tagLooks + 1
+				tagFaults.cut = math.max(tagFaults.cut, snap.tagsCut or 0)
+				tagFaults.covering = math.max(tagFaults.covering, snap.tagsCovering or 0)
+				tagFaults.top = math.max(tagFaults.top, snap.tagsInTop or 0)
+				tagFaults.doubled = math.max(tagFaults.doubled, snap.tagsDoubled or 0)
 				seenLimbs = seenLimbs or snap.rivalsAnimated >= 1
 			end
 		end
@@ -609,6 +623,7 @@ local function solo(args, players)
 	end
 	check("screen: the player sees an AI racer carrying its present", seenCarry)
 	check("screen: the AI racers' arms and legs move on the player's screen", seenLimbs)
+	check(string.format("screen: in %d looks at the player's screen during the race no name tag was cut short, covered another, lay in the top of the screen or was drawn twice", tagLooks), tagLooks >= 1 and tagFaults.cut == 0 and tagFaults.covering == 0 and tagFaults.top == 0 and tagFaults.doubled == 0, string.format("at worst %d cut, %d covering, %d in the top, %d drawn twice", tagFaults.cut, tagFaults.covering, tagFaults.top, tagFaults.doubled))
 	summary(watch)
 
 	-- 2. The race runs to its end: an AI racer wins it by itself -------------------------------------------
@@ -652,6 +667,15 @@ local function solo(args, players)
 		-- rc4 screen: the card itself: six rows, the player's own race, RACE AGAIN, and nothing else of ours with it
 		local card = snap and snap.screen and snap.screen.results or {}
 		check(string.format("finish: the results card has six rows, says an AI racer won (\"%s\"), shows the player's own race (%s reindeer, %s toys, %s hearts lost, time %s) and RACE AGAIN; the hearts and magic buttons are off the screen", tostring(card.said), tostring(card.reindeerShown), tostring(card.toysShown), tostring(card.heartsShown), tostring(card.timeShown)), card.rows == 6 and card.iWon == false and string.find(tostring(card.said), "AI racer", 1, true) ~= nil and card.reindeer ~= nil and card.reindeer >= 0 and (card.timeShown or "-") ~= "-" and card.again == true and snap.statsVisible == false and snap.screen.objectiveVisible == false, string.format("rows %s, stats %s", tostring(card.rows), tostring(snap and snap.statsVisible)))
+		-- rc4 look: what the figures did on this player's screen, counted by the game's own animator
+		local acts = snap and snap.rivalActs or {}
+		local function frames(act)
+			return tonumber(acts[act]) or 0
+		end
+		check("finish: after a whole race no name tag is drawn twice or cut short on the player's screen", snap ~= nil and snap.tagsDoubled == 0 and snap.tagsCut == 0, snap and string.format("%s drawn twice, %s cut, of %s on the screen", tostring(snap.tagsDoubled), tostring(snap.tagsCut), tostring(snap.tagsDrawn)))
+		check("finish: on the player's screen the AI winner celebrates on the podium and the other AI racers cheer or clap", frames("win") >= 1 and frames("cheer") + frames("clap") >= 1, string.format("frames: winner %d, podium %d, clapping %d", frames("win"), frames("cheer"), frames("clap")))
+		check("screen: during the race the figures were shown running, carrying a present and leaping for joy at a new toy", frames("run") >= 1 and frames("carry") >= 1 and frames("joy") >= 1, string.format("frames: run %d, walk %d, carry %d, joy %d", frames("run"), frames("walk"), frames("carry"), frames("joy")))
+		info(string.format("figures on the player's screen, in frames: standing %d, walking %d, running %d, carrying %d, casting %d, joy %d, caught %d, sitting out %d", frames("idle"), frames("walk"), frames("run"), frames("carry"), frames("cast"), frames("joy"), frames("stumble"), frames("sit")))
 		check("finish: the person's own record shows one more race and no win; the AI racers get no record at all", lifeStat(player, "RacesPlayed") == racesBefore + 1 and lifeStat(player, "Wins") == winsBefore and lifeStat(player, "PracticeRuns") == practiceBefore, string.format("races %d, wins %d", lifeStat(player, "RacesPlayed"), lifeStat(player, "Wins")))
 	end
 

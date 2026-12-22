@@ -201,6 +201,31 @@ function SliceSession.main(args)
 	check("headquarters: the player sees all five AI racers gathered there, each labelled \"AI racer\"", snap.rivalsSeen == 5 and snap.rivalsTagged == 5, string.format("%s seen, %s labelled", tostring(snap.rivalsSeen), tostring(snap.rivalsTagged)))
 	check("name tags: with five racers side by side no tag covers another, none shows through a wall, none from further than 150 studs", snap.tagsCovering == 0 and snap.tagsThroughWalls == 0 and (snap.tagsFar or 999) <= 150, string.format("%s covering, %s through walls, far %s", tostring(snap.tagsCovering), tostring(snap.tagsThroughWalls), tostring(snap.tagsFar)))
 	info(string.format("name tags at headquarters: %s shown (%s of them moved up a row), %s hidden for want of room, %s hidden behind something", tostring(snap.tagsShown), tostring(snap.tagsRaised), tostring(snap.tagsHidden), tostring(snap.tagsBlocked)))
+	-- rc4 look: the tags are drawn whole, and the figures can be told apart
+	check("name tags: every name is drawn whole on one line, none lies in the top of the screen (the level dots' place), none belongs to a racer who is out of sight", (snap.tagsDrawn or 0) >= 3 and snap.tagsCut == 0 and snap.tagsDoubled == 0 and snap.tagsInTop == 0 and snap.tagsUnseen == 0, string.format("%s drawn, %s cut, %s in the top %s pixels, %s out of sight", tostring(snap.tagsDrawn), tostring(snap.tagsCut), tostring(snap.tagsInTop), tostring(snap.tagsTopBand), tostring(snap.tagsUnseen)))
+	info(string.format("name tags at headquarters: the smallest letters of a name are %s pixels high on this screen; %s tags pushed down out of the top, %s not shown for being in it", tostring(snap.tagsSmallest), tostring(snap.tagsLowered), tostring(snap.tagsTopped)))
+	check("AI racers: five different outfits, each in a colour of its own that is also the edge of its name tag, and \"AI\" on every chest and back", snap.rivalOutfits == 5 and snap.rivalSigns == 5 and snap.rivalEdges == 5 and snap.rivalBibs == 5, string.format("%s outfits, %s colours, %s tag edges, %s with both bibs", tostring(snap.rivalOutfits), tostring(snap.rivalSigns), tostring(snap.rivalEdges), tostring(snap.rivalBibs)))
+	-- every act of the figures, staged on this device only (nothing in the race changes)
+	do
+		local wanted = { "idle", "walk", "run", "carry", "cast", "joy", "stumble", "sit", "win", "cheer", "clap" }
+		local reply = Driver.ask(P, "rivalShow", { acts = wanted, seconds = 1.3 }, 45)
+		local acts = reply and reply.ok and type(reply.data) == "table" and reply.data.acts or {}
+		local missing = {}
+		for _, act in ipairs(wanted) do
+			local seen = acts[act]
+			if not (type(seen) == "table" and type(seen.seen) == "table" and seen.seen[act] == true) then
+				table.insert(missing, act)
+			end
+		end
+		check(string.format("AI racers: a figure shows each of its %d acts on the player's screen (standing, walking, running, carrying, casting, a leap for joy, caught, sitting out, the winner, the podium, clapping)", #wanted), #missing == 0, #missing > 0 and ("not shown: " .. table.concat(missing, ", ") .. (reply and not reply.ok and (" / " .. tostring(reply.data)) or "")) or nil)
+		local function span(act, key)
+			local seen = acts[act]
+			return type(seen) == "table" and tonumber(seen[key]) or 0
+		end
+		check("AI racers: a run takes longer strides than a walk, and both move the legs and the arms", span("run", "LegLSpan") > span("walk", "LegLSpan") + 0.1 and span("walk", "LegLSpan") > 0.3 and span("walk", "ArmLSpan") > 0.2, string.format("leg swing %.2f rad walking, %.2f running; arm swing %.2f and %.2f", span("walk", "LegLSpan"), span("run", "LegLSpan"), span("walk", "ArmLSpan"), span("run", "ArmLSpan")))
+		check("AI racers: carrying, both arms are held up; sitting out and caught, the body is down; the winner jumps and spins; a leap for joy turns right round", span("carry", "ArmLLow") > 2 and span("carry", "ArmRLow") > 2 and span("sit", "heightHigh") < span("idle", "heightLow") - 0.6 and span("stumble", "heightLow") < span("idle", "heightLow") - 0.5 and span("win", "heightSpan") > 0.7 and span("win", "turned") > 3 and span("joy", "turned") > 3, string.format("arms %.2f / %.2f rad up; body at %.2f standing, %.2f sitting, %.2f caught; winner's jump %.2f studs, turned %.1f rad; joy turned %.1f rad", span("carry", "ArmLLow"), span("carry", "ArmRLow"), span("idle", "heightLow"), span("sit", "heightHigh"), span("stumble", "heightLow"), span("win", "heightSpan"), span("win", "turned"), span("joy", "turned")))
+		check("AI racers: casting throws an arm forward; on the podium and watching, the mittens clap", span("cast", "ArmRSpan") > 1.2 and span("cheer", "ArmLOutSpan") > 0.2 and span("clap", "ArmLOutSpan") > 0.2, string.format("cast arm %.2f rad; claps %.2f and %.2f rad", span("cast", "ArmRSpan"), span("cheer", "ArmLOutSpan"), span("clap", "ArmLOutSpan")))
+	end
 	check("headquarters: the race clock over the start line says READY?", world.hq.clock.Text == "READY?", world.hq.clock.Text)
 	-- somebody cheating: the game's remote, before anything is allowed
 	pressButton(P, "Open", true)

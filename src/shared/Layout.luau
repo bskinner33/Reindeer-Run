@@ -477,7 +477,9 @@ function Layout.build(config)
 	-- region (which is straight out along +z), with one place per racer just
 	-- behind it. Everybody at the line faces the region.
 	local lineZ = config.START_LINE_DISTANCE or 80
-	local spacing = config.START_PAD_SPACING or 6
+	-- rc4 look: the places on the line are a little further apart (HQ_PAD_SPACING), so
+	-- that six racers and their name tags stand clear of each other
+	local spacing = config.HQ_PAD_SPACING or config.START_PAD_SPACING or 6
 	layout.start = { z = lineZ, half = spacing * config.MAX_RACERS / 2, pads = {}, lookAt = { x = 0, z = R0 + 40 } }
 	for i = 1, config.MAX_RACERS do
 		layout.start.pads[i] = { x = (i - (config.MAX_RACERS + 1) / 2) * spacing, y = layout.spawnHeight + 0.2, z = lineZ - 3.5 }
@@ -529,16 +531,22 @@ function Layout.build(config)
 
 	-- Where people stand who are not on the start line: in rows on the avenue
 	-- behind it, looking at it (ten places; with more than ten two may share).
+	-- rc4 look: the places and the rows are further apart (HQ_LOBBY_SPACING and
+	-- HQ_LOBBY_ROW_SPACING; they were 7 and 6), each row standing in the gaps of the
+	-- row in front, so that from behind no name tag hangs over another. The first
+	-- row is a clear step behind the racers on the line.
+	local lobbyStep = config.HQ_LOBBY_SPACING or 7
+	local lobbyRows = config.HQ_LOBBY_ROW_SPACING or 6
 	function layout.lobbySpot(index)
 		local n = 10
 		local i = (index - 1) % n
 		local x, z
 		if i < 5 then
-			x, z = (i - 2) * 7, lineZ - 14
+			x, z = (i - 2) * lobbyStep, lineZ - 13
 		elseif i < 9 then
-			x, z = (i - 6.5) * 7, lineZ - 20
+			x, z = (i - 6.5) * lobbyStep, lineZ - 13 - lobbyRows
 		else
-			x, z = 0, lineZ - 26
+			x, z = 0, lineZ - 13 - lobbyRows * 2
 		end
 		return { x = x, y = layout.spawnHeight + 0.2, z = z }
 	end

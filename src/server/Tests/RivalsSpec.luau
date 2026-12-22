@@ -675,6 +675,35 @@ local function normalRace()
 	return watched
 end
 
+-- rc4 look: the five can be told apart, and their looks change nothing about how they play
+test("AI racers: five outfits and five colours of their own, far enough apart to tell at a glance", function()
+	local sim = TestKit.newSim({ tame = true, rivals = true })
+	local roster = sim.config.RIVAL_ROSTER
+	eq(#roster, 5, "five characters")
+	local outfits, known = {}, { skater = true, elf = true, racer = true, candy = true, puffer = true }
+	for i, entry in ipairs(roster) do
+		local look = entry.look or {}
+		expect(type(look.outfit) == "string" and known[look.outfit], entry.name .. " has an outfit the figure builder knows")
+		expect(not outfits[look.outfit], entry.name .. "'s outfit is nobody else's")
+		outfits[look.outfit or i] = true
+		expect(type(look.sign) == "table" and #look.sign == 3, entry.name .. " has a colour of its own")
+		for j = 1, i - 1 do
+			local other = roster[j].look.sign
+			local apart = math.abs(other[1] - look.sign[1]) + math.abs(other[2] - look.sign[2]) + math.abs(other[3] - look.sign[3])
+			expect(apart > 110, string.format("%s's colour is not to be mixed up with %s's (%d apart)", entry.name, roster[j].name, apart))
+		end
+		-- (no AI racer has a red nose: its nose is the colour of its face, see World/RivalModel)
+		expect(look.nose == nil, entry.name .. " has no nose colour of its own")
+	end
+	for _, name in ipairs({ "Frost", "Jingle", "Blizzard", "Peppermint", "Snowball" }) do
+		local found = false
+		for _, entry in ipairs(roster) do
+			found = found or (entry.name == name and entry.key == name)
+		end
+		expect(found, name .. " keeps its name")
+	end
+end)
+
 test("AI racers: a whole race among them with the real reindeer ends with one of them winning", function()
 	local run = normalRace()
 	local sim = run.sim
