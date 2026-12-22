@@ -352,6 +352,9 @@ local function checkLobby(players, wantedAi, headline)
 		end, 15)
 		info(string.format("lobby: the first player's screen showed the AI racers and their name tags %.1f seconds after the test began to look", os.clock() - waited))
 		check(string.format("lobby: a player sees all %d figures on their own screen, each with a name tag that says \"AI racer\"", wantedAi), snap ~= nil and snap.rivalsSeen == wantedAi and snap.rivalsTagged == wantedAi, snap and string.format("%d seen, %d tagged", snap.rivalsSeen, snap.rivalsTagged) or ("the device gave no picture of its screen: " .. tostring(why)))
+		-- rc4 look: told apart by outfit and colour, marked AI on chest and back, tags drawn whole
+		check(string.format("lobby: the %d figures wear %d different outfits in %d different colours, each colour is the edge of its name tag, and every one has \"AI\" on chest and back", wantedAi, wantedAi, wantedAi), snap ~= nil and snap.rivalOutfits == wantedAi and snap.rivalSigns == wantedAi and snap.rivalEdges == wantedAi and snap.rivalBibs == wantedAi, snap and string.format("%s outfits, %s colours, %s edges, %s with both bibs", tostring(snap.rivalOutfits), tostring(snap.rivalSigns), tostring(snap.rivalEdges), tostring(snap.rivalBibs)))
+		check("lobby: no name tag covers another, none is cut short, none lies in the top of the screen, none shows through a wall", snap ~= nil and snap.tagsCovering == 0 and snap.tagsCut == 0 and snap.tagsInTop == 0 and snap.tagsThroughWalls == 0 and snap.tagsUnseen == 0, snap and string.format("%s drawn: %s covering, %s cut, %s in the top, %s through walls, %s of racers out of sight", tostring(snap.tagsDrawn), tostring(snap.tagsCovering), tostring(snap.tagsCut), tostring(snap.tagsInTop), tostring(snap.tagsThroughWalls), tostring(snap.tagsUnseen)))
 	else
 		check("lobby: no AI racer figure anywhere", figureCount() == 0 and #CollectionService:GetTagged("ReindeerRunRival") == 0, figureCount())
 		local snap = snapshot(players[1])
@@ -649,6 +652,14 @@ local function solo(args, players)
 			end
 		end
 		check("finish: the results list six racers - the AI winner first, five marked AI", #list == 6 and aiRows == 5 and list[1].bot == true, string.format("%d rows, %d AI", #list, aiRows))
+		-- rc4 look: what the figures did on this player's screen, counted by the game's own animator
+		local acts = snap and snap.rivalActs or {}
+		local function frames(act)
+			return tonumber(acts[act]) or 0
+		end
+		check("finish: on the player's screen the AI winner celebrates on the podium and the other AI racers cheer or clap", frames("win") >= 1 and frames("cheer") + frames("clap") >= 1, string.format("frames: winner %d, podium %d, clapping %d", frames("win"), frames("cheer"), frames("clap")))
+		check("screen: during the race the figures were shown running, carrying a present and leaping for joy at a new toy", frames("run") >= 1 and frames("carry") >= 1 and frames("joy") >= 1, string.format("frames: run %d, walk %d, carry %d, joy %d", frames("run"), frames("walk"), frames("carry"), frames("joy")))
+		info(string.format("figures on the player's screen, in frames: standing %d, walking %d, running %d, carrying %d, casting %d, joy %d, caught %d, sitting out %d", frames("idle"), frames("walk"), frames("run"), frames("carry"), frames("cast"), frames("joy"), frames("stumble"), frames("sit")))
 		check("finish: the person's own record shows one more race and no win; the AI racers get no record at all", lifeStat(player, "RacesPlayed") == racesBefore + 1 and lifeStat(player, "Wins") == winsBefore and lifeStat(player, "PracticeRuns") == practiceBefore, string.format("races %d, wins %d", lifeStat(player, "RacesPlayed"), lifeStat(player, "Wins")))
 	end
 

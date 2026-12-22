@@ -128,6 +128,29 @@ function PhotoSession.main(args)
 		with(PLAIN, { cam = "fixed", eye = v(26, 12, lineZ - 36), target = v(0, 7, lineZ + 4), fov = 55 }),
 		with(PLAIN, { cam = "fixed", eye = v(96, 60, 128), target = v(0, 10, 20), fov = 50, logo = { place = "top" } }),
 	})
+	-- (rc4 look) the gateway as somebody walking up from the tree sees it, the start grid
+	-- from straight above, and the AI racers on the line from in front
+	local lineUp = { cam = "fixed", eye = v(3.5, 5.5, lineZ + 12.5), target = v(3.5, 4.2, lineZ - 3.5), fov = 60 }
+	scene("headquarters (rc4 look): the gateway from the tree, the start grid from above, the AI racers' outfits", {
+		with(PLAY, {}),
+		with(PLAIN, { cam = "fixed", eye = v(0, 7, 27), target = v(0, 9.5, lineZ), fov = 60 }),
+		with(PLAIN, { cam = "fixed", eye = v(0, 52, lineZ - 9), target = v(0, 0, lineZ - 1), fov = 60 }),
+		with(PLAIN, lineUp),
+	}, math.min(hold, 5))
+	-- (staged on each screen by itself: every figure shows one of its acts; nothing in the race changes)
+	if players[2] then
+		task.spawn(ask, players[2], "rivalShow", { hold = { Frost = "carry", Jingle = "win", Blizzard = "run", Peppermint = "cheer", Snowball = "sit" }, seconds = 8 }, 5)
+	end
+	if players[3] then
+		task.spawn(ask, players[3], "rivalShow", { hold = { Frost = "walk", Jingle = "clap", Blizzard = "carry", Peppermint = "win", Snowball = "run" }, seconds = 8 }, 5)
+	end
+	scene("AI racers (rc4 look): acts staged on screens 2 and 3 - carrying, winning, running, cheering, sitting out; walking, clapping, carrying, winning, running", {
+		with(PLAY, {}),
+		with(PLAIN, lineUp),
+		with(PLAIN, lineUp),
+		with(PLAIN, { cam = "fixed", eye = v(-22, 9, lineZ - 26), target = v(4, 6, lineZ + 4), fov = 55 }),
+	}, 6)
+	task.wait(2.5)
 	-- three of the four press READY TO RACE and stand on the start line with the AI racers;
 	-- the first player's screen still shows the button, and the countdown
 	for i = 2, #players do

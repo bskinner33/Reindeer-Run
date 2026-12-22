@@ -163,11 +163,43 @@ local function snapshot()
 	end
 	-- the AI racers: are their figures here on this screen, named, marked as AI, and moving their limbs?
 	local rivalsSeen, rivalsTagged, rivalsAnimated, rivalsCarrying = 0, 0, 0, 0
+	-- (rc4 look) and how they are dressed: an outfit each, a colour each that is also the
+	-- edge of the name tag, and the "AI" bib on chest and back
+	local rivalOutfits, rivalSigns, rivalOutfitCount, rivalSignCount, rivalBibs, rivalEdges = {}, {}, 0, 0, 0, 0
 	for _, model in ipairs(CollectionService:GetTagged("ReindeerRunRival")) do
 		local rivalRoot = model:FindFirstChild("Root")
 		if rivalRoot and model:IsDescendantOf(workspace) then
 			rivalsSeen = rivalsSeen + 1
 			local tag = rivalRoot:FindFirstChild("ReindeerRunTag")
+			local outfit, sign = model:GetAttribute("Outfit"), model:GetAttribute("Sign")
+			if type(outfit) == "string" and not rivalOutfits[outfit] then
+				rivalOutfits[outfit] = true
+				rivalOutfitCount = rivalOutfitCount + 1
+			end
+			if typeof(sign) == "Color3" then
+				local far = true
+				for _, other in ipairs(rivalSigns) do
+					-- (two colours that could be mixed up do not count as two)
+					far = far and math.abs(other.R - sign.R) + math.abs(other.G - sign.G) + math.abs(other.B - sign.B) > 0.3
+				end
+				if far then
+					table.insert(rivalSigns, sign)
+					rivalSignCount = rivalSignCount + 1
+				end
+				local plate = tag and tag:FindFirstChild("Plate")
+				local stroke = plate and plate:FindFirstChildOfClass("UIStroke")
+				if stroke and stroke.Color == sign then
+					rivalEdges = rivalEdges + 1
+				end
+			end
+			local bib, badge = model:FindFirstChild("Bib"), model:FindFirstChild("Badge")
+			local function saysAi(part)
+				local label = part and part:FindFirstChild("Text", true)
+				return label ~= nil and label:IsA("TextLabel") and label.Text == "AI"
+			end
+			if saysAi(bib) and saysAi(badge) then
+				rivalBibs = rivalBibs + 1
+			end
 			local label = tag and tag:FindFirstChild("Text")
 			if label and string.find(label.Text, "AI racer", 1, true) then
 				rivalsTagged = rivalsTagged + 1
@@ -245,6 +277,9 @@ local function snapshot()
 	-- and whether any is drawn through walls
 	-- (looked at here independently of the game's own module: a line from the camera to each tag)
 	local tagsThroughWalls, tagsFar, tagsCovering = 0, 0, 0
+	-- (rc4 look) and: names cut short or squeezed, tags of racers whose head and chest are
+	-- both out of sight, tags in the top of the screen (where the level dots are)
+	local tagsCut, tagsUnseen, tagsInTop, tagsDrawn, tagsSmallest = 0, 0, 0, 0, nil
 	local camera = workspace.CurrentCamera
 	local boxes = {}
 	for _, tag in ipairs(CollectionService:GetTagged("ReindeerRunNameTag")) do
@@ -258,9 +293,24 @@ local function snapshot()
 				if NameTags.isBlocked(camera.CFrame.Position, spot) then
 					tagsThroughWalls = tagsThroughWalls + 1
 				end
-				local label = tag:FindFirstChild("Text")
 				local lift = tag.StudsOffset.Y / (2 * math.tan(math.rad(camera.FieldOfView) / 2) / camera.ViewportSize.Y * point.Z)
-				table.insert(boxes, { x = point.X, y = point.Y - lift, w = label and label.TextBounds.X or tag.AbsoluteSize.X, h = tag.AbsoluteSize.Y })
+				-- (the whole plate the game draws, not only the words on it)
+				local box = { x = point.X, y = point.Y - lift, w = tag.AbsoluteSize.X, h = tag.AbsoluteSize.Y }
+				table.insert(boxes, box)
+				tagsDrawn = tagsDrawn + 1
+				if not NameTags.fits(tag) then
+					tagsCut = tagsCut + 1
+				end
+				local name = tag:FindFirstChild("Name", true)
+				if name and name:IsA("TextLabel") then
+					tagsSmallest = math.min(tagsSmallest or 999, name.TextSize)
+				end
+				if NameTags.isBlocked(camera.CFrame.Position, part.Position) and NameTags.isBlocked(camera.CFrame.Position, part.Position + Vector3.new(0, 1.8, 0)) then
+					tagsUnseen = tagsUnseen + 1
+				end
+				if box.y - box.h / 2 < NameTags.topBand - 2 then
+					tagsInTop = tagsInTop + 1
+				end
 			end
 		end
 	end
@@ -381,6 +431,25 @@ local function snapshot()
 		tagsThroughWalls = tagsThroughWalls,
 		tagsCovering = tagsCovering,
 		tagsFar = tagsFar,
+		tagsCut = tagsCut,
+		tagsUnseen = tagsUnseen,
+		tagsInTop = tagsInTop,
+		tagsDrawn = tagsDrawn,
+		tagsSmallest = tagsSmallest,
+		tagsLowered = NameTags.lowered,
+		tagsTopped = NameTags.topped,
+		tagsTopBand = NameTags.topBand,
+		rivalOutfits = rivalOutfitCount,
+		rivalSigns = rivalSignCount,
+		rivalBibs = rivalBibs,
+		rivalEdges = rivalEdges,
+		rivalActs = (function()
+			local acts = {}
+			for act, frames in pairs(RivalAnimator.acts) do
+				acts[act] = frames
+			end
+			return acts
+		end)(),
 		fx = player:GetAttribute("RRFx"),
 		bubble = player:GetAttribute("RRBubble") == true,
 		shieldBreaks = PowerFx.shieldBreaks,
@@ -725,8 +794,160 @@ local function photo(data)
 	end
 end
 
+-- AI racers' figures (rc4 look). Make a figure show one of its acts on THIS screen
+-- only: nothing is sent to the server and nothing in the race changes. The figure's
+-- attributes are set here as the server would set them (or, for a walk and a run,
+-- its Root is led round a small circle); the returned function puts it all back.
+local function stageAct(model, act)
+	local rig = RivalAnimator.rigs[model]
+	local mode = model:GetAttribute("Mode")
+	if act == "carry" or act == "sit" then
+		model:SetAttribute("Mode", act == "sit" and "frozen" or "carry")
+		return function()
+			model:SetAttribute("Mode", mode)
+		end
+	elseif act == "cast" or act == "joy" then
+		local name = act == "cast" and "Cast" or "Joy"
+		local old = model:GetAttribute(name) or 0
+		model:SetAttribute(name, old + 1)
+		return function()
+			model:SetAttribute(name, old)
+		end
+	elseif act == "stumble" then
+		model:SetAttribute("Caught", (rig and rig.caught or 0) + 1)
+		return function()
+			model:SetAttribute("Caught", nil)
+		end
+	elseif act == "win" or act == "cheer" then
+		model:SetAttribute("Mode", "cheer")
+		model:SetAttribute("Place", act == "win" and 1 or 2)
+		return function()
+			model:SetAttribute("Mode", mode)
+			model:SetAttribute("Place", nil)
+		end
+	elseif act == "clap" then
+		model:SetAttribute("Applaud", true)
+		return function()
+			model:SetAttribute("Applaud", nil)
+		end
+	elseif act == "walk" or act == "run" then
+		local root = model:FindFirstChild("Root")
+		if not root then
+			return function() end
+		end
+		local home = root.CFrame
+		local speed = act == "run" and 14 or 5
+		local connection = RunService.Heartbeat:Connect(function(dt)
+			root.CFrame = root.CFrame * CFrame.new(0, 0, -speed * dt) * CFrame.Angles(0, speed / 7 * dt, 0)
+		end)
+		return function()
+			connection:Disconnect()
+			root.CFrame = home
+		end
+	end
+	return function() end
+end
+
+-- Watch one figure for a while: which acts it showed, and how far its limbs and body moved.
+local function watchFigure(model, seconds)
+	local rig = RivalAnimator.rigs[model]
+	local torso, root = model:FindFirstChild("Torso"), model:FindFirstChild("Root")
+	local seen = {}
+	local low, high = {}, {}
+	local function note(key, value)
+		low[key] = math.min(low[key] or value, value)
+		high[key] = math.max(high[key] or value, value)
+	end
+	local turned, lastYaw = 0, nil
+	local started = os.clock()
+	while os.clock() - started < seconds and rig and torso and root and model.Parent do
+		seen[rig.act] = true
+		if rig.castLeft > 0 then
+			seen.cast = true
+		end
+		for _, name in ipairs({ "ArmL", "ArmR", "LegL", "LegR" }) do
+			local joint = torso:FindFirstChild(name)
+			if joint then
+				-- where the limb points: 0 straight down, half a turn straight up
+				-- (forwards is positive), and how far it is held out sideways
+				local down = joint.Transform:VectorToWorldSpace(Vector3.new(0, -1, 0))
+				note(name, math.atan2(-down.Z, -down.Y))
+				note(name .. "Out", math.asin(math.clamp(down.X, -1, 1)))
+			end
+		end
+		note("height", torso.Position.Y - root.Position.Y)
+		local pitch, yaw = torso.CFrame:ToOrientation()
+		note("pitch", pitch)
+		if lastYaw then
+			turned = turned + math.abs((yaw - lastYaw + math.pi) % (2 * math.pi) - math.pi)
+		end
+		lastYaw = yaw
+		RunService.RenderStepped:Wait()
+	end
+	local out = { seen = seen, turned = turned, tier = rig and rig.tier }
+	for key, value in pairs(low) do
+		out[key .. "Low"] = value
+		out[key .. "High"] = high[key]
+		out[key .. "Span"] = high[key] - value
+	end
+	return out
+end
+
+-- data.acts: a list of acts to stage one after another on the figures here, each
+-- watched for data.seconds; or data.hold: { [figure's key] = act } all at once, held
+-- for data.seconds (for the pictures).
+local function rivalShow(data)
+	local figures = {}
+	for _, model in ipairs(CollectionService:GetTagged("ReindeerRunRival")) do
+		if model:IsDescendantOf(workspace) and RivalAnimator.rigs[model] then
+			table.insert(figures, model)
+		end
+	end
+	table.sort(figures, function(a, b)
+		return a.Name < b.Name
+	end)
+	local out = { figures = #figures, acts = {} }
+	if #figures == 0 then
+		return out
+	end
+	if type(data.hold) == "table" then
+		local undo = {}
+		for _, model in ipairs(figures) do
+			local act = data.hold[string.sub(model.Name, 7)]
+			if act then
+				table.insert(undo, stageAct(model, act))
+				out.acts[act] = true
+			end
+		end
+		task.delay(data.seconds or 6, function()
+			for _, back in ipairs(undo) do
+				back()
+			end
+		end)
+		return out
+	end
+	for index, act in ipairs(data.acts or {}) do
+		local model = figures[(index - 1) % #figures + 1]
+		local back = stageAct(model, act)
+		task.wait(0.25) -- (a moment for the pose to be taken up)
+		local ok, seen = pcall(watchFigure, model, data.seconds or 1.2)
+		back()
+		task.wait(0.35)
+		out.acts[act] = ok and seen or { seen = {}, err = tostring(seen) }
+		if type(out.acts[act]) == "table" then
+			out.acts[act].who = model.Name
+		end
+	end
+	return out
+end
+
 remote.OnClientEvent:Connect(function(command, data)
-	if command == "prompt" then
+	if command == "rivalShow" then
+		task.spawn(function()
+			local ok, result = pcall(rivalShow, data)
+			remote:FireServer("rivalShow", { id = data.id, ok = ok, data = ok and result or tostring(result) })
+		end)
+	elseif command == "prompt" then
 		local prompt = findPrompt(data)
 		local wasShown = false
 		if prompt then
