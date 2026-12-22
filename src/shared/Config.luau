@@ -657,4 +657,20 @@ Config.BASE_COLORS = {
 }
 Config.BASE_COLOR_NAMES = { "Red", "Green", "Blue", "Gold", "Purple", "Orange" }
 
+-- The player's screen (rc4) ------------------------------------------------------
+-- How the game is SHOWN, never how it is played: none of these is read by the rules.
+-- From one level to the next (the banner at the top of the screen):
+Config.SCREEN_LEVEL_COMPLETE_SECONDS = 2.4 -- "LEVEL 3 COMPLETE!"
+Config.SCREEN_NEXT_LEVEL_SECONDS = 5 -- "NEXT: LEVEL 4 - DONNER" and what it is known for, counted from when the toy card has gone
+Config.SCREEN_TRANSITION_MAX_SECONDS = 14 -- the two together never stay longer than this
+-- The results:
+Config.SCREEN_WINNER_SECONDS = 2.6 -- the winner's name, large, before the results card comes up
+Config.SCREEN_FIREWORKS = 12 -- rockets over the village when somebody wins
+Config.SCREEN_FIREWORKS_WINNER = 28 -- ... on the screen of the player who beat every reindeer
+Config.SCREEN_FIREWORKS_CALM = 3 -- ... with "Fewer effects" (twice as many for the winner), 1.8 seconds apart
+Config.SCREEN_FIREWORK_GAP = 0.6 -- seconds between rockets (never under 0.5: nothing blinks faster than twice a second)
+-- Finding the way:
+Config.SCREEN_TRAIL_CORNERS = 12 -- corners of the walkable way the server sends for the sparkle trail (RRPath)
+Config.SCREEN_WAY_LIGHT_HEIGHT = 260 -- studs: the column of light at the way into a racer's next territory
+
 return Config
