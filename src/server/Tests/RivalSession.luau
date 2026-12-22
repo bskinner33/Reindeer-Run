@@ -649,6 +649,9 @@ local function solo(args, players)
 			end
 		end
 		check("finish: the results list six racers - the AI winner first, five marked AI", #list == 6 and aiRows == 5 and list[1].bot == true, string.format("%d rows, %d AI", #list, aiRows))
+		-- rc4 screen: the card itself: six rows, the player's own race, RACE AGAIN, and nothing else of ours with it
+		local card = snap and snap.screen and snap.screen.results or {}
+		check(string.format("finish: the results card has six rows, says an AI racer won (\"%s\"), shows the player's own race (%s reindeer, %s toys, %s hearts lost, time %s) and RACE AGAIN; the hearts and magic buttons are off the screen", tostring(card.said), tostring(card.reindeerShown), tostring(card.toysShown), tostring(card.heartsShown), tostring(card.timeShown)), card.rows == 6 and card.iWon == false and string.find(tostring(card.said), "AI racer", 1, true) ~= nil and card.reindeer ~= nil and card.reindeer >= 0 and (card.timeShown or "-") ~= "-" and card.again == true and snap.statsVisible == false and snap.screen.objectiveVisible == false, string.format("rows %s, stats %s", tostring(card.rows), tostring(snap and snap.statsVisible)))
 		check("finish: the person's own record shows one more race and no win; the AI racers get no record at all", lifeStat(player, "RacesPlayed") == racesBefore + 1 and lifeStat(player, "Wins") == winsBefore and lifeStat(player, "PracticeRuns") == practiceBefore, string.format("races %d, wins %d", lifeStat(player, "RacesPlayed"), lifeStat(player, "Wins")))
 	end
 

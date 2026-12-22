@@ -267,7 +267,7 @@ function PowerSession.main(args)
 	-- (the player's own device says how its character really moved; the server sees it late and in lumps)
 	local own = Driver.ask(P, "motion", { seconds = 2.2 }) or {}
 	local plainCarry = own.mean or 0
-	check(string.format("no toys: carrying a present the character covers %.1f studs a second on its own device (the rules allow %.1f)", plainCarry, plainCarryAllowed), near(plainCarry, plainCarryAllowed, plainCarryAllowed * 0.15) and near(plainCarryRule, config.BASE_SPEED, 0.1), string.format("%.1f studs in %.2f s over %d steps, standing for %.2f s, fastest %.1f; as the server saw it %.1f: %s", own.covered or 0, own.seconds or 0, own.steps or 0, own.stalled or 0, own.peak or 0, seenCarry, paceNote))
+	check(string.format("no toys: carrying a present the character covers %.1f studs a second on its own device (the rules allow %.1f)", plainCarry, plainCarryAllowed), near(plainCarry, plainCarryAllowed, plainCarryAllowed * 0.2) and (own.peak or 0) <= plainCarryAllowed * 1.08 + 0.5 and near(plainCarryRule, config.BASE_SPEED, 0.1), string.format("%.1f studs in %.2f s over %d steps, standing for %.2f s, fastest %.1f; as the server saw it %.1f: %s", own.covered or 0, own.seconds or 0, own.steps or 0, own.stalled or 0, own.peak or 0, seenCarry, paceNote))
 	info(string.format("no toys: that stretch on the device: %.1f studs in %.2f s, standing for %.2f s of it, %.1f at its fastest (the test's walker steers round the bed here; a straight carry is measured with the Swift toys below); as the server saw it: %.1f studs a second (%s)", own.covered or 0, own.seconds or 0, own.stalled or 0, own.peak or 0, seenCarry, paceNote))
 	info(string.format("no toys: the reindeer was up and coming %.2f seconds after the grab", plainSleep))
 	-- now stop and let the reindeer have it: a heart for the Warm Heart to give back
@@ -304,12 +304,19 @@ function PowerSession.main(args)
 	end
 	check("automatic powers: each has its own chip on the AUTO strip", chips.Shield ~= nil and chips.Swift ~= nil and chips.HeadStart ~= nil and chips.Trail ~= nil and chips.Spark ~= nil, table.concat(listed, ", "))
 	info("automatic powers, as the screen words them: " .. table.concat(listed, ", "))
-	check("button powers: Snow Flurry and Decoy have a button and a key each", snap.powerStates ~= nil and snap.powerStates.Freeze == "ready" and snap.powerStates.Decoy == "ready" and (snap.powerKeys.Freeze or "") ~= (snap.powerKeys.Decoy or "x"), tostring(snap.powerButtons))
+	check("button powers: Snow Flurry and Decoy have a button and a key each", snap.powerStates ~= nil and snap.powerStates.Freeze ~= nil and snap.powerStates.Decoy ~= nil and (snap.powerKeys.Freeze or "") ~= (snap.powerKeys.Decoy or "x"), tostring(snap.powerButtons))
+	check("sparks: with empty hands no spark tokens are on the screen (a button costs nothing then)", snap.screen ~= nil and snap.screen.sparks ~= nil and snap.screen.sparks.shown == false, snap.screen and snap.screen.sparks and tostring(snap.screen.sparks.shown))
 
 	-- a power that has nothing to work on says so
 	waitFor(function()
 		return deer.mode == "sleep"
 	end, 45)
+	task.wait(0.6)
+	snap = snapshot(P) or {}
+	do
+		local why = (snap.screen or {}).powerWhy or {}
+		check("reasons: before anything is pressed the buttons already say why they cannot be used: Decoy \"chase only\", Snow Flurry \"it is asleep\"", snap.powerStates.Decoy == "unavailable" and why.Decoy == "nochase" and snap.powerStates.Freeze == "unavailable" and why.Freeze == "asleep", string.format("Decoy %s/%s, Snow Flurry %s/%s", tostring(snap.powerStates.Decoy), tostring(why.Decoy), tostring(snap.powerStates.Freeze), tostring(why.Freeze)))
+	end
 	pressPower(P, "Decoy")
 	local whyDecoy = denied()
 	snap = snapshot(P) or {}
@@ -347,6 +354,10 @@ function PowerSession.main(args)
 	check(string.format("Head Start: the reindeer was up and coming after %.2f seconds, from %.2f without it (the rules: +%.2f)", longSleep, plainSleep, headStart), near(longSleep - plainSleep, headStart, 0.15), longSleep)
 	check("Head Start: a bar on the screen counts the head start down", snap.wakeBar ~= nil, tostring(snap.wakeBar))
 	check("Extra Spark: three sparks for this present instead of two, in the rules and on the screen", p.sparks == config.MAGIC_PER_PRESENT + 1 and snap.sparksAttr == config.MAGIC_PER_PRESENT + 1, tostring(snap.sparksAttr))
+	do
+		local tokens = (snap.screen or {}).sparks or {}
+		check("sparks: carrying a present, the screen shows them as tokens: three, all bright", tokens.shown == true and tokens.max == config.MAGIC_PER_PRESENT + 1 and tokens.left == config.MAGIC_PER_PRESENT + 1, string.format("shown %s, %s of %s", tostring(tokens.shown), tostring(tokens.left), tostring(tokens.max)))
+	end
 	check("Lucky Shield: a bubble is round the player while it is ready", snap.bubble == true and p.shield == 1)
 	local breaksBefore = snap.shieldBreaks or 0
 
@@ -417,6 +428,13 @@ function PowerSession.main(args)
 		local toPlayer = hypot(deer.x - lx, deer.z - lz)
 		check(string.format("Decoy: the reindeer goes for the decoy (from %.0f studs to %.0f from it) while the player gets %.0f studs clear", startAway, toDecoy, toPlayer), spot ~= nil and (toDecoy < startAway - 3 or toDecoy <= config.DECOY_POP_RADIUS + 1) and toPlayer > toDecoy, toDecoy)
 		check("Decoy: it used the last spark", p.sparks == 0, tostring(p.sparks))
+		do
+			task.wait(0.4)
+			local s2 = snapshot(P) or {}
+			local tokens = (s2.screen or {}).sparks or {}
+			local why = (s2.screen or {}).powerWhy or {}
+			check("sparks: the tokens have emptied one by one (none bright now), and a button that is not resting says NO SPARKS", tokens.shown == true and tokens.left == 0 and (p.gift == nil or p.secured or why.Freeze == "nosparks" or (s2.powerStates or {}).Freeze == "resting"), string.format("left %s, Snow Flurry %s/%s", tostring(tokens.left), tostring((s2.powerStates or {}).Freeze), tostring(why.Freeze)))
+		end
 		task.wait(0.5)
 		snap = snapshot(P) or {}
 		check("Decoy: and is gone from the world afterwards", p.decoy == nil and snap.decoySeen == nil)
@@ -426,10 +444,10 @@ function PowerSession.main(args)
 	if p.gift and not p.secured then
 		give("Zoom")
 		task.wait(0.5)
-		pressPower(P, "Zoom")
+		local refused = pressPower(P, "Zoom")
 		local whyZoom = denied()
 		snap = snapshot(P) or {}
-		check("reasons: with no sparks left for this present a button is refused, and the screen says so", whyZoom == "NoSparks" and has(snap.toast, "sparks"), tostring(whyZoom) .. " / " .. tostring(snap.toast))
+		check("reasons: with no sparks left for this present a button is refused, and the screen says so: on the button (before it is pressed, too) and in words", whyZoom == "NoSparks" and has(snap.toast, "sparks") and refused.before == "unavailable" and refused.why == "nosparks" and has(refused.whyText, "SPARKS"), tostring(whyZoom) .. " / " .. tostring(snap.toast) .. " / " .. tostring(refused.before) .. " " .. tostring(refused.whyText))
 	else
 		check("reasons: with no sparks left for this present a button is refused (not reached: the player was home first)", false)
 	end
@@ -493,7 +511,7 @@ function PowerSession.main(args)
 	info(string.format("Zoom: on the player's own device the character ran faster for %.2f seconds, %.1f studs a second at its fastest; as the server saw it, %.1f seconds", zoomFast, own.peak or 0, zoomSeen))
 	check(string.format("Zoom: the character goes from %.1f to %.1f studs a second (the rules: +%d)", beforeZoom, zoomPeak, zoomStats.speed), zoomed.before == "ready" and near(zoomPeak, beforeZoom + zoomStats.speed, zoomStats.speed * 0.4), zoomPeak)
 	check(string.format("Zoom: it ran faster for %.1f seconds (the rules: %.1f)", zoomFast, zoomStats.seconds), near(zoomFast, zoomStats.seconds, 0.6), zoomFast)
-	check("Zoom: the button lights up, and the player's own view shows the rush (a wider view and a gold streak)", zoomed.state == "active" and (snap.fov or 0) > (before.fov or 0) + 3 and snap.fx == "boost", string.format("%s, view %s -> %s, streak %s", tostring(zoomed.state), tostring(before.fov), tostring(snap.fov), tostring(snap.fx)))
+	check("Zoom: the button lights up at once (ON!), and the player's own view shows the rush (a wider view and a gold streak)", zoomed.state == "active" and zoomed.caption ~= nil and (zoomed.uses or 0) == 1 and (snap.fov or 0) > (before.fov or 0) + 3 and snap.fx == "boost", string.format("%s, view %s -> %s, streak %s", tostring(zoomed.state), tostring(before.fov), tostring(snap.fov), tostring(snap.fx)))
 	check("Zoom: with empty hands it costs no spark", p.sparks == sparksBefore, tostring(p.sparks))
 	snap = snapshot(P) or {}
 	check("Zoom: afterwards the button rests", snap.powerStates ~= nil and snap.powerStates.Zoom == "resting", tostring(snap.powerStates and snap.powerStates.Zoom))
@@ -502,15 +520,26 @@ function PowerSession.main(args)
 	local walkingPace = pace(0.6)
 	check("still walking the ring road, for the dash", walk.going and walkingPace > 8, string.format("%s, %.1f studs a second", tostring(walk.result), walkingPace))
 	local dashWatch = watchRun(1.2)
+	local dashAt = os.clock()
 	local dashed = pressPower(P, "Dash")
 	said.Dash = dashed.toast
 	waitFor(function()
 		return dashWatch.done
 	end, 4)
-	local dashFast, dashPeak, dashCovered = fast(dashWatch, walkingPace + dashStats.speed * 0.3)
-	local usual = walkingPace * 1.2
+	-- As the server saw it (late and in lumps: a rough reading) ...
+	local dashSeen, dashSeenPeak, dashSeenCovered = fast(dashWatch, walkingPace + dashStats.speed * 0.3)
+	-- ... and as the player's own device moved the character, step by step: the
+	-- ground covered over the whole burst, its fastest tenth of a second, the
+	-- fastest the physics engine ever had it, and the walk speed the server had set.
+	own = Driver.ask(P, "motion", { seconds = os.clock() - dashAt + 0.2, above = walkingPace + dashStats.speed * 0.3 }) or {}
+	local dashFast, dashPeak, dashCovered = own.fast or 0, own.peak or 0, own.covered or 0
+	local burstSpeed = dashFast > 0.05 and (own.fastCovered or 0) / dashFast or 0
+	local usual = walkingPace * (own.seconds or 1.2)
+	info(string.format("Dash: on the player's own device the burst was %.1f studs in %.2f seconds (%.1f studs a second over the whole burst), %.1f at its fastest tenth of a second, %.1f as the physics engine had it at its fastest, %.1f in its fastest single frame; the server had set a walk speed of %.0f. As the server saw it: %.0f at the fastest for %.2f seconds, %.0f studs", own.fastCovered or 0, dashFast, burstSpeed, dashPeak, own.peakVelocity or 0, own.peakFrame or 0, own.walkSpeedMax or 0, dashSeenPeak, dashSeen, dashSeenCovered))
 	check(string.format("Dash: a burst of %.0f studs a second for %.2f seconds (walking: %.0f; the rules: +%d for %.2f s)", dashPeak, dashFast, walkingPace, dashStats.speed, dashStats.seconds), dashed.before == "ready" and dashPeak > walkingPace + dashStats.speed * 0.4 and near(dashFast, dashStats.seconds, 0.3), dashPeak)
-	check(string.format("Dash: %.0f studs covered where walking covers %.0f", dashCovered, usual), dashCovered > usual + dashStats.speed * dashStats.seconds * 0.4, dashCovered)
+	-- (a tenth of a second measured over six frames can be a frame's worth out: 8%)
+	check(string.format("Dash: the character never goes faster than the speed the server set (%.1f on the device at its fastest, %.1f over the whole burst; set: %.0f)", math.max(dashPeak, own.peakVelocity or 0), burstSpeed, own.walkSpeedMax or 0), (own.walkSpeedMax or 0) > 0 and (own.peakVelocity or 0) <= own.walkSpeedMax * 1.03 + 0.5 and dashPeak <= own.walkSpeedMax * 1.08 + 0.5 and burstSpeed <= own.walkSpeedMax * 1.03 + 0.5, string.format("velocity %.1f, tenth %.1f, burst %.1f, set %.1f", own.peakVelocity or 0, dashPeak, burstSpeed, own.walkSpeedMax or 0))
+	check(string.format("Dash: %.0f studs covered in %.1f seconds where walking covers %.0f", dashCovered, own.seconds or 0, usual), dashCovered > usual + dashStats.speed * dashStats.seconds * 0.4, dashCovered)
 	check("Dash: its button rests afterwards", dashed.state == "resting" or dashed.state == "active", tostring(dashed.state))
 
 	-- the rest: the number on the button, and when it is ready again
@@ -519,7 +548,8 @@ function PowerSession.main(args)
 	local toastResting = again.toast
 	local left = zoomStats.cooldown - (os.clock() - zoomAt)
 	check("reasons: a resting button pressed again is refused, and the screen says it is resting", whyResting == "PowerResting" and has(toastResting, "resting"), tostring(whyResting) .. " / " .. tostring(toastResting))
-	check(string.format("Zoom: the resting button counts the seconds down (it says '%s' with about %.0f to go)", tostring(again.count), left), again.resting == true and tonumber(again.count) ~= nil and near(tonumber(again.count), left, 2), tostring(again.count))
+	local shownSeconds = tonumber(string.match(tostring(again.count), "^(%d+)s$"))
+	check(string.format("Zoom: the resting button counts the seconds down beside a bar that fills (it says '%s' with about %.0f to go)", tostring(again.count), left), again.resting == true and shownSeconds ~= nil and near(shownSeconds, left, 2), tostring(again.count))
 	local rested = readyAfter("Zoom", zoomAt, zoomStats.cooldown)
 	check(string.format("Zoom: the button is ready again %.1f seconds after the press (the rules: %d)", rested or -1, zoomStats.cooldown), near(rested, zoomStats.cooldown, 1.5), tostring(rested))
 	waitFor(function()

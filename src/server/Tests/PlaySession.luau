@@ -756,6 +756,26 @@ local function main(args)
 	for _, player in ipairs({ W, L }) do
 		local snap = snapshot(player)
 		check("race: " .. player.Name .. "'s screen shows the results exactly once", snap ~= nil and snap.notes.RaceOver == 1 and snap.modalTitle ~= nil and string.find(snap.modalTitle, "wins") ~= nil, snap and tostring(snap.modalTitle))
+		-- rc4 screen: what the results card says about this player is what the server counted,
+		-- nothing else of ours is on the screen with it, and the celebration is the winner's
+		local card = snap and snap.screen and snap.screen.results or {}
+		local row = nil
+		for _, entry in ipairs(standings) do
+			if entry.id == player.UserId then
+				row = entry
+			end
+		end
+		local raceSeconds = core.deadline - config.RESULTS_SECONDS - core.raceStartedAt
+		local won = player == W
+		check(string.format("results: %s's card lists both racers, the race's time (%s) and their own race: %s reindeer, %s toys, %s hearts lost", player.Name, tostring(card.timeShown), tostring(card.reindeerShown), tostring(card.toysShown), tostring(card.heartsShown)),
+			row ~= nil and card.rows == 2 and math.abs((card.seconds or -99) - raceSeconds) < 1.5 and (card.timeShown or "") ~= "" and card.timeShown ~= "-"
+				and card.reindeer == row.completed and card.toys == row.toys and card.hearts == row.catches
+				and string.find(tostring(card.reindeerShown), string.format("%d of %d", row.completed, levelCount), 1, true) ~= nil
+				and string.find(tostring(card.toysShown), tostring(row.toys), 1, true) == 1 and card.heartsShown == tostring(row.catches),
+			string.format("rows %s, %s s (the race took %.1f), %s/%s/%s against %s/%s/%s", tostring(card.rows), tostring(card.seconds), raceSeconds, tostring(card.reindeer), tostring(card.toys), tostring(card.hearts), row and tostring(row.completed), row and tostring(row.toys), row and tostring(row.catches)))
+		check(string.format("results: %s's card names what they did well (%s)%s", player.Name, table.concat(card.did or {}, " / "), won and ", the winner's first" or ""), #(card.did or {}) >= 1 and card.iWon == won and (not won or string.find(card.did[1], string.format("all %d reindeer", levelCount), 1, true) ~= nil), table.concat(card.did or {}, " / "))
+		check(string.format("results: on %s's screen RACE AGAIN is the card's one big button, and the hearts, the magic buttons, the AUTO strip, the hint and OPEN PRESENT are off the screen", player.Name), card.again == true and card.againLabel == "RACE AGAIN" and snap.statsVisible == false and snap.screen.autoVisible == false and snap.screen.objectiveVisible == false and snap.openVisible == false, string.format("%s / stats %s auto %s hint %s open %s", tostring(card.againLabel), tostring(snap.statsVisible), tostring(snap.screen.autoVisible), tostring(snap.screen.objectiveVisible), tostring(snap.openVisible)))
+		check(string.format("results: %s on %s's screen (%d waves of confetti, %d fireworks so far)", won and "the winner's celebration is the big one" or "a little confetti and the fireworks", player.Name, snap.screen.confettiWaves or 0, snap.screen.fireworks or 0), (snap.screen.confettiWaves or 0) >= 1 and (snap.screen.fireworks or 0) >= 1, string.format("%s / %s", tostring(snap.screen.confettiWaves), tostring(snap.screen.fireworks)))
 	end
 	forgedOk, forgedWhy = actions.grab(L, 2, 1)
 	check("race: nothing can be done during the results", forgedOk == false and l.gift == nil, forgedWhy)

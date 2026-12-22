@@ -902,6 +902,129 @@ local function syncBases()
 	end
 end
 
+-- rc4 screen: the walkable way from a racer to where their arrow points, as a few
+-- corners for the sparkle trail and the arrow on that racer's own screen
+-- (RRPath: "x,z;x,z;..." in studs, the first being where the racer was when it
+-- was worked out and the last the goal; "" when there is nowhere to point). It is read-only: worked out from the same maps
+-- the reindeer and the AI racers use (shared/Nav, layout.route), it changes
+-- nothing in the race, and nothing a device sends is read for it.
+--   in the village     layout.route: along the ring road and round the winners' podium
+--   in a territory     round the walls, by the ways a player fits through
+-- Cheap by design: a way is worked out again only when the goal changes or the
+-- racer has walked GUIDE_STEP studs; a straight line that is free needs no
+-- search; and at most one search is made in any one sync, each racer at most
+-- three a second (the AI racers' own limit is one search per update). The
+-- longest search measured in a test session took 0.6 ms.
+local GuideNav = require(shared:WaitForChild("Nav"))
+local GUIDE_CORNERS = Config.SCREEN_TRAIL_CORNERS or 12 -- corners sent (the trail on a device has this many pieces)
+local GUIDE_STEP = 3 -- studs a racer walks before their way is looked at again
+local GUIDE_SEARCH_SECONDS = 0.35
+local GUIDE_SEARCH_LIMIT = 30000 -- squares looked at, at most, in one search (as for the AI racers)
+local guideSearches = 0 -- searches in this sync
+local guideCounts = { searches = 0, straight = 0, worst = 0 } -- since the server started (for the tests' report; worst = the longest search, in seconds)
+
+-- Adds the corners of the way from (lx, lz) to (tx, tz) inside a region to
+-- `out` (world points). Returns false if it has to wait for its turn to search.
+local function guideInRegion(session, region, lx, lz, tx, tz, t, out)
+	local nav = region.nav
+	local gx, gz = GuideNav.nearestFree(nav, "player", tx, tz, 4)
+	tx, tz = gx or tx, gz or tz
+	local sx, sz = GuideNav.nearestFree(nav, "player", lx, lz, 3)
+	if not sx or GuideNav.clear(nav, "player", sx, sz, tx, tz) then
+		-- nothing in the way (or the racer is off this map): straight there
+		guideCounts.straight = guideCounts.straight + 1
+		table.insert(out, region.toWorld(sx or lx, 0, sz or lz))
+		table.insert(out, region.toWorld(tx, 0, tz))
+		return true
+	end
+	if guideSearches >= 1 or t < (session.guideSearchAt or 0) then
+		return false
+	end
+	table.insert(out, region.toWorld(sx, 0, sz)) -- where the way starts
+	guideSearches = guideSearches + 1
+	guideCounts.searches = guideCounts.searches + 1
+	session.guideSearchAt = t + GUIDE_SEARCH_SECONDS
+	local started = os.clock()
+	local path = GuideNav.path(nav, "player", sx, sz, tx, tz, GUIDE_SEARCH_LIMIT)
+	guideCounts.worst = math.max(guideCounts.worst, os.clock() - started)
+	if not path or #path == 0 then
+		table.insert(out, region.toWorld(tx, 0, tz))
+		return true
+	end
+	local limit = #out + GUIDE_CORNERS
+	-- the path is a string of squares: pull it tight. From where the racer is, the
+	-- furthest square that can be walked to in a straight line is the first corner; and so on.
+	local x, z, index = sx, sz, 0
+	while index < #path and #out < limit do
+		local reach = GuideNav.furthestVisible(nav, "player", x, z, path, index, 60)
+		if reach <= index then
+			reach = index + 1 -- (the next square can always be stepped to)
+		end
+		index = reach
+		x, z = path[index].x, path[index].z
+		table.insert(out, region.toWorld(x, 0, z))
+	end
+	return true
+end
+
+local function guidePath(session, p, objective, target, t)
+	local wanted = objective == "GoToRegion" or objective == "GrabPresent" or objective == "Run" or objective == "BackToSafe"
+	local position = wanted and positionOf(session) or nil
+	if not position or (objective ~= "Run" and not target) then
+		session.guide = nil
+		return ""
+	end
+	local key = objective .. (target and string.format(":%d:%d", math.floor(target.X + 0.5), math.floor(target.Z + 0.5)) or "")
+	local guide = session.guide
+	if guide and guide.key == key and (position.x - guide.x) ^ 2 + (position.z - guide.z) ^ 2 < GUIDE_STEP * GUIDE_STEP then
+		return guide.text
+	end
+	local out = {}
+	local done = true
+	local inVillage = layout.inVillage(position.x, position.z, 0)
+	local region = layout.regions[inVillage and p.level or layout.regionAt(position.x, position.z)]
+	local lx, lz = region.toLocal(position.x, position.z)
+	if objective == "GoToRegion" then
+		if inVillage then
+			table.insert(out, position)
+			for _, point in ipairs(layout.route(position.x, position.z, target.X, target.Z)) do
+				table.insert(out, point)
+			end
+		elseif region.index == p.level then
+			local tx, tz = region.toLocal(target.X, target.Z)
+			done = guideInRegion(session, region, lx, lz, tx, tz, t, out)
+		else
+			-- in somebody else's territory: out of it by its own way in, then round the village
+			done = guideInRegion(session, region, lx, lz, 0, 6, t, out)
+			local door = out[#out]
+			if done and door then
+				for _, point in ipairs(layout.route(door.x, door.z, target.X, target.Z)) do
+					table.insert(out, point)
+				end
+			end
+		end
+	elseif objective == "Run" then
+		-- home: the nearest bit of the village, as the AI racers reckon it
+		local hx, hz = Rivals.homePoint(Config.VILLAGE_RADIUS, lx, lz)
+		done = guideInRegion(session, region, lx, lz, hx, hz, t, out)
+	else
+		local tx, tz = region.toLocal(target.X, target.Z)
+		done = guideInRegion(session, region, lx, lz, tx, tz, t, out)
+	end
+	if not done then
+		-- (waiting for its turn to search: the way it had, or none, until then)
+		return guide and guide.key == key and guide.text or ""
+	end
+	local pieces = {}
+	for i = 1, math.min(#out, GUIDE_CORNERS + 1) do
+		pieces[i] = string.format("%.1f,%.1f", out[i].x, out[i].z)
+	end
+	local text = table.concat(pieces, ";")
+	session.guide = { key = key, x = position.x, z = position.z, text = text }
+	return text
+end
+-- rc4 screen: (end of the block)
+
 local lastPhase = nil
 local function syncGlobals()
 	if remotes:GetAttribute("Phase") ~= core.phase then
@@ -963,6 +1086,7 @@ end
 
 local function syncPlayers()
 	local t = now()
+	guideSearches = 0 -- rc4 screen: (see guidePath)
 	for _, session in pairs(sessions) do
 		local p = core.players[session.id]
 		if p then
@@ -1063,6 +1187,8 @@ local function syncPlayers()
 				session.attrs.RRTarget = target
 				session.player:SetAttribute("RRTarget", target)
 			end
+			-- rc4 screen: the walkable way there, for the trail and the arrow on this racer's screen
+			setAttr(session, "RRPath", guidePath(session, p, objective, target, t))
 			syncCarryVisual(session, p)
 			if session.tag and session.tag.Parent then
 				local text = plainName(session.player.DisplayName)
@@ -1154,6 +1280,7 @@ if Hooks then
 	Hooks.rivals = rivals
 	Hooks.rivalViews = rivalViews
 	Hooks.perf = perf
+	Hooks.guideCounts = guideCounts -- rc4 screen: how many ways were searched for, and how many were straight
 	Hooks.serverName = SERVER_NAME
 	Hooks.now = now
 	-- (a test session cannot add or bring back a client, so the tests call these two themselves)

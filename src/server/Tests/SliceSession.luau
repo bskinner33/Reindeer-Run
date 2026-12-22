@@ -23,6 +23,7 @@ local Players = game:GetService("Players")
 local CollectionService = game:GetService("CollectionService")
 
 local Driver = require(script.Parent:WaitForChild("Driver"))
+local Nav = require(game:GetService("ReplicatedStorage"):WaitForChild("ReindeerRun"):WaitForChild("Nav"))
 local Hooks = Driver.Hooks
 local info = Driver.info
 local check = Driver.check
@@ -65,6 +66,41 @@ local function measureSpeed(player, seconds)
 	end
 	local moved = Vector3.new(root.Position.X - from.X, 0, root.Position.Z - from.Z).Magnitude
 	return moved / (os.clock() - started)
+end
+
+-- "x,z;x,z;..." -> { { x, z }, ... }
+local function points(text)
+	local list = {}
+	for x, z in string.gmatch(text or "", "(-?[%d%.]+),(-?[%d%.]+)") do
+		table.insert(list, { x = tonumber(x), z = tonumber(z) })
+	end
+	return list
+end
+
+-- The sparkle trail as the player's device draws it (from their feet, corner by
+-- corner, to the goal): does any stretch of it cross the ground the winners'
+-- podium stands on, or go through a wall of a territory? Returns nil, or what is wrong.
+local function trailProblem(layout, list)
+	for i = 2, #list do
+		local a, b = list[i - 1], list[i]
+		if layout.crossesPodium(a.x, a.z, b.x, b.z) then
+			return string.format("the stretch from %.0f,%.0f to %.0f,%.0f crosses the podium", a.x, a.z, b.x, b.z)
+		end
+		-- a stretch that lies in a territory is judged on that territory's own map of walls
+		-- (the first stretch starts at the player's feet, which may be a step from where the server last saw them)
+		local midX, midZ = (a.x + b.x) / 2, (a.z + b.z) / 2
+		if not layout.inVillage(midX, midZ, -2) then
+			local region = layout.regions[layout.regionAt(midX, midZ)]
+			local ax, az = region.toLocal(a.x, a.z)
+			local bx, bz = region.toLocal(b.x, b.z)
+			local sx, sz = Nav.nearestFree(region.nav, "player", ax, az, 2)
+			local tx, tz = Nav.nearestFree(region.nav, "player", bx, bz, 2)
+			if sx and tx and Nav.index(region.nav, ax, az) and Nav.index(region.nav, bx, bz) and not Nav.clear(region.nav, "player", sx, sz, tx, tz) then
+				return string.format("the stretch from %.0f,%.0f to %.0f,%.0f goes through a wall", a.x, a.z, b.x, b.z)
+			end
+		end
+	end
+	return nil
 end
 
 function SliceSession.main(args)
@@ -229,6 +265,12 @@ function SliceSession.main(args)
 	check("start: the READY button has gone and the race screen is up: hearts, level 1, what to do", snap.lobbyOpen == false and snap.livesAttr == config.LIVES and snap.objectiveAttr == "GoToRegion" and has(snap.banner, "Level 1"), tostring(snap.lobbyOpen) .. " / " .. tostring(snap.objectiveAttr) .. " / " .. tostring(snap.banner))
 	check("start: a first-time player is led step by step (1/5), with an arrow and a sparkling trail to Comet", snap.step == "1/5" and snap.marker == true and snap.trail == true and has(snap.objective, "COMET"), tostring(snap.step) .. " / " .. tostring(snap.objective))
 	check("start: the race clock says GO!", world.hq.clock.Text == "GO!", world.hq.clock.Text)
+	do
+		local guide = (snap.screen or {}).guide or {}
+		local mouth1 = layout.regions[1].toWorld(0, 0, -10)
+		local list = points(guide.way)
+		check("start: the trail runs from the player's feet to Comet's way in, and a column of light stands there", #list >= 2 and flat(list[#list], mouth1) < 4 and guide.lightX ~= nil and hypot(guide.lightX - mouth1.x, guide.lightZ - mouth1.z) < 4, string.format("%d points, light at %s,%s", #list, tostring(guide.lightX), tostring(guide.lightZ)))
+	end
 	check("start: every AI racer shows in the standings, marked as AI", snap.aiRows == 5 and snap.standingsRows == 6, tostring(snap.aiRows) .. " of " .. tostring(snap.standingsRows))
 
 	-- 3. Into Comet's territory -------------------------------------------------------------------
@@ -252,6 +294,7 @@ function SliceSession.main(args)
 	local tries, escaped = 0, false
 	local grabbedAt, exposure, chased, wakeSeen, carrySnap = 0, 0, false, nil, nil
 	local refusedUnsafe = nil
+	local chaseSeen = nil
 	while not escaped and tries < 6 and core.phase == "Racing" do
 		tries = tries + 1
 		if p.timeoutUntil > 0 then
@@ -283,6 +326,22 @@ function SliceSession.main(args)
 					task.wait(0.05)
 				end
 			end)
+			-- (a look at the player's screen a few seconds into the run, while the reindeer is after them)
+			task.spawn(function()
+				local limit = os.clock() + 12
+				while watching and chaseSeen == nil and os.clock() < limit do
+					if deer.mode == "chase" and p.gift ~= nil and not p.secured then
+						local look = snapshot(P) or {}
+						local words = look.screen and look.screen.chase
+						if words and has(words.text, "is chasing") then
+							chaseSeen = words
+							chaseSeen.way = look.screen.guide and look.screen.guide.way
+							chaseSeen.marker = look.marker
+						end
+					end
+					task.wait(0.3)
+				end
+			end)
 			escaped = runHome(P)
 			watching = false
 			exposure = os.clock() - grabbedAt
@@ -298,6 +357,12 @@ function SliceSession.main(args)
 	end
 	check(string.format("escape: the player got the present over the green line (try %d; %.0f seconds on the run)", tries, exposure), escaped)
 	check("escape: it was a real escape: the reindeer woke and came after the player", chased, deer.mode)
+	check(string.format("escape: while it chases, the screen says so in words of its own (\"%s\"), with an arrow that turns towards the reindeer and how far away it is (\"%s\")", tostring(chaseSeen and chaseSeen.text), tostring(chaseSeen and chaseSeen.far)), chaseSeen ~= nil and has(chaseSeen.text, string.upper(config.LEVELS[1].name)) and chaseSeen.pointer == true and string.match(tostring(chaseSeen.far), "^%d+ steps$") ~= nil, chaseSeen and tostring(chaseSeen.text))
+	if chaseSeen then
+		local list = points(chaseSeen.way)
+		local wrong = trailProblem(layout, list)
+		check(string.format("escape: on the run home the trail leads to the green line by a way that can be walked (%d corners)", math.max(0, #list - 2)), chaseSeen.marker == true and #list >= 2 and hypot(list[#list].x, list[#list].z) < R + 1 and wrong == nil, wrong or tostring(chaseSeen.way))
+	end
 	check(string.format("escape: no trivial pickup - the run home took %.1f seconds (at least 5)", exposure), exposure >= 5, exposure)
 	if not escaped then
 		watch.running = false
@@ -338,6 +403,32 @@ function SliceSession.main(args)
 	pressButton(P, "Open", true)
 	task.wait(0.5)
 	check("abuse: OPEN sent again and again gives nothing more", #p.toys == 1 and p.completed == 1 and p.level == 2 and p.gift == nil)
+	-- from one level to the next: the banner celebrates, the arrow and the trail lead on at once
+	local nextLevel = config.LEVELS[2]
+	local mouthNext = layout.regions[2].toWorld(0, 0, -10)
+	do
+		local openedAt = p.lastOpenAt or Hooks.now()
+		snap = snapshot(P) or {}
+		local screen = snap.screen or {}
+		local guide = screen.guide or {}
+		check("next level: the banner celebrates the level that is done (\"LEVEL 1 COMPLETE!\"), and so does the toy card", has(screen.transitionDone, "LEVEL 1 COMPLETE!"), tostring(screen.transitionDone))
+		local retargeted = guide.goalX ~= nil and hypot(guide.goalX - mouthNext.x, guide.goalZ - mouthNext.z) < 4
+		local delay = (guide.retargetAt or math.huge) - openedAt
+		check(string.format("next level: the arrow and the trail turned to the next reindeer's way in %.2f seconds after the present was opened (the player's device, by the server's clock)", delay), retargeted and delay < 1.0, string.format("goal %s,%s", tostring(guide.goalX), tostring(guide.goalZ)))
+		local list = points(guide.way)
+		local wrong = trailProblem(layout, list)
+		check(string.format("next level: the trail leads to the next way in (%d corners) and no stretch of it crosses the podium's ground or goes through a wall", math.max(0, #list - 2)), #list >= 2 and flat(list[#list], mouthNext) < 4 and wrong == nil, wrong or guide.way)
+		check("next level: a column of light marks the next territory's way in", guide.lightX ~= nil and hypot(guide.lightX - mouthNext.x, guide.lightZ - mouthNext.z) < 4 and (guide.lightHeight or 0) >= 100, string.format("%s,%s", tostring(guide.lightX), tostring(guide.lightZ)))
+		-- then the next reindeer: its name, its level number and what it is known for
+		waitFor(function()
+			return Hooks.now() - openedAt > (config.SCREEN_LEVEL_COMPLETE_SECONDS or 2.4) + 0.4
+		end, 6)
+		snap = snapshot(P) or {}
+		screen = snap.screen or {}
+		local announced = screen.transitionNext
+		check(string.format("next level: then it names the next reindeer, its level and what it is known for (\"%s\")", tostring(announced)), has(announced, "NEXT: LEVEL 2") and has(announced, string.upper(nextLevel.name)) and has(announced, nextLevel.place) and has(announced, nextLevel.signature or nextLevel.blurb), tostring(announced))
+		check("next level: nothing has to be pressed for any of it: the player can walk on (no card over the game but the toy's, which a tap or a step among the reindeer puts away)", snap.modalTitle == nil and snap.objectiveAttr == "GoToRegion", tostring(snap.modalTitle))
+	end
 	local firstPower = nil
 	for _, name in ipairs(config.FIRST_TOY_POWERS) do
 		if core:powerLevel(p, name) > 0 then
@@ -364,10 +455,17 @@ function SliceSession.main(args)
 		task.wait(0.6)
 		local walkSpeed = humanoid.WalkSpeed
 		local before = measureSpeed(P, 0.8)
+		local ownBefore = Driver.ask(P, "motion", { seconds = 0.8 }) or {}
+		if (ownBefore.mean or 0) > 1 then
+			before = ownBefore.mean -- (as the player's own device moved it)
+		end
 		local fovBefore = (snapshot(P) or {}).fov
 		humanoid:MoveTo(Vector3.new(away.x, a0.y, away.z))
-		-- watch the character for the whole press: the fastest it was told to go, and the fastest it went
-		local boosted, during, sawFx, sampling = walkSpeed, 0, nil, true
+		-- watch the character for the whole press. From the server: the fastest it was
+		-- told to go, and what the server saw of it in each tenth of a second (which
+		-- arrives late and in lumps: a lump can hold more than a tenth of a second's
+		-- steps, so this reading can be above anything the character really did).
+		local boosted, seenFastest, sawFx, sampling = walkSpeed, 0, nil, true
 		task.spawn(function()
 			local root = rootOf(P)
 			local last, lastAt = root.Position, os.clock()
@@ -379,20 +477,30 @@ function SliceSession.main(args)
 				end
 				boosted = math.max(boosted, h.WalkSpeed)
 				local t = os.clock()
-				during = math.max(during, Vector3.new(r.Position.X - last.X, 0, r.Position.Z - last.Z).Magnitude / (t - lastAt))
+				seenFastest = math.max(seenFastest, Vector3.new(r.Position.X - last.X, 0, r.Position.Z - last.Z).Magnitude / (t - lastAt))
 				last, lastAt = r.Position, t
 				if P:GetAttribute("RRSpeed") and P:GetAttribute("RRSpeed") > walkSpeed + 2 then
 					sawFx = true
 				end
 			end
 		end)
+		local pressedMagicAt = os.clock()
 		local used = pressPower(P, firstPower)
 		task.wait(0.4)
 		sampling = false
+		-- From the player's own device, step by step: the ground covered over the whole
+		-- burst, its fastest tenth of a second, the fastest the physics engine ever
+		-- had the character, and the highest walk speed the server had set for it.
+		local stats = config.POWERS[firstPower].levels[core:powerLevel(p, firstPower)]
+		local own = Driver.ask(P, "motion", { seconds = os.clock() - pressedMagicAt + 0.2, above = before + stats.speed * 0.3 }) or {}
+		local during = own.peak or 0
 		snap = snapshot(P) or {}
-		local stats = config.POWERS[firstPower].levels[1]
-		check(string.format("magic: pressing %s works at once: the button lights up or rests, and the server agreed", firstPower), used.sent == true and used.before == "ready" and (used.state == "active" or used.state == "resting") and (snap.notes or {}).PowerUsed == 1, tostring(used.before) .. " -> " .. tostring(used.state))
-		check(string.format("magic: the real character really moves faster (%.1f -> %.1f studs a second; walk speed %.0f -> %.0f)", before, during, walkSpeed, boosted), boosted > walkSpeed + 2 or during > before + 2, during)
+		check(string.format("magic: pressing %s works at once: the button lights up or rests, and the server agreed", firstPower), used.sent == true and used.before == "ready" and (used.state == "active" or used.state == "resting") and (snap.notes or {}).PowerUsed == 1 and (used.uses or 0) == 1, tostring(used.before) .. " -> " .. tostring(used.state))
+		check(string.format("magic: the real character really moves faster (%.1f -> %.1f studs a second at its fastest tenth of a second, on its own device; walk speed %.0f -> %.0f)", before, during, walkSpeed, boosted), boosted > walkSpeed + 2 and during > before + 2, during)
+		local burstSpeed = (own.fast or 0) > 0.05 and (own.fastCovered or 0) / own.fast or 0
+		info(string.format("magic: the burst on the device: %.1f studs in %.2f seconds (%.1f studs a second over the whole burst), %.1f at its fastest tenth of a second, %.1f as the physics engine had it at its fastest, %.1f in its fastest single frame; the server had set %.0f. What the server saw in its own tenths of a second: %.1f at the fastest", own.fastCovered or 0, own.fast or 0, burstSpeed, own.peak or 0, own.peakVelocity or 0, own.peakFrame or 0, own.walkSpeedMax or 0, seenFastest))
+		-- (a tenth of a second measured over six frames can be a frame's worth out: 8%)
+		check(string.format("magic: the character never goes faster than the speed the server set (%.1f on the device at its fastest, %.1f over the whole burst; set: %.0f)", math.max(own.peak or 0, own.peakVelocity or 0), burstSpeed, own.walkSpeedMax or 0), (own.walkSpeedMax or 0) > 0 and (own.peakVelocity or 0) <= own.walkSpeedMax * 1.03 + 0.5 and (own.peak or 0) <= own.walkSpeedMax * 1.08 + 0.5 and burstSpeed <= own.walkSpeedMax * 1.03 + 0.5, string.format("velocity %.1f, tenth %.1f, burst %.1f, set %.1f", own.peakVelocity or 0, own.peak or 0, burstSpeed, own.walkSpeedMax or 0))
 		check("magic: every screen is told how fast the racer may go right now (what the gold streak is drawn from)", sawFx == true, tostring(P:GetAttribute("RRSpeed")))
 		info(string.format("magic: streak on the player's own screen when looked at a second later: '%s'; view %s -> %s degrees", tostring(snap.fx), tostring(fovBefore), tostring(snap.fov)))
 		check("magic: the try-it bubble goes away once the button has been used", snap.coachAttr == "", snap.coachAttr)
@@ -401,7 +509,7 @@ function SliceSession.main(args)
 		check("magic: afterwards the button rests, with the seconds counting down on it", snap.powerStates ~= nil and snap.powerStates[firstPower] == "resting", snap.powerStates and tostring(snap.powerStates[firstPower]))
 		local again = pressPower(P, firstPower)
 		local why = Hooks.lastDenied[P] and Hooks.lastDenied[P].reason
-		check("magic: pressing it while it rests does nothing, and the screen says why", again.state == "resting" and why == "PowerResting", tostring(why))
+		check("magic: pressing it while it rests does nothing, and the screen says why", again.state == "resting" and why == "PowerResting" and string.match(tostring(again.count), "^%d+s$") ~= nil and has(again.toast, "resting"), tostring(why) .. " / " .. tostring(again.count) .. " / " .. tostring(again.toast))
 		check("magic: back to the ordinary speed afterwards", math.abs(humanoid.WalkSpeed - walkSpeed) < 0.01, humanoid.WalkSpeed)
 		Driver.stop(P)
 	end
@@ -410,10 +518,41 @@ function SliceSession.main(args)
 	snap = snapshot(P) or {}
 	local target = P:GetAttribute("RRTarget")
 	local mouth2 = layout.regions[2].mouth
-	check("next: the hint, the arrow and the trail lead straight on to the next reindeer", snap.objectiveAttr == "GoToRegion" and has(snap.banner, "Level 2") and snap.marker == true and typeof(target) == "Vector3" and flat({ x = target.X, z = target.Z }, mouth2) < 40, tostring(snap.objectiveAttr) .. " / " .. tostring(snap.banner))
+	check("next: the hint, the arrow and the trail lead straight on to the next reindeer", snap.objectiveAttr == "GoToRegion" and has(string.upper(tostring(snap.banner)), "LEVEL 2") and snap.marker == true and typeof(target) == "Vector3" and flat({ x = target.X, z = target.Z }, mouth2) < 40, tostring(snap.objectiveAttr) .. " / " .. tostring(snap.banner))
 	walkStarted = os.clock()
 	check("next: and walking there takes the player into the second territory", goToRegion(P) and p.level == 2 and p.inArena == true)
 	info(string.format("from opening the first present to standing in the second territory: %.0f seconds of walking", os.clock() - walkStarted))
+	do
+		-- inside the territory the trail leads to a present by a way that can be walked.
+		-- Looked at here and again further in, where the houses and walls are.
+		local looks, worst, corners = 0, nil, 0
+		local region2 = layout.regions[2]
+		local function lookAtTrail()
+			task.wait(0.6)
+			local s2 = snapshot(P) or {}
+			local guide = (s2.screen or {}).guide or {}
+			local list = points(guide.way)
+			if #list >= 2 then
+				looks = looks + 1
+				corners = math.max(corners, #list - 2)
+				worst = worst or trailProblem(layout, list)
+			end
+			return s2, guide
+		end
+		local s2, guide = lookAtTrail()
+		check("next: in the territory the light at the way in has gone, and the arrow and the trail point at a present", guide.lightX == nil and s2.objectiveAttr == "GrabPresent" and s2.marker == true, string.format("light %s, %s", tostring(guide.lightX), tostring(s2.objectiveAttr)))
+		for _, spot in ipairs({ { 0, -40 }, { 0.5 * region2.halfWidth(-70), -70 }, { 0, -95 } }) do
+			local goal = region2.toWorld(spot[1], 0, spot[2])
+			walkTo(P, goal, { level = 2, radius = 4, timeout = 14, untilTrue = function()
+				return p.gift ~= nil or not p.inArena
+			end })
+			Driver.stop(P)
+			lookAtTrail()
+		end
+		check(string.format("next: at %d places in the second territory no stretch of the trail goes through a wall (up to %d corners)", looks, corners), looks >= 2 and worst == nil, worst or looks)
+		local counts = Hooks.guideCounts or {}
+		info(string.format("the server worked out %d ways round walls for the trail in this session (longest search %.1f ms) and found %d straight lines free", counts.searches or 0, (counts.worst or 0) * 1000, counts.straight or 0))
+	end
 
 	-- The AI racers, meanwhile -------------------------------------------------------------------------------
 	local aiDone = 0
@@ -434,6 +573,7 @@ function SliceSession.main(args)
 
 	-- Health --------------------------------------------------------------------------------------------------
 	watch.running = false
+	check("movement: with the first toy's magic used, the server's two movement checks never judged the honest player too fast", core.tooFast.budget == 0 and core.tooFast.pace == 0, string.format("teleport check %d, pace check %d", core.tooFast.budget, core.tooFast.pace))
 	check(string.format("rules: nothing was ever duplicated, skipped or out of range (looked %d times)", watch.looks), watch.problem == nil, watch.problem)
 	snap = snapshot(P) or {}
 	check("client: no script errors during the whole session", snap.errors ~= nil and #snap.errors == 0, snap.errors and table.concat(snap.errors, " | "))
