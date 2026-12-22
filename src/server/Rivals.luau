@@ -694,8 +694,9 @@ function Rivals:_stepBot(bot, p, now, dt)
 			return
 		end
 	end
-	if Nav.index(region.nav, lx, lz) == nil then
-		-- not on this region's map yet: round the village on the ring road to its way in.
+	if Nav.index(region.nav, lx, lz) == nil or (self.layout.inVillage(bot.x, bot.z, 0) and Nav.blocked(region.nav, "player", lx, lz)) then
+		-- not on this region's map yet (or on a square of it that is another territory's
+		-- ground, just inside the safe line): round the village on the ring road to its way in.
 		-- It has not picked a present: it will look when it gets there.
 		bot.target = nil
 		self:_walkWorld(bot, region.mouth.x, region.mouth.z, speed, dt, now)

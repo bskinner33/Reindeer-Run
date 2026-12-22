@@ -367,7 +367,9 @@ function Bot:step()
 		self.path = nil
 		return
 	end
-	if sim.layout.inVillage(pos.x, pos.z, 0) and Nav.index(region.nav, lx, lz) == nil then
+	-- (just inside the safe line beside another territory's way in, a racer stands on a
+	-- square of this territory's map that is not this territory's ground: still the village)
+	if sim.layout.inVillage(pos.x, pos.z, 0) and (Nav.index(region.nav, lx, lz) == nil or Nav.blocked(region.nav, "player", lx, lz)) then
 		-- walk round the village on the ring road to the region's mouth
 		local route = sim.layout.route(pos.x, pos.z, region.mouth.x, region.mouth.z)
 		local point = route[1]
@@ -834,7 +836,7 @@ function BotSim.placement(levels)
 	return lines, trivial, impossible, hard, hopeless
 end
 
-function BotSim.report(firstOnly)
+function BotSim.report(firstOnly, levels)
 	local lines = {}
 	local sim = TestKit.newSim({})
 	local config = sim.config
@@ -842,11 +844,12 @@ function BotSim.report(firstOnly)
 		-- one go at every place for each kind of pretend player (the placement report,
 		-- `map`, is the one that takes six and more at every place with no toys)
 		options.goes = { 0 }
+		options.levels = levels -- (nil: every level)
 		local results = BotSim.measure(options)
 		table.insert(lines, "DIFFICULTY  " .. title)
 		table.insert(lines, "DIFFICULTY  level      player     | green: home/tries secs | red: home/tries secs | gold: home/tries secs | caught by")
 		for level, info in ipairs(config.LEVELS) do
-			for _, kind in ipairs(KINDS) do
+			for _, kind in ipairs(levels and not table.find(levels, level) and {} or KINDS) do
 				local cells = {}
 				local hows = {}
 				for _, tier in ipairs(config.GIFT_TIERS) do

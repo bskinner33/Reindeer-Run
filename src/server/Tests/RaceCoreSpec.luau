@@ -690,10 +690,16 @@ test("normal running, a Zoom and a lag spike do not trip the movement check", fu
 		sim:advance(1.5)
 		local pos = sim.pos[A]
 		local lx, lz = region.toLocal(pos.x, pos.z)
-		local world = region.toWorld(lx + (lx > 0 and -1 or 1) * a.speed * 1.5, 0, lz)
+		-- (sideways, away from the reindeer, and not out of the territory)
+		local deer = sim.core.deer[1]
+		local side = lx >= deer.x and 1 or -1
+		if not region.inside(lx + side * a.speed * 1.5, lz, -6) then
+			side = -side
+		end
+		local world = region.toWorld(lx + side * a.speed * 1.5, 0, lz)
 		sim.pos[A] = { x = world.x, y = pos.y, z = world.z }
 		sim:step()
-		expect(a.gift ~= nil, "lag catch-up is tolerated")
+		expect(a.gift ~= nil, "lag catch-up is tolerated (" .. tostring(a.lastCatchCause) .. ")")
 		eq(a.lives, 3, "no penalty")
 	end
 end)

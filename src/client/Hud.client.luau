@@ -1392,7 +1392,10 @@ local function refresh()
 			if lobbyOn and winner ~= "" and remotes:GetAttribute("EndReason") ~= "TimeUp" then
 				-- the ceremony first: the winner's name, large, and a look at the podium; then the card
 				local mine = remotes:GetAttribute("WinnerId") == player.UserId
-				showToast(mine and string.format("🏆 YOU WIN! 🏆\nYou beat all %d reindeer!", LEVEL_COUNT) or ("🏆 " .. winner .. " wins!"), GOLD, CEREMONY.winner - 0.2)
+				-- (a race is won by beating the last reindeer, the boss: say so, by name)
+				local last = Config.LEVELS[LEVEL_COUNT]
+				local beaten = (last and last.boss) and (string.upper(last.name) .. " IS BEATEN!\n") or ""
+				showToast(beaten .. (mine and string.format("🏆 YOU WIN! You beat all %d reindeer! 🏆", LEVEL_COUNT) or ("🏆 " .. winner .. " wins!")), GOLD, CEREMONY.winner - 0.2)
 				task.delay(CEREMONY.winner, function()
 					if remotes:GetAttribute("Phase") == "Results" and modalKind == nil then
 						openResults()

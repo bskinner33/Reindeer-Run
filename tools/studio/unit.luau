@@ -30,7 +30,7 @@ local okBalance, balance = pcall(function()
 	if REPORTS ~= "all" and REPORTS ~= "balance" then
 		return {}
 	end
-	return require(tests:WaitForChild("BotSim")).report()
+	return require(tests:WaitForChild("BotSim")).report(false, LEVELS)
 end)
 if okBalance then
 	for _, line in ipairs(balance) do

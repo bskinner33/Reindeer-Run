@@ -781,6 +781,8 @@ end
 -- ways a person is slower, so that the AI racers can be set against something.
 local PEOPLE = {
 	{ name = "slow player", pace = 0.72, reaction = 0.9, hesitation = 1.5, admire = 12, pause = 6, every = 4, powers = false },
+	-- (candidate 4: between the two - somebody young who runs flat out but dithers, and who presses a toy's button now and then)
+	{ name = "young player", pace = 0.8, reaction = 0.8, hesitation = 1.2, admire = 10, pause = 5, every = 5, powers = true },
 	{ name = "steady player", pace = 0.85, reaction = 0.6, hesitation = 0.8, admire = 7, pause = 4, every = 7, powers = true },
 	{ name = "quick player", pace = 0.97, reaction = 0.35, hesitation = 0.4, admire = 3, pause = 1.5, every = 15, powers = true },
 }

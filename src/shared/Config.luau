@@ -88,7 +88,7 @@ Config.RIVAL_REFILL_SECONDS = 20 -- a workshop that came free during a race gets
 -- true: a race against AI racers counts as a race in the Toy Book ("Races", "Wins"
 -- and their trophies). false: only races against other people do.
 Config.RIVAL_RACES_COUNT = true
-Config.RIVAL_REST_MAX_SECONDS = 60 -- the longest an AI racer ever stands admiring a toy (its rest and its patience together)
+Config.RIVAL_REST_MAX_SECONDS = 150 -- the longest an AI racer ever stands admiring a toy (its rest and its patience together)
 Config.RIVAL_THINK_SECONDS = 0.2 -- how often an AI racer looks around and changes its mind
 Config.RIVAL_REPATH_SECONDS = 1.2 -- how often one may work out a new way round the walls
 -- Who they are. Every number is a habit, never an advantage:
@@ -169,7 +169,11 @@ Config.RIVAL_ROSTER = {
 -- and `lead` is how many levels they may be ahead of the best person before they
 -- start to wait (0: as soon as they are ahead at all).
 Config.RIVAL_DIFFICULTIES = {
-	Gentle = { pace = 0.9, slow = 1.5, rest = 1.8, whim = 1.2, reach = 1.0, notice = 0.75, shortcuts = 0.6, magic = 0.6, patience = 4, lead = 0 },
+	-- (candidate 4: on Gentle an AI racer that is ahead of every person takes a long look at
+	-- each new toy - half a minute to a minute for every level it is ahead, two and a half
+	-- minutes at the most - so that a young player who keeps going is not left far behind.
+	-- It never waits for somebody who leads.)
+	Gentle = { pace = 0.88, slow = 1.6, rest = 1.8, whim = 1.2, reach = 1.0, notice = 0.75, shortcuts = 0.6, magic = 0.6, patience = 10, lead = 0 },
 	Normal = { pace = 0.93, slow = 1.15, rest = 1.25, whim = 1.0, reach = 1.0, notice = 1.0, shortcuts = 1.0, magic = 1.0, patience = 1.5, lead = 1 },
 	Tough = { pace = 1.0, slow = 0.7, rest = 0.35, whim = 0.5, reach = 0.35, notice = 1.15, shortcuts = 1.3, magic = 1.2, patience = 0 },
 }
@@ -178,7 +182,7 @@ Config.RIVAL_DIFFICULTIES = {
 -- A race ends by itself after this long. Nobody wins a race that runs out of
 -- time: the results show how far everyone got, then a new race starts.
 -- 0 switches the limit off.
-Config.RACE_TIME_LIMIT_SECONDS = 40 * 60
+Config.RACE_TIME_LIMIT_SECONDS = 45 * 60
 Config.RACE_TIME_WARNING_SECONDS = 60 -- "one minute left" message
 -- If no racer walks or uses a prompt for this long, the race is treated as
 -- abandoned and restarts (so anyone waiting for a turn gets one). Everybody is
@@ -275,7 +279,7 @@ Config.TROPHIES = {
 	{ key = "Presents50", icon = "🎄", name = "Present Pro", text = "Open 50 presents.", stat = "PresentsOpened", at = 50 },
 	{ key = "Gold", icon = "⭐", name = "Gold Rush", text = "Open a gold present.", stat = "GoldOpened", at = 1 },
 	{ key = "Escapes25", icon = "🦌", name = "Escape Artist", text = "Escape 25 times.", stat = "Escapes", at = 25 },
-	{ key = "AllSeven", icon = "🌟", name = "All Nine Reindeer", text = "Beat all nine reindeer.", stat = "Finishes", at = 1 },
+	{ key = "AllSeven", icon = "🌟", name = "All Nine Reindeer", text = "Beat all 9 reindeer.", stat = "Finishes", at = 1 },
 	{ key = "CleanWin", icon = "💨", name = "Never Caught", text = "Finish without being caught.", stat = "CleanFinishes", at = 1 },
 	{ key = "FirstRace", icon = "🏁", name = "Racer", text = "Stay to the end of a race.", stat = "RacesPlayed", at = 1 },
 	{ key = "FirstWin", icon = "🏆", name = "Champion", text = "Win a race.", stat = "Wins", at = 1 },
@@ -414,7 +418,7 @@ Config.LEVELS = {
 		lead = 0.5,
 		notice = 70,
 		hide = 2.5,
-		magic = 0.8,
+		magic = 0.55,
 		-- (candidate 4: the territory is narrower, so he dashes from a little nearer and rests a little longer)
 		charge = { range = 20, windup = 0.9, speed = 36, duration = 1.25, recover = 1.7, cooldown = 8.0 },
 	},
@@ -430,7 +434,7 @@ Config.LEVELS = {
 		lead = 0.6,
 		notice = 40,
 		hide = 5,
-		magic = 0.65,
+		magic = 0.45,
 		charge = { range = 18, windup = 1.0, speed = 35, duration = 1.1, recover = 1.7, cooldown = 7.8, again = { pause = 1.3, windup = 0.95 } },
 	},
 	{
@@ -445,7 +449,7 @@ Config.LEVELS = {
 		lead = 0.6,
 		notice = 44,
 		hide = 4,
-		magic = 0.55,
+		magic = 0.45,
 		charge = { range = 22, windup = 1.0, speed = 38, duration = 1.2, recover = 1.3, cooldown = 6.2 },
 		leap = { range = 20, windup = 0.85, air = 0.5, radius = 6, recover = 1.4, cooldown = 6.2 },
 		sway = { angle = 0.45, freq = 0.9 },
@@ -475,13 +479,13 @@ Config.LEVELS = {
 		theme = "summit",
 		depth = 412,
 		speed = 11.6,
-		gallop = 20,
+		gallop = 22,
 		lead = 0.6,
 		cutoff = 0.15, -- (a little of Vixen's habit: he leans towards your way home)
 		notice = 50,
 		hide = 5,
-		yawn = 0.3,
-		magic = 0.5,
+		yawn = 0.9,
+		magic = 0.4,
 		boss = true,
 		beam = { first = 3, cooldown = 6, near = 9, windup = 0.9, seconds = 1.8, arc = 1.3, half = 0.22, range = 90, searchArc = 2.8, mark = 8 },
 		charge = { range = 64, windup = 1.15, speed = 44, duration = 1.7, recover = 1.6, cooldown = 4.5, marked = true, still = true, overshoot = 32, fly = true },
