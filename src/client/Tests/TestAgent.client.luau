@@ -280,10 +280,23 @@ local function snapshot()
 	-- (rc4 look) and: names cut short or squeezed, tags of racers whose head and chest are
 	-- both out of sight, tags in the top of the screen (where the level dots are)
 	local tagsCut, tagsUnseen, tagsInTop, tagsDrawn, tagsSmallest = 0, 0, 0, 0, nil
+	local tagsDoubled = 0 -- tags drawn twice, one drawing on top of the other
 	local camera = workspace.CurrentCamera
 	local boxes = {}
 	for _, tag in ipairs(CollectionService:GetTagged("ReindeerRunNameTag")) do
 		tagsFar = math.max(tagsFar, tag.MaxDistance)
+		do
+			local plates = 0
+			for _, child in ipairs(tag:GetChildren()) do
+				if child.Name == "Plate" then
+					plates = plates + 1
+				end
+			end
+			local source = tag:FindFirstChild("Text")
+			if plates > 1 or (plates == 1 and source and source:IsA("TextLabel") and source.Visible) then
+				tagsDoubled = tagsDoubled + 1
+			end
+		end
 		local part = tag.Adornee or tag.Parent
 		local mine = player.Character and part and part:IsDescendantOf(player.Character)
 		if camera and part and part:IsA("BasePart") and tag.Enabled and not mine then
@@ -432,6 +445,7 @@ local function snapshot()
 		tagsCovering = tagsCovering,
 		tagsFar = tagsFar,
 		tagsCut = tagsCut,
+		tagsDoubled = tagsDoubled,
 		tagsUnseen = tagsUnseen,
 		tagsInTop = tagsInTop,
 		tagsDrawn = tagsDrawn,

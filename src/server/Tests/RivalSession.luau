@@ -568,6 +568,7 @@ local function solo(args, players)
 
 	-- 1. The AI racers do everything a person does, by themselves ------------------------------------
 	local seenCarry, seenLimbs = false, false
+	local tagLooks, tagFaults = 0, { cut = 0, covering = 0, top = 0, doubled = 0 }
 	waitFor(function()
 		local opened, withOne = 0, 0
 		for _, p in ipairs(bots()) do
@@ -602,6 +603,12 @@ local function solo(args, players)
 			local snap = snapshot(player)
 			if snap then
 				seenCarry = seenCarry or snap.rivalsCarrying >= 1
+				-- (rc4 look) the name tags, every time the screen is looked at during the race
+				tagLooks = tagLooks + 1
+				tagFaults.cut = math.max(tagFaults.cut, snap.tagsCut or 0)
+				tagFaults.covering = math.max(tagFaults.covering, snap.tagsCovering or 0)
+				tagFaults.top = math.max(tagFaults.top, snap.tagsInTop or 0)
+				tagFaults.doubled = math.max(tagFaults.doubled, snap.tagsDoubled or 0)
 				seenLimbs = seenLimbs or snap.rivalsAnimated >= 1
 			end
 		end
@@ -612,6 +619,7 @@ local function solo(args, players)
 	end
 	check("screen: the player sees an AI racer carrying its present", seenCarry)
 	check("screen: the AI racers' arms and legs move on the player's screen", seenLimbs)
+	check(string.format("screen: in %d looks at the player's screen during the race no name tag was cut short, covered another, lay in the top of the screen or was drawn twice", tagLooks), tagLooks >= 1 and tagFaults.cut == 0 and tagFaults.covering == 0 and tagFaults.top == 0 and tagFaults.doubled == 0, string.format("at worst %d cut, %d covering, %d in the top, %d drawn twice", tagFaults.cut, tagFaults.covering, tagFaults.top, tagFaults.doubled))
 	summary(watch)
 
 	-- 2. The race runs to its end: an AI racer wins it by itself -------------------------------------------
@@ -657,6 +665,7 @@ local function solo(args, players)
 		local function frames(act)
 			return tonumber(acts[act]) or 0
 		end
+		check("finish: after a whole race no name tag is drawn twice or cut short on the player's screen", snap ~= nil and snap.tagsDoubled == 0 and snap.tagsCut == 0, snap and string.format("%s drawn twice, %s cut, of %s on the screen", tostring(snap.tagsDoubled), tostring(snap.tagsCut), tostring(snap.tagsDrawn)))
 		check("finish: on the player's screen the AI winner celebrates on the podium and the other AI racers cheer or clap", frames("win") >= 1 and frames("cheer") + frames("clap") >= 1, string.format("frames: winner %d, podium %d, clapping %d", frames("win"), frames("cheer"), frames("clap")))
 		check("screen: during the race the figures were shown running, carrying a present and leaping for joy at a new toy", frames("run") >= 1 and frames("carry") >= 1 and frames("joy") >= 1, string.format("frames: run %d, walk %d, carry %d, joy %d", frames("run"), frames("walk"), frames("carry"), frames("joy")))
 		info(string.format("figures on the player's screen, in frames: standing %d, walking %d, running %d, carrying %d, casting %d, joy %d, caught %d, sitting out %d", frames("idle"), frames("walk"), frames("run"), frames("carry"), frames("cast"), frames("joy"), frames("stumble"), frames("sit")))

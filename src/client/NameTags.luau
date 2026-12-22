@@ -59,7 +59,13 @@ NameTags.lowered = 0 -- how many were pushed down, out of the top of the screen
 NameTags.topped = 0 -- how many were hidden for being in the top of the screen
 NameTags.topBand = 0 -- how many pixels at the top of the screen are kept clear
 
-local memory = setmetatable({}, { __mode = "k" }) -- [gui] = what this screen knows about it
+-- [gui] = what this screen knows about it. (Not a weak table: with nothing else in
+-- this script holding a tag, its entry would be dropped while the tag is still in
+-- the world, and the tag would be drawn a second time on top of itself.)
+local memory = {}
+CollectionService:GetInstanceRemovedSignal(TAG):Connect(function(gui)
+	memory[gui] = nil
+end)
 local rayParams = RaycastParams.new()
 rayParams.FilterType = Enum.RaycastFilterType.Exclude
 local frame = 0
@@ -151,8 +157,13 @@ local function adopt(gui)
 		return nil
 	end
 	-- the server's label stays (it is where the words come from) but is not drawn
-	source.TextTransparency = 1
-	source.TextStrokeTransparency = 1
+	source.Visible = false
+	-- (never two drawings of one tag)
+	for _, child in ipairs(gui:GetChildren()) do
+		if child.Name == "Plate" then
+			child:Destroy()
+		end
+	end
 	local edge = gui:GetAttribute("Edge")
 	local plate = Instance.new("Frame")
 	plate.Name = "Plate"
@@ -228,9 +239,11 @@ local function size(gui, state, scale)
 	local kindWide = state.hasKind and state.kind.TextBounds.X or 0
 	local signature = nameWide * 4096 + kindWide
 	if state.sized == signature then
+		state.settled = true
 		return
 	end
 	state.sized = signature
+	state.settled = false
 	local padX, padY = math.floor(9 * scale + 0.5), math.floor(3 * scale + 0.5)
 	local nameHigh = math.floor(nameSize * 1.22 + 0.5)
 	local kindHigh = state.hasKind and math.floor(kindSize * 1.3 + 0.5) or 0
@@ -262,6 +275,9 @@ function NameTags.fits(gui)
 	if not state then
 		return false
 	end
+	if not state.settled then
+		return true -- (its words have just changed: the plate is fitted to them in the next frame)
+	end
 	local bounds = state.name.TextBounds
 	return state.name.Text ~= "" and bounds.X <= state.name.AbsoluteSize.X + 1 and bounds.Y <= state.name.TextSize * 1.7 and bounds.Y <= state.name.AbsoluteSize.Y + 2 and state.name.TextSize >= 10
 end
@@ -280,6 +296,14 @@ function NameTags.step(camera, mine)
 	NameTags.topBand = band
 	local list = {}
 	local blocked = 0
+	if frame % 600 == 0 then
+		-- (a tag that left the world without a word: forget it)
+		for gui in pairs(memory) do
+			if not gui:IsDescendantOf(game) then
+				memory[gui] = nil
+			end
+		end
+	end
 	for index, gui in ipairs(CollectionService:GetTagged(TAG)) do
 		local part = gui.Adornee or gui.Parent
 		if part and part:IsA("BasePart") then
