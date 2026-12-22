@@ -112,79 +112,351 @@ local function facing(x, z, dx, dz)
 end
 
 -- Santa's Race Headquarters ---------------------------------------------------
--- In front of the way to the first reindeer: an avenue from the big tree, the
--- chequered start line with a numbered place for each racer, the START arch
--- with the countdown clock over it, and the winners' podium beside the avenue.
--- Nothing here is solid except the arch's two pillars and the podium steps.
+-- rc4 look: the whole of this block (to "Village" below) is the headquarters of
+-- the North Pole Racing Club, in one palette (Config.CLUB_COLORS): deep red,
+-- evergreen, gold and snow white, with candy stripes on the posts.
+--   * the gateway on the avenue, for somebody walking up from the big tree
+--   * places to wait, marked on the avenue
+--   * the start grid: a numbered lane for each racer, and the chequered line
+--   * the gantry over the line with the place's name on it, and on a bracket at
+--     each end, a little way beyond the line and lower than the gantry, a race
+--     clock that the racers on the line and the people waiting behind them can
+--     both see
+--   * the winners' podium beside the avenue, its top step lit
+--   * a plate on the ring road in front of every territory's way in, with its
+--     level number and the name of the place
+-- Nothing here is solid except the gantry's two posts, the two lamp posts and
+-- the podium (its steps and the wall behind them, see Layout's podiumBox).
+-- Flat paint (the grid, the chequers, the plates) is one part each with the
+-- drawing on it, and so is each string of bunting.
+
+local function clubColors(config)
+	local c = config.CLUB_COLORS or {}
+	return {
+		red = Build.fromTriple(c.red or { 170, 30, 44 }),
+		green = Build.fromTriple(c.green or { 22, 92, 60 }),
+		gold = Build.fromTriple(c.gold or { 248, 198, 76 }),
+		snow = Build.fromTriple(c.snow or { 246, 248, 252 }),
+		ink = Build.fromTriple(c.ink or { 24, 34, 58 }),
+	}
+end
+
+local function hex(color)
+	return string.format("#%02X%02X%02X", math.floor(color.R * 255 + 0.5), math.floor(color.G * 255 + 0.5), math.floor(color.B * 255 + 0.5))
+end
+
+-- An empty drawing on one face of a part: `rect` and `words` put things on it,
+-- placed in shares (0..1) of the face.
+local function canvas(part, face, pixelsPerStud, lightInfluence)
+	local gui = Instance.new("SurfaceGui")
+	gui.Name = "Art"
+	gui.Face = face
+	gui.SizingMode = Enum.SurfaceGuiSizingMode.PixelsPerStud
+	gui.PixelsPerStud = pixelsPerStud or 20
+	gui.LightInfluence = lightInfluence or 0
+	gui.Parent = part
+	return gui
+end
+
+local function rect(gui, x, y, w, h, color, transparency)
+	local frame = Instance.new("Frame")
+	frame.BorderSizePixel = 0
+	frame.BackgroundColor3 = color
+	frame.BackgroundTransparency = transparency or 0
+	frame.Position = UDim2.fromScale(x, y)
+	frame.Size = UDim2.fromScale(w, h)
+	frame.Parent = gui
+	return frame
+end
+
+local function words(gui, x, y, w, h, text, color, font)
+	local label = Instance.new("TextLabel")
+	label.Name = "Text"
+	label.BackgroundTransparency = 1
+	label.Position = UDim2.fromScale(x, y)
+	label.Size = UDim2.fromScale(w, h)
+	label.Text = text
+	label.RichText = true
+	label.TextScaled = true
+	label.TextWrapped = true
+	label.Font = font or Enum.Font.FredokaOne
+	label.TextColor3 = color
+	label.Parent = gui
+	return label
+end
+
+-- Flat paint on the ground: an unseen slab `wide` (world x) by `deep` (along the
+-- way `cf` faces) with a drawing on top. The top of the drawing is the far edge
+-- for somebody looking along cf's -Z.
+local function groundArt(parent, name, cf, wide, deep, pixelsPerStud, lightInfluence)
+	local part = Build.ghost(parent, { Name = name, Size = Vector3.new(wide, 0.1, deep), CFrame = cf, Transparency = 1, CastShadow = false })
+	return canvas(part, Enum.NormalId.Top, pixelsPerStud, lightInfluence), part
+end
+
+-- A string of little flags between two points, in the club's colours. One part.
+local function bunting(parent, from, to, club, drop)
+	local length = (to - from).Magnitude
+	local mid = (from + to) / 2 - Vector3.new(0, (drop or 1.3) / 2, 0)
+	local flat = Vector3.new(to.X - from.X, 0, to.Z - from.Z)
+	local part = Build.ghost(parent, { Name = "Bunting", Size = Vector3.new(length, drop or 1.3, 0.1), CFrame = CFrame.lookAt(mid, mid + Vector3.new(-flat.Z, 0, flat.X)) * CFrame.Angles(0, 0, -math.asin(math.clamp((to.Y - from.Y) / math.max(length, 0.1), -1, 1))), Transparency = 1, CastShadow = false })
+	local count = math.max(4, math.floor(length))
+	local colors = { club.red, club.snow, club.green, club.gold }
+	local flags = {}
+	for i = 1, count do
+		flags[i] = string.format('<font color="%s">▼</font>', hex(colors[(i - 1) % #colors + 1]))
+	end
+	local text = table.concat(flags)
+	for _, face in ipairs({ Enum.NormalId.Front, Enum.NormalId.Back }) do
+		local gui = canvas(part, face, 24, 0.5)
+		rect(gui, 0, 0, 1, 0.06, club.ink)
+		local label = words(gui, 0, 0.02, 1, 0.98, text, club.snow, Enum.Font.SourceSansBold)
+		label.TextWrapped = false
+	end
+	return part
+end
+
+-- A candy-striped post standing on a green plinth, `top` studs tall.
+local function clubPost(parent, at, top, diameter, club, solid)
+	local extra = solid and {} or SOFT
+	Build.block(parent, "PostFoot", at * CFrame.new(0, 0.5, 0), Vector3.new(diameter + 0.9, 1, diameter + 0.9), club.green, nil, extra)
+	local each = (top - 1) / 4
+	for i = 0, 3 do
+		Build.cylinder(parent, "Post", at * CFrame.new(0, 1 + each * (i + 0.5), 0), each, diameter, i % 2 == 0 and club.red or club.snow, nil, extra)
+	end
+end
+
+-- A sign board with a gold strip above and below and snow on top; the writing is
+-- a big line and a smaller one. `cf` is its middle; its long side runs along
+-- local X and it is read from local -Z (front) and +Z (back).
+local function clubBoard(parent, name, cf, size, color, club, front, back)
+	local board = Build.block(parent, name, cf, size, color, Enum.Material.Wood, SOFT)
+	for _, s in ipairs({ -1, 1 }) do
+		Build.block(parent, name .. "Trim", cf * CFrame.new(0, s * (size.Y / 2 + 0.12), 0), Vector3.new(size.X + 0.4, 0.26, size.Z + 0.24), club.gold, Enum.Material.Metal, DECOR)
+	end
+	Build.block(parent, name .. "Snow", cf * CFrame.new(0, size.Y / 2 + 0.42, 0), Vector3.new(size.X + 0.2, 0.36, size.Z + 0.5), SNOW, Enum.Material.Snow, DECOR)
+	for face, lines in pairs({ [Enum.NormalId.Front] = front, [Enum.NormalId.Back] = back }) do
+		local gui = canvas(board, face, 40, 0)
+		words(gui, 0.02, 0.06, 0.96, 0.56, lines[1], club.gold)
+		words(gui, 0.02, 0.62, 0.96, 0.32, lines[2], club.snow)
+	end
+	return board
+end
 
 local function buildHeadquarters(village, config, layout)
 	local start = layout.start
 	local lineZ = start.z
 	local half = start.half + 3
 	local radius = layout.village.radius
+	local club = clubColors(config)
+	local hqName = string.upper(config.HQ_NAME or "Santa's Race Headquarters")
+	local clubName = string.upper(config.CLUB_NAME or "North Pole Racing Club")
+	local crest = "★ " .. clubName .. " ★"
+	local warm = rgb(255, 214, 160)
 
-	-- the avenue: from the tree's plaza to the safe line
+	-- the avenue: from the tree's plaza to the safe line, with a red kerb
 	Build.block(village, "Avenue", CFrame.new(0, -0.1, (36 + radius) / 2), Vector3.new(half * 2 + 6, 0.5, radius - 36), rgb(206, 196, 214), Enum.Material.Cobblestone, { CustomPhysicalProperties = NORMAL_FRICTION, CastShadow = false })
 	for _, s in ipairs({ -1, 1 }) do
-		Build.block(village, "AvenueEdge", CFrame.new(s * (half + 3), 0.2, (40 + lineZ) / 2), Vector3.new(0.8, 0.3, lineZ - 40), RED, nil, DECOR)
-		for _, z in ipairs({ lineZ - 30, lineZ - 12 }) do
-			Props.lampPost(village, CFrame.new(s * (half + 5), 0, z))
+		Build.block(village, "AvenueEdge", CFrame.new(s * (half + 3), 0.2, (40 + lineZ) / 2), Vector3.new(0.8, 0.3, lineZ - 40), club.red, nil, DECOR)
+	end
+
+	-- the gateway: two striped posts with lanterns and the name of the place
+	local gateZ, gateHalf = 44, 11.5
+	for _, s in ipairs({ -1, 1 }) do
+		clubPost(village, CFrame.new(s * gateHalf, 0, gateZ), 11.4, 1.4, club, false)
+		local bulb = Build.ball(village, "Bulb", CFrame.new(s * gateHalf, 16.9, gateZ), 1.8, club.gold, Enum.Material.Neon, DECOR)
+		Build.light(bulb, warm, 22, 1)
+	end
+	clubBoard(village, "HeadquartersGate", CFrame.new(0, 13.5, gateZ), Vector3.new(gateHalf * 2 + 2.4, 4.2, 0.7), club.green, club, { hqName, crest .. "   Races start here" }, { clubName, "Good luck, racers!" })
+
+	-- a lamp post each side of the avenue, and bunting from the gateway to them
+	for _, s in ipairs({ -1, 1 }) do
+		local lampX, lampZ = s * (half + 5), lineZ - 26.5
+		Props.lampPost(village, CFrame.new(lampX, 0, lampZ))
+		bunting(village, Vector3.new(s * gateHalf, 11.2, gateZ), Vector3.new(lampX, 10.2, lampZ), club)
+	end
+
+	-- places to wait: a ring painted on the avenue for each
+	do
+		local low, high = lineZ, 0
+		for index = 1, 10 do
+			local spot = layout.lobbySpot(index)
+			low, high = math.min(low, spot.z), math.max(high, spot.z)
+		end
+		local wide, deep = half * 2, high - low + 6
+		local midZ = (low + high) / 2
+		local gui = groundArt(village, "WaitingPlaces", CFrame.new(0, 0.18, midZ), wide, deep, 10, 0.6)
+		for index = 1, 10 do
+			local spot = layout.lobbySpot(index)
+			local ring = rect(gui, (spot.x + wide / 2 - 1.5) / wide, (spot.z - 1.5 - (midZ - deep / 2)) / deep, 3 / wide, 3 / deep, club.snow, 1)
+			local round = Instance.new("UICorner")
+			round.CornerRadius = UDim.new(0.5, 0)
+			round.Parent = ring
+			local stroke = Instance.new("UIStroke")
+			stroke.Color = club.snow
+			stroke.Thickness = 2
+			stroke.Transparency = 0.25
+			stroke.Parent = ring
 		end
 	end
 
-	-- the start line, chequered
-	Build.block(village, "StartLine", CFrame.new(0, 0.2, lineZ), Vector3.new(half * 2, 0.12, 3), WHITE, nil, DECOR)
-	local squares = 14
-	local side = half * 2 / squares
-	for i = 1, squares do
-		local x = -half + (i - 0.5) * side
-		Build.block(village, "StartSquare", CFrame.new(x, 0.22, lineZ + ((i % 2) * 2 - 1) * 0.75), Vector3.new(side, 0.12, 1.5), rgb(30, 34, 46), nil, DECOR)
+	-- the start grid: a lane and a number for every racer, behind their place.
+	-- (The drawing is turned round so that it reads the right way up for somebody
+	-- standing behind the line: its left is the world's +X.)
+	local gridBack, gridFront = start.pads[1].z - 5.5, lineZ - 1.5
+	do
+		local wide, deep = half * 2, gridFront - gridBack
+		local gui = groundArt(village, "StartGrid", CFrame.new(0, 0.19, (gridBack + gridFront) / 2) * CFrame.Angles(0, math.pi, 0), wide, deep, 16, 0.35)
+		local function across(x) -- world x -> share of the drawing
+			return (wide / 2 - x) / wide
+		end
+		local spacing = #start.pads > 1 and math.abs(start.pads[2].x - start.pads[1].x) or 6
+		rect(gui, 0, 1 - 0.3 / deep, 1, 0.3 / deep, club.snow, 0.1) -- the back of the grid
+		for i, pad in ipairs(start.pads) do
+			for _, edge in ipairs(i == 1 and { -0.5, 0.5 } or { 0.5 }) do
+				rect(gui, across(pad.x + edge * spacing) - 0.14 / wide, 0, 0.28 / wide, 1, club.snow, 0.1)
+			end
+			local number = words(gui, across(pad.x) - 1.5 / wide, 1 - 3.3 / deep, 3 / wide, 2.6 / deep, tostring(i), club.gold, Enum.Font.GothamBlack)
+			number.TextStrokeTransparency = 0.3
+			number.TextStrokeColor3 = club.ink
+		end
 	end
-
 	-- one place each, in the racers' colours
 	for i, pad in ipairs(start.pads) do
 		local color = Build.fromTriple(config.BASE_COLORS[((i - 1) % #config.BASE_COLORS) + 1])
 		Build.cylinder(village, "StartPlace", CFrame.new(pad.x, 0.2, pad.z), 0.12, 4.8, color, Enum.Material.Neon, { CanCollide = false, CastShadow = false, Transparency = 0.25 })
-		local number = Build.block(village, "StartNumber", CFrame.new(pad.x, 0.24, pad.z) * CFrame.Angles(0, math.pi, 0), Vector3.new(3, 0.1, 3), WHITE, nil, { CanCollide = false, CastShadow = false, Transparency = 1, CanQuery = false })
-		Build.signFace(number, Enum.NormalId.Top, tostring(i), { color = WHITE, pixelsPerStud = 24 })
 	end
-
-	-- the START arch, and the big clock over it
-	Props.archway(village, CFrame.new(0, 0, lineZ), half * 2 + 3, RED, "SANTA'S RACE HQ", "START LINE")
-	local clockPart = Build.ghost(village, { Name = "RaceClock", Size = Vector3.new(1, 1, 1), CFrame = CFrame.new(0, 21.5, lineZ), Transparency = 1 })
-	local clock = Build.billboard(clockPart, "", { name = "Clock", height = 0, size = UDim2.fromScale(26, 8), color = GOLD, maxDistance = 240 })
-
-	-- the banner over the avenue, for somebody arriving from the tree
-	local bannerZ = 44
-	for _, s in ipairs({ -1, 1 }) do
-		for k = 0, 5 do
-			Build.cylinder(village, "BannerPost", CFrame.new(s * 11.5, 1.4 + k * 2.8, bannerZ), 2.8, 1.3, k % 2 == 0 and RED or WHITE, nil, SOFT)
+	-- the start line, chequered
+	do
+		local line = Build.block(village, "StartLine", CFrame.new(0, 0.2, lineZ), Vector3.new(half * 2, 0.12, 3), club.snow, nil, DECOR)
+		local gui = canvas(line, Enum.NormalId.Top, 8, 1)
+		local squares = math.floor(half * 2 / 1.5 + 0.5)
+		for column = 0, squares - 1 do
+			rect(gui, column / squares, (column % 2) * 0.5, 1 / squares, 0.5, rgb(26, 30, 42))
 		end
-		local bulb = Build.ball(village, "Bulb", CFrame.new(s * 11.5, 18, bannerZ), 1.8, GOLD, Enum.Material.Neon, DECOR)
-		Build.light(bulb, GOLD, 20, 1)
-	end
-	local banner = Build.block(village, "HeadquartersBanner", CFrame.new(0, 14.2, bannerZ), Vector3.new(22, 4.6, 0.6), rgb(28, 40, 70), Enum.Material.Wood, SOFT)
-	Build.block(village, "BannerSnow", CFrame.new(0, 16.7, bannerZ), Vector3.new(22.4, 0.4, 1), SNOW, Enum.Material.Snow, DECOR)
-	for _, face in ipairs({ Enum.NormalId.Front, Enum.NormalId.Back }) do
-		Build.signFace(banner, face, '<font color="#FFD250">SANTA\'S RACE HEADQUARTERS</font>\nRaces start here', { pixelsPerStud = 30 })
 	end
 
-	-- the winners' podium: three steps side by side, facing the avenue
+	-- the gantry over the line: two solid striped posts, the name of the place
+	-- across the top, the club's crest above it, a lantern at each end
+	local postX = half + 0.5
+	local headerY = 15.25
+	for _, s in ipairs({ -1, 1 }) do
+		clubPost(village, CFrame.new(s * postX, 0, lineZ), 13.5, 1.7, club, true)
+		local bulb = Build.ball(village, "Bulb", CFrame.new(s * postX, 18.4, lineZ), 1.9, club.gold, Enum.Material.Neon, DECOR)
+		Build.light(bulb, warm, 26, 1)
+	end
+	clubBoard(village, "StartGantry", CFrame.new(0, headerY, lineZ), Vector3.new(postX * 2 + 2, 3.5, 1), club.red, club, { hqName, crest }, { clubName, "START LINE" })
+	do
+		local at = CFrame.new(0, headerY + 4.5, lineZ) * CFrame.Angles(0, math.rad(90), 0)
+		Build.part(village, { Name = "CrestRim", Shape = Enum.PartType.Cylinder, Size = Vector3.new(0.5, 5.6, 5.6), CFrame = at, Color = club.gold, Material = Enum.Material.Metal, CanCollide = false })
+		local disc = Build.part(village, { Name = "Crest", Shape = Enum.PartType.Cylinder, Size = Vector3.new(0.7, 4.9, 4.9), CFrame = at, Color = club.green, CanCollide = false, CastShadow = false })
+		for _, face in ipairs({ Enum.NormalId.Right, Enum.NormalId.Left }) do
+			local gui = canvas(disc, face, 30, 0)
+			words(gui, 0.2, 0.12, 0.6, 0.4, "❄", club.snow)
+			words(gui, 0.14, 0.5, 0.72, 0.3, "N·P·R·C", club.gold, Enum.Font.GothamBlack)
+		end
+	end
+	bunting(village, Vector3.new(-postX + 1, headerY - 1.9, lineZ), Vector3.new(postX - 1, headerY - 1.9, lineZ), club, 1.2)
+
+	-- the race clocks: one on a bracket at each end of the gantry, eight studs
+	-- beyond the line and below the gantry's board, facing the line. The server
+	-- writes the first; the second copies it.
+	local clock, copies = nil, {}
+	local clockZ, clockX = lineZ + 8, postX - 5
+	for _, s in ipairs({ -1, 1 }) do
+		local from, to = Vector3.new(s * postX, 13, lineZ), Vector3.new(s * clockX, 13.4, clockZ)
+		Build.block(village, "ClockArm", CFrame.lookAt((from + to) / 2, to), Vector3.new(0.5, 0.5, (to - from).Magnitude + 0.4), club.gold, Enum.Material.Metal, DECOR)
+		local low = Vector3.new(s * postX, 9, lineZ)
+		local brace = (from + to) / 2
+		Build.block(village, "ClockBrace", CFrame.lookAt((low + brace) / 2, brace), Vector3.new(0.36, 0.36, (brace - low).Magnitude), club.gold, Enum.Material.Metal, DECOR)
+		Build.block(village, "ClockYard", CFrame.new(s * clockX, 13.4, clockZ), Vector3.new(9.6, 0.4, 0.4), club.gold, Enum.Material.Metal, DECOR)
+		Build.block(village, "ClockSnow", CFrame.new(s * clockX, 13.72, clockZ), Vector3.new(9.4, 0.26, 0.7), SNOW, Enum.Material.Snow, DECOR)
+		local board = Build.block(village, "RaceClock", CFrame.new(s * clockX, 11.0, clockZ), Vector3.new(9, 4.4, 0.5), club.green, Enum.Material.Wood, SOFT)
+		local gui = canvas(board, Enum.NormalId.Front, 30, 0)
+		rect(gui, 0.02, 0.03, 0.96, 0.7, club.ink, 0.15)
+		local label = words(gui, 0.05, 0.05, 0.9, 0.66, "", club.gold, Enum.Font.GothamBlack)
+		label.Name = "Clock"
+		words(gui, 0.03, 0.76, 0.94, 0.2, crest, club.snow)
+		local behind = canvas(board, Enum.NormalId.Back, 30, 0)
+		words(behind, 0.05, 0.12, 0.9, 0.45, clubName, club.gold)
+		words(behind, 0.05, 0.6, 0.9, 0.28, "RACE CLOCK", club.snow)
+		if clock then
+			table.insert(copies, label)
+		else
+			clock = label
+		end
+	end
+	clock:GetPropertyChangedSignal("Text"):Connect(function()
+		for _, copy in ipairs(copies) do
+			copy.Text = clock.Text
+		end
+	end)
+
+	-- soft warm light over the grid and over the places to wait, so that nobody
+	-- at headquarters stands in the dark at dusk (steady: nothing here flickers)
+	for _, z in ipairs({ start.pads[1].z - 1, lineZ - 22 }) do
+		local glow = Build.ghost(village, { Name = "HeadquartersGlow", Size = Vector3.new(1, 1, 1), CFrame = CFrame.new(0, 11, z), Transparency = 1 })
+		Build.light(glow, warm, 40, 0.55)
+	end
+
+	-- the winners' podium: three steps side by side, facing the avenue, each with
+	-- its number; the wall behind them; a lamp over the winner's step
 	local podiums = layout.village.podiums
-	local looks = { { GOLD, Enum.Material.Metal }, { rgb(206, 214, 226), Enum.Material.Metal }, { rgb(205, 140, 90), Enum.Material.Metal } }
+	local medals = { club.gold, rgb(206, 214, 226), rgb(205, 140, 90) }
 	for place, spot in ipairs(podiums) do
 		local top = spot.y - layout.spawnHeight
-		local step = Build.block(village, "Podium", CFrame.new(spot.x, top / 2, spot.z), Vector3.new(6, top, 6.5), looks[place][1], looks[place][2])
-		Build.signFace(step, Enum.NormalId.Left, tostring(place), { color = rgb(30, 40, 70), pixelsPerStud = 20 })
+		local step = Build.block(village, "Podium", CFrame.new(spot.x, top / 2, spot.z), Vector3.new(6, top, 6.5), place == 1 and club.red or club.green, Enum.Material.WoodPlanks)
+		Build.block(village, "PodiumTop", CFrame.new(spot.x, top + 0.1, spot.z), Vector3.new(6.3, 0.3, 6.8), medals[place], Enum.Material.Metal, SOFT)
+		local gui = canvas(step, Enum.NormalId.Left, 30, 0)
+		local across = math.min(top * 0.8, 2.6) -- (studs: a round plate with the number on it)
+		local high, wide = across / top, across / 6.5
+		local plate = rect(gui, 0.5 - wide / 2, 0.5 - high / 2, wide, high, medals[place])
+		local round = Instance.new("UICorner")
+		round.CornerRadius = UDim.new(0.5, 0)
+		round.Parent = plate
+		words(gui, 0.5 - wide / 2, 0.5 - high * 0.42, wide, high * 0.84, tostring(place), club.ink, Enum.Font.GothamBlack)
 	end
 	local first = podiums[1]
-	local back = Build.block(village, "PodiumBoard", CFrame.new(first.x + 4.2, 6.4, first.z), Vector3.new(0.8, 12.8, 21), rgb(28, 40, 70), Enum.Material.Wood)
-	Build.block(village, "PodiumBoardSnow", CFrame.new(first.x + 4.2, 13, first.z), Vector3.new(1.3, 0.5, 21.4), SNOW, Enum.Material.Snow, DECOR)
-	local title = Build.block(village, "PodiumTitle", CFrame.new(first.x + 3.7, 10.6, first.z), Vector3.new(0.2, 3.6, 19), rgb(28, 40, 70), nil, DECOR)
-	Build.signFace(title, Enum.NormalId.Left, '<font color="#FFD250">★ WINNERS ★</font>', { pixelsPerStud = 30 })
+	local wall = Build.block(village, "PodiumBoard", CFrame.new(first.x + 4.2, 6.4, first.z), Vector3.new(0.8, 12.8, 21), club.green, Enum.Material.WoodPlanks)
+	Build.block(village, "PodiumBoardTrim", CFrame.new(first.x + 4.2, 12.93, first.z), Vector3.new(1.04, 0.26, 21.3), club.gold, Enum.Material.Metal, DECOR)
+	Build.block(village, "PodiumBoardSnow", CFrame.new(first.x + 4.2, 13.22, first.z), Vector3.new(1.3, 0.4, 21.4), SNOW, Enum.Material.Snow, DECOR)
+	do
+		local gui = canvas(wall, Enum.NormalId.Left, 30, 0)
+		words(gui, 0.08, 0.05, 0.84, 0.17, "★ WINNERS ★", club.gold)
+		words(gui, 0.2, 0.225, 0.6, 0.07, clubName, club.snow)
+	end
+	bunting(village, Vector3.new(first.x + 3.7, 12.7, first.z - 10.2), Vector3.new(first.x + 3.7, 12.7, first.z + 10.2), club, 1.1)
+	-- a lamp on an arm over the winner's step, and a lantern at each end of the wall
+	Build.block(village, "PodiumLampArm", CFrame.new(first.x + 2.3, 13.7, first.z), Vector3.new(4.4, 0.3, 0.3), club.gold, Enum.Material.Metal, DECOR)
+	local lamp = Build.block(village, "PodiumLamp", CFrame.new(first.x + 0.2, 13.5, first.z), Vector3.new(1.3, 0.7, 1.3), club.gold, Enum.Material.Metal, DECOR)
+	local spot = Instance.new("SpotLight")
+	spot.Face = Enum.NormalId.Bottom
+	spot.Angle = 55
+	spot.Range = 20
+	spot.Brightness = 3
+	spot.Color = rgb(255, 232, 190)
+	spot.Shadows = false
+	spot.Parent = lamp
 	for _, s in ipairs({ -1, 1 }) do
-		local bulb = Build.ball(village, "Bulb", CFrame.new(first.x + 4.2, 13.9, first.z + s * 10), 1.6, GOLD, Enum.Material.Neon, DECOR)
-		Build.light(bulb, GOLD, 18, 1)
+		local bulb = Build.ball(village, "Bulb", CFrame.new(first.x + 4.2, 14.1, first.z + s * 10), 1.6, club.gold, Enum.Material.Neon, DECOR)
+		Build.light(bulb, warm, 18, 1)
+	end
+
+	-- every territory's way in: a plate on the ring road in front of it, the same
+	-- for all, with the level's number and the name of the place (read by
+	-- somebody walking out of the village)
+	for index, region in ipairs(layout.regions) do
+		local level = config.LEVELS[index]
+		local frame = CFrame.new(region.ox, 0, region.oz) * CFrame.Angles(0, region.yaw, 0)
+		local gui = groundArt(village, "WayInPlate", frame * CFrame.new(0, 0.17, 13.5), 17, 3.4, 16, 0.3)
+		local plate = rect(gui, 0.01, 0.06, 0.98, 0.88, club.ink, 0.2)
+		local round = Instance.new("UICorner")
+		round.CornerRadius = UDim.new(0.5, 0)
+		round.Parent = plate
+		local stroke = Instance.new("UIStroke")
+		stroke.Color = club.gold
+		stroke.Thickness = 3
+		stroke.Parent = plate
+		words(gui, 0.06, 0.16, 0.88, 0.68, string.format('▲  <font color="%s">%d</font>  ·  %s  ▲', hex(club.gold), index, string.upper(level and level.place or "")), club.snow)
 	end
 
 	return { clock = clock, clockText = "" }
