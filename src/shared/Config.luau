@@ -2,13 +2,16 @@
 	Reindeer Run - configuration.
 
 	APPROVED RULES (from GAME-DESIGN.md, do not change without the designers):
-	  * seven levels in this order: Comet, Cupid, Donner, Vixen, Nova, Blitzen, Dancer
+	  * nine levels in this order: Comet, Cupid, Prancer, Donner, Vixen, Dasher,
+	    Blitzen, Dancer and, last and hardest, Beacon (owner decision for candidate 4:
+	    all nine reindeer race; the seven approved territories keep their reindeer,
+	    except that Dasher takes Glimmer Hollow)
 	    (level five was "Rudolph" up to v0.6; that character is not free to use in
 	    a public game - see PUBLISHING.md, "Names and characters")
 	  * taking a present wakes the reindeer; escape and open it to go up one level
 	  * getting caught loses the carried present and one of three lives;
 	    third catch = ten second time-out, then three lives again
-	  * first to finish level seven wins; equal start for everyone, every race
+	  * first to finish the last level wins; equal start for everyone, every race
 	  * no stealing, no combat, no paid or persistent power
 
 	Everything else in this file is a PROVISIONAL developer balance value that is
@@ -78,7 +81,7 @@ Config.LATE_JOIN = true
 Config.RIVALS_ENABLED = true
 Config.RIVAL_TARGET_RACERS = 6 -- people plus AI racers in one race (never more than MAX_RACERS)
 -- One of the names in RIVAL_DIFFICULTIES. Gentle is a close race for somebody who
--- takes six to ten minutes over the seven levels; Normal for about five minutes;
+-- takes eight to thirteen minutes over the nine levels; Normal for about five minutes;
 -- Tough for about three (measured against pretend players: TESTING.md).
 Config.RIVAL_DIFFICULTY = "Gentle"
 Config.RIVAL_REFILL_SECONDS = 20 -- a workshop that came free during a race gets an AI racer after this long
@@ -175,7 +178,7 @@ Config.RIVAL_DIFFICULTIES = {
 -- A race ends by itself after this long. Nobody wins a race that runs out of
 -- time: the results show how far everyone got, then a new race starts.
 -- 0 switches the limit off.
-Config.RACE_TIME_LIMIT_SECONDS = 25 * 60
+Config.RACE_TIME_LIMIT_SECONDS = 40 * 60
 Config.RACE_TIME_WARNING_SECONDS = 60 -- "one minute left" message
 -- If no racer walks or uses a prompt for this long, the race is treated as
 -- abandoned and restarts (so anyone waiting for a turn gets one). Everybody is
@@ -272,7 +275,7 @@ Config.TROPHIES = {
 	{ key = "Presents50", icon = "🎄", name = "Present Pro", text = "Open 50 presents.", stat = "PresentsOpened", at = 50 },
 	{ key = "Gold", icon = "⭐", name = "Gold Rush", text = "Open a gold present.", stat = "GoldOpened", at = 1 },
 	{ key = "Escapes25", icon = "🦌", name = "Escape Artist", text = "Escape 25 times.", stat = "Escapes", at = 25 },
-	{ key = "AllSeven", icon = "🌟", name = "Seven Reindeer", text = "Finish all 7 levels.", stat = "Finishes", at = 1 },
+	{ key = "AllSeven", icon = "🌟", name = "All Nine Reindeer", text = "Beat all nine reindeer.", stat = "Finishes", at = 1 },
 	{ key = "CleanWin", icon = "💨", name = "Never Caught", text = "Finish without being caught.", stat = "CleanFinishes", at = 1 },
 	{ key = "FirstRace", icon = "🏁", name = "Racer", text = "Stay to the end of a race.", stat = "RacesPlayed", at = 1 },
 	{ key = "FirstWin", icon = "🏆", name = "Champion", text = "Win a race.", stat = "Wins", at = 1 },
@@ -321,13 +324,15 @@ Config.MUSIC_SOUND_ID = ""
 -- magic   : 0..1, how long toy magic works on this reindeer (decoys, snow flurries
 --           and lullabies last seconds * magic). The later reindeer shake magic
 --           off sooner, so toys help there but never do the running for you.
-Config.RC1_DEPTHS = { 122, 134, 146, 154, 160, 166, 170 }
-Config.RC2_DEPTHS = { 208, 228, 248, 262, 272, 282, 290 } -- (the village was 84 studs then)
+-- (by territory: the two territories that are new in candidate 4 have no older size)
+Config.RC1_DEPTHS = { meadow = 122, candy = 134, ridge = 146, woods = 154, hollow = 160, lake = 166, stage = 170 }
+Config.RC2_DEPTHS = { meadow = 208, candy = 228, ridge = 248, woods = 262, hollow = 272, lake = 282, stage = 290 } -- (the village was 84 studs then)
 Config.LEVELS = {
 	{
 		name = "Comet",
 		place = "Sleepy Meadow",
 		blurb = "A slow sleepyhead. Perfect for learning!",
+		signature = "No tricks - she just chases",
 		theme = "meadow",
 		depth = 288,
 		speed = 10.0,
@@ -341,6 +346,7 @@ Config.LEVELS = {
 		name = "Cupid",
 		place = "Candy Cane Lane",
 		blurb = "Sweet, but she hops! Leave the ring.",
+		signature = "Pounce: get out of the ring",
 		theme = "candy",
 		depth = 314,
 		speed = 10.5,
@@ -352,9 +358,25 @@ Config.LEVELS = {
 		leap = { range = 15, windup = 1.3, air = 0.6, radius = 5.5, recover = 2.2, cooldown = 6.5 },
 	},
 	{
+		name = "Prancer",
+		place = "Jingle Fairground",
+		blurb = "Hop, hop, hop! He never stops prancing.",
+		signature = "Quick little pounces, one after another",
+		theme = "fair",
+		depth = 327,
+		speed = 10.8,
+		gallop = 17,
+		lead = 0.3,
+		notice = 30,
+		hide = 18,
+		yawn = 0.3,
+		leap = { range = 13, windup = 1.05, air = 0.5, radius = 4.6, recover = 1.3, cooldown = 3.8 },
+	},
+	{
 		name = "Donner",
 		place = "Thunder Ridge",
 		blurb = "Stomps, then CHARGES. Step aside!",
+		signature = "Charge: step out of the lane",
 		theme = "ridge",
 		depth = 340,
 		speed = 11.0,
@@ -368,6 +390,7 @@ Config.LEVELS = {
 		name = "Vixen",
 		place = "Mischief Woods",
 		blurb = "Sneaky! She cuts you off and pounces.",
+		signature = "Cuts off your way home, then pounces",
 		theme = "woods",
 		depth = 360,
 		speed = 11.3,
@@ -380,9 +403,10 @@ Config.LEVELS = {
 		leap = { range = 18, windup = 0.95, air = 0.5, radius = 5.5, recover = 1.7, cooldown = 6.4 },
 	},
 	{
-		name = "Nova",
+		name = "Dasher",
 		place = "Glimmer Hollow",
-		blurb = "Her glowing antlers find you, even hiding.",
+		blurb = "The fastest dash at the Pole - and he sniffs out hiders.",
+		signature = "A long, fast dash - and hiding does not fool him for long",
 		theme = "hollow",
 		depth = 374,
 		speed = 11.6,
@@ -391,12 +415,14 @@ Config.LEVELS = {
 		notice = 70,
 		hide = 2.5,
 		magic = 0.8,
-		charge = { range = 26, windup = 0.9, speed = 38, duration = 1.25, recover = 1.7, cooldown = 6.0 },
+		-- (candidate 4: the territory is narrower, so he dashes from a little nearer and rests a little longer)
+		charge = { range = 23, windup = 0.9, speed = 38, duration = 1.25, recover = 1.7, cooldown = 7.2 },
 	},
 	{
 		name = "Blitzen",
 		place = "Lightning Lake",
 		blurb = "Lightning strikes twice: two charges!",
+		signature = "Two charges in a row",
 		theme = "lake",
 		depth = 386,
 		speed = 11.8,
@@ -405,12 +431,13 @@ Config.LEVELS = {
 		notice = 40,
 		hide = 5,
 		magic = 0.65,
-		charge = { range = 20, windup = 1.0, speed = 35, duration = 1.1, recover = 1.7, cooldown = 6.8, again = { pause = 1.0, windup = 0.95 } },
+		charge = { range = 18, windup = 1.0, speed = 35, duration = 1.1, recover = 1.7, cooldown = 7.8, again = { pause = 1.3, windup = 0.95 } },
 	},
 	{
 		name = "Dancer",
-		place = "Starlight Stage",
-		blurb = "The grand finale. She twirls, leaps AND charges!",
+		place = "Spotlight Stage",
+		blurb = "The star of the show. She twirls, leaps AND charges!",
+		signature = "Twirls, pounces AND charges",
 		theme = "stage",
 		depth = 398,
 		speed = 12.0,
@@ -419,17 +446,50 @@ Config.LEVELS = {
 		notice = 44,
 		hide = 4,
 		magic = 0.55,
-		charge = { range = 22, windup = 1.0, speed = 38, duration = 1.2, recover = 1.3, cooldown = 5.4 },
-		leap = { range = 20, windup = 0.85, air = 0.5, radius = 6, recover = 1.4, cooldown = 5.4 },
+		charge = { range = 22, windup = 1.0, speed = 38, duration = 1.2, recover = 1.3, cooldown = 6.2 },
+		leap = { range = 20, windup = 0.85, air = 0.5, radius = 6, recover = 1.4, cooldown = 6.2 },
 		sway = { angle = 0.45, freq = 0.9 },
+	},
+	{
+		-- Beacon, the legendary ninth reindeer: this game's own character (see
+		-- PUBLISHING.md, "Names and characters"). He hunts with light.
+		--   beam   Starlight Search. Now and then during a chase (and when he has
+		--          lost everybody) he stops, his antlers brighten for `windup`
+		--          seconds, and a beam of light sweeps slowly across `arc`, taking
+		--          `seconds`. A racer carrying one of his presents who is in the beam
+		--          (within `range`, within `half` of its middle), in the open, with
+		--          nothing solid between them and him, and not in a hiding place, is
+		--          seen. Being seen costs nothing by itself.
+		--   mark   Star Mark: whoever the light finds glows for this many seconds.
+		--          While it lasts, hiding places do not hide them, and Beacon may
+		--          use his charge on them.
+		--   charge Northern Lights Charge: only at somebody who carries the Star
+		--          Mark; aimed at where they stood when it began (`still`), announced
+		--          for `windup` seconds with a lane of light, and carried on `overshoot`
+		--          studs past that spot: step out of the lane.
+		name = "Beacon",
+		place = "Starlight Summit",
+		blurb = "The legendary ninth reindeer. Stay out of his light!",
+		signature = "A searching light, the Star Mark, and the Northern Lights Charge",
+		theme = "summit",
+		depth = 412,
+		speed = 12.0,
+		gallop = 20,
+		lead = 0.6,
+		notice = 50,
+		hide = 5,
+		yawn = 0.6,
+		magic = 0.5,
+		boss = true,
+		beam = { first = 3.5, cooldown = 8, near = 9, windup = 0.9, seconds = 2.3, arc = 1.7, half = 0.16, range = 80, searchArc = 2.8, mark = 7 },
+		charge = { range = 64, windup = 1.25, speed = 44, duration = 1.8, recover = 1.6, cooldown = 3.5, marked = true, still = true, overshoot = 40 },
 	},
 }
 
 -- All nine reindeer ---------------------------------------------------------------
--- The approved race has SEVEN levels. Dasher and Prancer complete the famous
--- team of nine as friendly reindeer hitched to Santa's sleigh in the village
--- (owner decision, confirmed again for v0.6).
-Config.VILLAGE_REINDEER = { "Dasher", "Prancer" }
+-- From candidate 4 all nine race (owner decision): Dasher and Prancer are levels
+-- now, so no reindeer stands hitched to Santa's sleigh in the village any more.
+Config.VILLAGE_REINDEER = {}
 
 -- Presents -----------------------------------------------------------------------
 -- Every region has 40 places where a present can be (16 green, 14 red, 10 gold).

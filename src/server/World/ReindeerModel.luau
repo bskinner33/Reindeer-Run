@@ -27,8 +27,10 @@ local LOOKS = {
 	Cupid = { coat = { 196, 140, 110 }, accent = { 255, 120, 170 }, nose = { 255, 130, 170 } },
 	Donner = { coat = { 122, 84, 58 }, accent = { 120, 130, 160 }, nose = { 50, 36, 30 }, big = true },
 	Vixen = { coat = { 176, 96, 60 }, accent = { 130, 90, 200 }, nose = { 50, 36, 30 } },
-	-- Nova is this game's own reindeer: silvery, with antlers that glow like the northern lights
-	Nova = { coat = { 150, 150, 172 }, accent = { 90, 230, 200 }, nose = { 50, 44, 60 }, antler = { 120, 255, 220 }, glowAntlers = true },
+	-- Beacon is this game's own reindeer, the legendary ninth: bigger than the rest,
+	-- frost-white, a midnight-blue cape with gold trim, a gold star on his brow, and
+	-- antlers that glow like the northern lights. His nose is dark, like any reindeer's.
+	Beacon = { coat = { 226, 232, 246 }, accent = { 36, 48, 110 }, nose = { 44, 44, 60 }, antler = { 130, 235, 255 }, glowAntlers = true, boss = true },
 	Blitzen = { coat = { 112, 100, 110 }, accent = { 90, 200, 255 }, nose = { 40, 40, 60 } },
 	Dancer = { coat = { 214, 170, 120 }, accent = { 255, 150, 220 }, nose = { 70, 46, 40 } },
 	Dasher = { coat = { 160, 112, 74 }, accent = { 60, 200, 120 }, nose = { 50, 36, 30 } },
@@ -54,7 +56,7 @@ function ReindeerModel.build(parent, name, at)
 	local pale = coat:Lerp(Color3.new(1, 1, 1), 0.55)
 	local accent = Build.fromTriple(look.accent)
 	local antlerColor = Build.rgb(226, 204, 160)
-	local scale = look.big and 1.12 or 1
+	local scale = look.boss and 1.3 or (look.big and 1.12 or 1)
 
 	local model = Instance.new("Model")
 	model.Name = name
@@ -145,6 +147,34 @@ function ReindeerModel.build(parent, name, at)
 		headPiece("AntlerTine", beam * CFrame.new(0, 2.1, 0) * CFrame.Angles(math.rad(40), 0, 0) * CFrame.new(0, 0.45, 0), Vector3.new(0.2, 0.9, 0.2), antlerColor, antlerMaterial)
 	end
 
+	if look.boss then
+		-- the star on his brow, wider antlers, gold on his cape, and the searchlight:
+		-- a spot light that the server switches on while he searches with it
+		local gold = Color3.fromRGB(255, 214, 96)
+		headPiece("BrowStar", CFrame.new(0, 0.95, -0.9), Vector3.new(0.7, 0.7, 0.12), gold, Enum.Material.Neon)
+		headPiece("BrowStar", CFrame.new(0, 0.95, -0.9) * CFrame.Angles(0, 0, math.rad(45)), Vector3.new(0.7, 0.7, 0.12), gold, Enum.Material.Neon)
+		for _, side in ipairs({ -1, 1 }) do
+			local beam = CFrame.new(side * 0.45, 0.8, 0.25) * CFrame.Angles(math.rad(12), 0, math.rad(-side * 24))
+			headPiece("AntlerCrown", beam * CFrame.new(0, 2.6, 0) * CFrame.Angles(0, 0, math.rad(side * 20)) * CFrame.new(0, 0.6, 0), Vector3.new(0.24, 1.4, 0.24), antlerColor, antlerMaterial)
+			headPiece("AntlerCrown", beam * CFrame.new(0, 1.6, 0) * CFrame.Angles(0, 0, math.rad(-side * 70)) * CFrame.new(0, 0.6, 0), Vector3.new(0.22, 1.2, 0.22), antlerColor, antlerMaterial)
+			Build.weld(body, piece("CapeStar", CFrame.new(side * 1.27, 4.3, 0.2), Vector3.new(0.06, 0.6, 0.6), gold, Enum.Material.Neon))
+		end
+		Build.weld(body, piece("CapeHem", CFrame.new(0, 3.82, 0.2), Vector3.new(2.56, 0.16, 2.44), gold, Enum.Material.Fabric))
+		local lamp = headPiece("Searchlight", CFrame.new(0, 0.9, -1.1), Vector3.new(0.3, 0.3, 0.3), Color3.fromRGB(210, 240, 255), Enum.Material.Neon, Enum.PartType.Ball)
+		lamp.Transparency = 1
+		local spot = Instance.new("SpotLight")
+		spot.Name = "Beam"
+		spot.Face = Enum.NormalId.Front
+		spot.Color = Color3.fromRGB(190, 230, 255)
+		spot.Range = 60
+		spot.Angle = 24
+		spot.Brightness = 3
+		spot.Shadows = false
+		spot.Enabled = false
+		spot.Parent = lamp
+		CollectionService:AddTag(spot, "ReindeerRunSearchlight")
+	end
+
 	model:SetAttribute("Mode", "sleep")
 	model:SetAttribute("DeerName", name)
 	model:SetAttribute("Scale", scale)
@@ -163,7 +193,7 @@ function ReindeerModel.build(parent, name, at)
 		maxDistance = 140,
 	})
 
-	return { model = model, root = root, label = label, accent = accent, scale = scale }
+	return { model = model, root = root, label = label, accent = accent, scale = scale, searchlight = model:FindFirstChild("Beam", true) }
 end
 
 return ReindeerModel

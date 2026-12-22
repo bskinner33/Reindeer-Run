@@ -45,8 +45,9 @@ function MapDump.lines(only)
 				props = props + 1
 			end
 		end
-		local was = config.RC1_DEPTHS and config.RC1_DEPTHS[level]
-		local before = was and (2 * region.tan * (config.VILLAGE_RADIUS * was + was * was / 2) - 2 * region.border * was) or nil
+		-- (candidate 1 had seven territories round the circle; a territory that is new has no older size)
+		local was = config.RC1_DEPTHS and config.RC1_DEPTHS[config.LEVELS[level].theme]
+		local before = was and (2 * math.tan(math.pi / 7) * (config.VILLAGE_RADIUS * was + was * was / 2) - 2 * region.border * was) or nil
 		table.insert(lines, string.format("MAP %d %s (%s): depth %d, %d squares wide, ground %d sq studs%s; presents green %d red %d gold %d; hides %d; props %d of %d; landmarks %d; walls %d; gaps %d; lanes %d", level, info.name, info.theme, region.depth, nav.nx, region.area, before and string.format(" (%.2f times rc1)", region.area / before) or "", tiers.green or 0, tiers.red or 0, tiers.gold or 0, #region.hides, props, region.spec.scatter and region.spec.scatter.count or 0, marks, #region.walls, #region.gaps, #region.lanes))
 
 		local overlay = {}

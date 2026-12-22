@@ -105,7 +105,15 @@ end
 label("Title", "REVIEW TOOLS", 18, GOLD, 14)
 table.insert(folding, label("Where", "Studio only. Not in the published game. F2 hides this.", 30, WHITE, 10))
 for level, info in ipairs(Config.LEVELS) do
-	button("Level" .. level, string.format("%d  %s", level, info.name), Color3.fromRGB(52, 110, 190), "Level", level)
+	-- (nine levels: the buttons are a little lower than the others so the panel stays short;
+	-- the last level is the final boss, and says so)
+	local one
+	if info.boss then
+		one = button("Level" .. level, string.format("%d  %s  (final boss)", level, info.name), Color3.fromRGB(190, 140, 30), "Level", level)
+	else
+		one = button("Level" .. level, string.format("%d  %s", level, info.name), Color3.fromRGB(52, 110, 190), "Level", level)
+	end
+	one.Size = UDim2.new(1, 0, 0, 22)
 end
 button("Toys", "ALL MAGIC TOYS", Color3.fromRGB(150, 80, 200), "Toys")
 button("Refill", "REFILL MAGIC + HEARTS", Color3.fromRGB(40, 150, 90), "Refill")

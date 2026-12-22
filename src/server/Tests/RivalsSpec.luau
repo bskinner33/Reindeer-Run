@@ -521,7 +521,7 @@ test("AI racers: with RIVAL_RACES_COUNT off, a race against them alone is not co
 	eq(sim.stats[A .. ":Wins"], nil, "no win counted")
 	eq(sim.stats[A .. ":RacesPlayed"], nil, "no race counted")
 	eq(sim.stats[A .. ":PracticeRuns"], 1, "a practice run")
-	eq(sim.stats[A .. ":Finishes"], 1, "finishing all seven levels still counts")
+	eq(sim.stats[A .. ":Finishes"], 1, "finishing every level still counts")
 	-- but with a second person in it, it is a race whatever the switch says
 	local two = race(2, {
 		override = function(config)
@@ -865,7 +865,7 @@ function RivalsSpec.report()
 	table.insert(lines, "RIVALS-PEOPLE  one pretend person against the five AI racers (the pretend people never get lost: real people are slower)")
 	for _, kind in ipairs(PEOPLE) do
 		local alone = raceAgainst("Normal", 5, kind, true)
-		table.insert(lines, string.format("RIVALS-PEOPLE  %-16s alone, all seven levels: %s, caught %d times", kind.name, clock(alone.seconds), alone.catches))
+		table.insert(lines, string.format("RIVALS-PEOPLE  %-16s alone, all nine levels: %s, caught %d times", kind.name, clock(alone.seconds), alone.catches))
 		for _, difficulty in ipairs({ "Gentle", "Normal", "Tough" }) do
 			local wins, places, cells = 0, 0, {}
 			local seeds = { 5, 12, 23 }

@@ -480,7 +480,7 @@ end
 -- ---------------------------------------------------------------------------
 
 local LANDMARKS = {}
-local LANDMARK_RADIUS = { barn = 9, windmill = 6, fountain = 5, peak = 8, greattree = 6, geode = 6, lighthouse = 5, bandstand = 7, haystack = 5, candytower = 5, watchtower = 5, treehouse = 5, crystalspire = 5, igloo = 5, giantgift = 5 }
+local LANDMARK_RADIUS = { barn = 9, windmill = 6, fountain = 5, peak = 8, greattree = 6, geode = 6, lighthouse = 5, bandstand = 7, haystack = 5, candytower = 5, watchtower = 5, treehouse = 5, crystalspire = 5, igloo = 5, giantgift = 5, bigtop = 8, carousel = 5, northstar = 7 }
 
 -- Red barn, snowy roof, big doors (on the local -Z end) and a wreath.
 function LANDMARKS.barn(model, at, radius)
@@ -797,6 +797,63 @@ function LANDMARKS.giantgift(model, at, radius)
 	Build.light(glow, WINDOW, 24, 1.2)
 end
 
+-- rc4 territories: the fairground's big top - a round striped tent with a flag.
+function LANDMARKS.bigtop(model, at, radius)
+	local s = radius / 8
+	local cream = Color3.fromRGB(255, 244, 226)
+	Build.cylinder(model, "TentWall", at * CFrame.new(0, 4 * s, 0), 8 * s, 15.4 * s, RED, Enum.Material.Fabric)
+	for i = 0, 7 do
+		local cf = at * CFrame.Angles(0, i * math.pi / 4, 0) * CFrame.new(0, 4 * s, -7.72 * s)
+		Build.block(model, "Stripe", cf, Vector3.new(3 * s, 8 * s, 0.2), cream, Enum.Material.Fabric, DECOR)
+	end
+	Build.cylinder(model, "Eaves", at * CFrame.new(0, 8.3 * s, 0), 0.8 * s, 16.6 * s, GOLD, nil, SOFT)
+	Build.cylinder(model, "RoofLow", at * CFrame.new(0, 10 * s, 0), 3 * s, 12.6 * s, cream, Enum.Material.Fabric, SOFT)
+	Build.cylinder(model, "RoofMid", at * CFrame.new(0, 12.8 * s, 0), 2.8 * s, 8 * s, RED, Enum.Material.Fabric, SOFT)
+	Build.cylinder(model, "RoofTop", at * CFrame.new(0, 15.4 * s, 0), 2.6 * s, 3.6 * s, cream, Enum.Material.Fabric, SOFT)
+	Build.cylinder(model, "Pole", at * CFrame.new(0, 19 * s, 0), 5 * s, 0.4 * s, DARK, nil, DECOR)
+	Build.block(model, "Flag", at * CFrame.new(1.5 * s, 20.6 * s, 0), Vector3.new(3 * s, 1.6 * s, 0.15), GOLD, Enum.Material.Fabric, DECOR)
+	Build.block(model, "Door", at * CFrame.new(0, 2.6 * s, -7.75 * s), Vector3.new(3.4 * s, 5.2 * s, 0.3), DARK, nil, DECOR)
+	local lamp = Build.ball(model, "DoorLamp", at * CFrame.new(0, 6.2 * s, -8 * s), 1.1 * s, WINDOW, Enum.Material.Neon, DECOR)
+	Build.light(lamp, WINDOW, 30, 1.4)
+end
+
+-- rc4 territories: a carousel - a round deck, a striped canopy, poles with ponies (plain blocks).
+function LANDMARKS.carousel(model, at, radius)
+	local s = radius / 5
+	Build.cylinder(model, "Deck", at * CFrame.new(0, 0.5 * s, 0), 1 * s, 9.6 * s, Color3.fromRGB(96, 150, 210), Enum.Material.WoodPlanks)
+	Build.cylinder(model, "Hub", at * CFrame.new(0, 4.5 * s, 0), 7 * s, 1.8 * s, GOLD, Enum.Material.Metal, SOFT)
+	Build.cylinder(model, "Canopy", at * CFrame.new(0, 8.6 * s, 0), 1.2 * s, 10.4 * s, RED, Enum.Material.Fabric, SOFT)
+	Build.cylinder(model, "CanopyTop", at * CFrame.new(0, 9.8 * s, 0), 1.4 * s, 6 * s, Color3.fromRGB(255, 244, 226), Enum.Material.Fabric, DECOR)
+	Build.ball(model, "Finial", at * CFrame.new(0, 11 * s, 0), 1.2 * s, GOLD, Enum.Material.Metal, DECOR)
+	for i = 0, 5 do
+		local cf = at * CFrame.Angles(0, i * math.pi / 3, 0) * CFrame.new(0, 0, -3.6 * s)
+		Build.cylinder(model, "Pole", cf * CFrame.new(0, 4.5 * s, 0), 7 * s, 0.22 * s, GOLD, Enum.Material.Metal, DECOR)
+		local lift = (i % 2) * 0.9 * s
+		Build.block(model, "Pony", cf * CFrame.new(0, 2.6 * s + lift, 0), Vector3.new(0.9 * s, 1.3 * s, 2.2 * s), SWEETS[(i % #SWEETS) + 1], nil, DECOR)
+		Build.block(model, "PonyHead", cf * CFrame.new(0, 3.5 * s + lift, -1.1 * s), Vector3.new(0.7 * s, 1.1 * s, 0.8 * s), SWEETS[(i % #SWEETS) + 1], nil, DECOR)
+	end
+	local lamp = Build.ball(model, "Lamp", at * CFrame.new(0, 7.6 * s, 0), 1.2 * s, WINDOW, Enum.Material.Neon, DECOR)
+	Build.light(lamp, WINDOW, 28, 1.3)
+end
+
+-- rc4 territories: the North Star - a tall spire of ice on a rock, with a great star on top.
+function LANDMARKS.northstar(model, at, radius)
+	local s = radius / 7
+	local pale = Color3.fromRGB(196, 232, 255)
+	Build.cylinder(model, "Rock", at * CFrame.new(0, 1.6 * s, 0), 3.2 * s, 13.4 * s, DARK_ROCK, Enum.Material.Slate)
+	Build.block(model, "Spire", at * CFrame.new(0, 14 * s, 0) * CFrame.Angles(0, math.rad(45), 0), Vector3.new(4.4 * s, 22 * s, 4.4 * s), pale, Enum.Material.Glacier, SOFT)
+	Build.block(model, "SpireTip", at * CFrame.new(0, 27.5 * s, 0) * CFrame.Angles(0, math.rad(45), 0), Vector3.new(2.6 * s, 6 * s, 2.6 * s), CAVE_GLOW, Enum.Material.Neon, DECOR)
+	for i, k in ipairs({ { 4.2, 1.5, 11, 10 }, { -4, 2.4, 9, -12 }, { 1.2, -4.4, 8, 7 }, { -2.2, -3.8, 7, -9 } }) do
+		Build.block(model, "Shard", at * CFrame.new(k[1] * s, (2.6 + k[3] / 2) * s, k[2] * s) * CFrame.Angles(0, math.rad(i * 37), math.rad(k[4])), Vector3.new(1.8 * s, k[3] * s, 1.8 * s), i % 2 == 0 and pale or CAVE_GLOW, i % 2 == 0 and Enum.Material.Glacier or Enum.Material.Neon, DECOR)
+	end
+	-- the star: two crossed plates and a bright heart
+	local heart = at * CFrame.new(0, 34 * s, 0)
+	Build.block(model, "Star", heart, Vector3.new(9 * s, 9 * s, 0.8 * s), GOLD, Enum.Material.Neon, DECOR)
+	Build.block(model, "Star", heart * CFrame.Angles(0, 0, math.rad(45)), Vector3.new(9 * s, 9 * s, 0.8 * s), GOLD, Enum.Material.Neon, DECOR)
+	local glow = Build.ball(model, "StarHeart", heart, 3 * s, Color3.fromRGB(255, 250, 220), Enum.Material.Neon, DECOR)
+	Build.light(glow, Color3.fromRGB(255, 240, 190), 60, 2)
+end
+
 function Props.landmark(parent, kind, at, radius)
 	local build = LANDMARKS[kind]
 	if not build then
@@ -921,6 +978,23 @@ function WALLS.water(model, at, length, half)
 	end
 end
 
+-- rc4 territories: a crevasse in the mountain - a dark crack with a faint glow deep
+-- down and broken ice along its lips. Flat, like the open water.
+function WALLS.crevasse(model, at, length, half)
+	local width = math.max(half * 2, 2)
+	Build.block(model, "Crevasse", at * CFrame.new(0, 0.05, 0), Vector3.new(length, 0.2, width), Color3.fromRGB(16, 22, 48), nil, { CanCollide = false, CastShadow = false })
+	Build.block(model, "CrevasseGlow", at * CFrame.new(0, 0.07, 0), Vector3.new(length, 0.2, width * 0.3), Color3.fromRGB(70, 150, 230), Enum.Material.Neon, { CanCollide = false, CastShadow = false, Transparency = 0.45 })
+	local n = math.max(1, math.floor(length / 16))
+	local slack = math.clamp(length / n - 7, 0, 7)
+	for i = 1, n do
+		for _, side in ipairs({ -1, 1 }) do
+			local k = i * 2 + side
+			local h = 0.8 + wob(k, 1) * 1.4
+			Build.block(model, "IceLip", at * CFrame.new(along(length, n, i) + (wob(k, 2) - 0.5) * slack, h / 2 - 0.1, side * (half + 0.3 + wob(k, 3) * 0.8)) * CFrame.Angles(0, (wob(k, 4) - 0.5) * 0.8, math.rad((wob(k, 5) - 0.5) * 20)), Vector3.new(3 + wob(k, 6) * 3, h, 1.4 + wob(k, 7) * 1.4), ICE:Lerp(WHITE, 0.45), Enum.Material.Glacier, DECOR)
+		end
+	end
+end
+
 -- A tall red theatre curtain with gold trim, folds, and posts with gold balls.
 function WALLS.curtain(model, at, length, half)
 	local depth = math.clamp(half * 2, 0.4, 1.2)
@@ -954,6 +1028,40 @@ end
 -- A gingerbread house, `length` (local X) by `depth` (local Z) studs. The four
 -- walls are one solid block; door and windows are on the local -Z side.
 -- ---------------------------------------------------------------------------
+
+-- rc4 territories: a market stall, `length` (local X) by `depth` (local Z): a counter
+-- all round (the solid part is added by the caller), four posts, a striped awning.
+function Props.stall(parent, at, length, depth, index)
+	length = length or 12
+	depth = depth or 7
+	index = index or 1
+	local cream = Color3.fromRGB(255, 244, 226)
+	local stripe = SWEETS[(index % #SWEETS) + 1]
+	local model = Instance.new("Model")
+	model.Name = "Stall"
+	Build.block(model, "Counter", at * CFrame.new(0, 1.7, 0), Vector3.new(length, 3.4, depth), WOOD, Enum.Material.WoodPlanks, SOFT)
+	Build.block(model, "CounterTop", at * CFrame.new(0, 3.5, 0), Vector3.new(length + 0.8, 0.3, depth + 0.8), Color3.fromRGB(150, 104, 66), Enum.Material.Wood, SOFT)
+	for _, sx in ipairs({ -1, 1 }) do
+		for _, sz in ipairs({ -1, 1 }) do
+			Build.block(model, "Post", at * CFrame.new(sx * (length / 2 - 0.4), 5.6, sz * (depth / 2 - 0.4)), Vector3.new(0.6, 4.4, 0.6), cream, nil, DECOR)
+		end
+	end
+	local stripes = 6
+	for i = 1, stripes do
+		local x = -(length + 1.6) / 2 + (i - 0.5) * (length + 1.6) / stripes
+		Build.block(model, "Awning", at * CFrame.new(x, 8.2, 0) * CFrame.Angles(math.rad(8), 0, 0), Vector3.new((length + 1.6) / stripes, 0.4, depth + 2.4), i % 2 == 0 and stripe or cream, Enum.Material.Fabric, SOFT)
+	end
+	Build.block(model, "AwningSnow", at * CFrame.new(0, 8.6, 0.4), Vector3.new(length * 0.7, 0.4, depth * 0.6), SNOW, Enum.Material.Snow, DECOR)
+	for i = 1, 3 do
+		Build.ball(model, "Prize", at * CFrame.new(-length / 2 + i * length / 4, 4.3, 0), 1.3, SWEETS[((index + i) % #SWEETS) + 1], nil, DECOR)
+	end
+	local lamp = Build.ball(model, "StallLamp", at * CFrame.new(0, 7.4, -depth / 2 - 0.6), 0.8, WINDOW, Enum.Material.Neon, DECOR)
+	if index % 2 == 0 then
+		Build.light(lamp, WINDOW, 18, 1.1)
+	end
+	model.Parent = parent
+	return model
+end
 
 function Props.house(parent, at, length, depth, index)
 	length = length or 16
@@ -1074,6 +1182,21 @@ local function openWater(model, at, width)
 	end
 end
 
+-- rc4 territories: wide gap in a crevasse - a bridge of clear ice with low ice walls.
+local function openCrevasse(model, at, width)
+	local hw = width / 2
+	local span = 14
+	Build.block(model, "IceBridge", at * CFrame.new(0, 0.2, 0), Vector3.new(width, 0.3, span), ICE:Lerp(WHITE, 0.3), Enum.Material.Ice, { CanCollide = false, Transparency = 0.1 })
+	Build.block(model, "BridgeGlow", at * CFrame.new(0, 0.37, 0), Vector3.new(width - 3, 0.05, span - 1), CAVE_GLOW, Enum.Material.Neon, { CanCollide = false, CastShadow = false, Transparency = 0.7 })
+	for _, s in ipairs({ -1, 1 }) do
+		local x = s * (hw + 0.6)
+		Build.block(model, "IceRail", at * CFrame.new(x, 1.1, 0), Vector3.new(1, 2, span), ICE:Lerp(WHITE, 0.5), Enum.Material.Glacier, DECOR)
+		for _, e in ipairs({ -1, 1 }) do
+			Build.block(model, "IcePost", at * CFrame.new(x, 2.4, e * (span / 2 - 0.5)) * CFrame.Angles(0, math.rad(45), 0), Vector3.new(1.2, 4.8, 1.2), CAVE_GLOW, Enum.Material.Neon, { CanCollide = false, CastShadow = false, Transparency = 0.25 })
+		end
+	end
+end
+
 -- Wide gap in a curtain: the curtains tied back with gold ropes, a star above.
 local function openCurtain(model, at, width)
 	local hw = width / 2
@@ -1146,6 +1269,20 @@ local function crawlWater(model, at, width)
 	end
 end
 
+-- rc4 territories: crawl gap in a crevasse - flat tops of ice pillars to step across.
+local function crawlCrevasse(model, at, width)
+	local hw = width / 2
+	for i = -2, 2 do
+		local odd = i % 2
+		Build.cylinder(model, "IcePillar", at * CFrame.new(odd == 0 and 0.5 or -0.5, 0.2, i * 3.4), 0.3, math.min(width * 0.5, 3.4) + odd * 0.4, ICE:Lerp(WHITE, 0.4), Enum.Material.Glacier, DECOR)
+	end
+	for _, s in ipairs({ -1, 1 }) do
+		local corner = at * CFrame.new(s * (hw + 0.9), 0, s * 7.5)
+		Build.block(model, "IceChunk", corner * CFrame.new(0, 0.6, 0), Vector3.new(1.6, 1.2, 1.6), ICE:Lerp(WHITE, 0.4), Enum.Material.Glacier, DECOR)
+		shortcutLamp(model, corner * CFrame.new(0, 1.2, 0))
+	end
+end
+
 -- Crawl gap in a curtain: a small gold doorway with a star over it.
 local function crawlCurtain(model, at, width)
 	local hw = width / 2
@@ -1159,8 +1296,8 @@ local function crawlCurtain(model, at, width)
 	shortcutLamp(model, at * CFrame.new(0, 13.5, 0))
 end
 
-local OPEN_GAPS = { fence = openFence, hedge = openLeafy, thicket = openLeafy, rock = openRock, cave = openRock, water = openWater, curtain = openCurtain }
-local CRAWL_GAPS = { fence = crawlLog, hedge = crawlLog, thicket = crawlLog, rock = crawlRock, cave = crawlRock, water = crawlWater, curtain = crawlCurtain }
+local OPEN_GAPS = { fence = openFence, hedge = openLeafy, thicket = openLeafy, rock = openRock, cave = openRock, water = openWater, curtain = openCurtain, crevasse = openCrevasse }
+local CRAWL_GAPS = { fence = crawlLog, hedge = crawlLog, thicket = crawlLog, rock = crawlRock, cave = crawlRock, water = crawlWater, curtain = crawlCurtain, crevasse = crawlCrevasse }
 
 function Props.gap(parent, kind, at, width, crawl)
 	local kinds = crawl and CRAWL_GAPS or OPEN_GAPS
@@ -1263,6 +1400,27 @@ function HIDES.stage(model, at, radius)
 		Build.block(model, "GiftBox", cf, Vector3.new(w, h, 2.4), wraps[(i % #wraps) + 1], nil, SOFT)
 		Build.block(model, "Ribbon", cf, Vector3.new(w * 0.2, h + 0.06, 2.46), GOLD, nil, DECOR)
 	end
+end
+
+-- rc4 territories: the fairground - striped canvas screens, like the back of a stall.
+function HIDES.fair(model, at, radius)
+	local cream = Color3.fromRGB(255, 244, 226)
+	for i = 0, 5 do
+		local cf = onRing(at, radius, 6, i)
+		Build.block(model, "Canvas", cf * CFrame.new(0, 2.6, 0), Vector3.new(radius * 0.74, 5.2, 0.5), i % 2 == 0 and RED or cream, Enum.Material.Fabric, SOFT)
+		Build.block(model, "CanvasTop", cf * CFrame.new(0, 5.4, 0), Vector3.new(radius * 0.8, 0.5, 0.8), GOLD, nil, DECOR)
+	end
+end
+
+-- rc4 territories: the summit - an ice cave: tall slabs of blue ice leaning inwards.
+-- (Beacon's light does not reach into one: the rules say so, and it looks so.)
+function HIDES.summit(model, at, radius)
+	for i = 0, 6 do
+		local cf = onRing(at, radius, 7, i)
+		local h = 6.4 + wob(i, 1) * 2
+		Build.block(model, "IceSlab", cf * CFrame.new(0, h / 2, 0) * CFrame.Angles(math.rad(-14), 0, 0), Vector3.new(radius * 0.7, h, 1.6), ICE:Lerp(WHITE, (i % 2) * 0.35), Enum.Material.Glacier, { CanCollide = false, Transparency = 0.1 })
+	end
+	Build.ball(model, "CaveSnow", at * CFrame.new(0, 7.4, 0), radius * 0.9, SNOW, Enum.Material.Snow, DECOR)
 end
 
 function Props.hide(parent, theme, at, radius)

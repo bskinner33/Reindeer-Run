@@ -74,7 +74,7 @@ function ReviewSession.main(args)
 			table.insert(missing, name)
 		end
 	end
-	check("panel: on the player's screen, with a button for each of the seven levels, ALL MAGIC TOYS and REFILL", panel.shown == true and #missing == 0, "missing: " .. table.concat(missing, ", "))
+	check("panel: on the player's screen, with a button for every level (the last one marked as the final boss), ALL MAGIC TOYS and REFILL", panel.shown == true and #missing == 0, "missing: " .. table.concat(missing, ", "))
 	check("panel: it says that it is for Studio only", type(panel.where) == "string" and string.find(panel.where, "Studio only", 1, true) ~= nil, tostring(panel.where))
 
 	-- 2. At headquarters: a press starts a race ----------------------------------------------

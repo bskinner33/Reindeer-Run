@@ -35,11 +35,13 @@ local SAFE = rgb(60, 255, 130)
 local THEMES = {
 	meadow = { ground = rgb(228, 238, 248), accent = rgb(250, 220, 90), material = Enum.Material.Snow },
 	candy = { ground = rgb(246, 216, 230), accent = rgb(255, 120, 170), material = Enum.Material.Snow },
+	fair = { ground = rgb(238, 232, 220), accent = rgb(255, 170, 60), material = Enum.Material.Snow },
 	ridge = { ground = rgb(206, 214, 230), accent = rgb(150, 160, 190), material = Enum.Material.Slate },
 	woods = { ground = rgb(214, 234, 214), accent = rgb(150, 110, 220), material = Enum.Material.Snow },
-	hollow = { ground = rgb(126, 122, 156), accent = rgb(255, 70, 70), material = Enum.Material.Slate },
+	hollow = { ground = rgb(126, 122, 156), accent = rgb(60, 200, 120), material = Enum.Material.Slate },
 	lake = { ground = rgb(186, 224, 250), accent = rgb(90, 200, 255), material = Enum.Material.Ice },
 	stage = { ground = rgb(216, 200, 238), accent = rgb(255, 150, 220), material = Enum.Material.SmoothPlastic },
+	summit = { ground = rgb(188, 200, 236), accent = rgb(150, 220, 255), material = Enum.Material.Glacier },
 }
 
 local TIER_LOOK = {
@@ -533,7 +535,12 @@ local function buildRegion(folder, config, layout, index)
 		local at = along(rect.x, rect.z, rect.dx, rect.dz)
 		if rect.block then
 			houses = houses + 1
-			Props.house(model, at, rect.hl * 2, rect.ht * 2, houses + index)
+			if rect.kind == "stall" then
+				Props.stall(model, at, rect.hl * 2, rect.ht * 2, houses + index)
+				Build.block(model, "StallBlock", at * CFrame.new(0, 7, 0), Vector3.new(rect.hl * 2, 14, rect.ht * 2), WHITE, nil, UNSEEN)
+			else
+				Props.house(model, at, rect.hl * 2, rect.ht * 2, houses + index)
+			end
 		elseif rect.solid then
 			Props.wall(model, rect.kind, at, rect.hl * 2, rect.ht)
 			Build.block(model, "WallBlock", at * CFrame.new(0, 7, 0), Vector3.new(rect.hl * 2, 14, rect.ht * 2), WHITE, nil, UNSEEN)
@@ -588,6 +595,16 @@ local function buildRegion(folder, config, layout, index)
 			end
 			local glow = Build.ball(model, "CaveGlow", frame * CFrame.new(((i % 2) * 2 - 1) * half * 0.3, 23, rz), 1.6, rgb(110, 235, 255), Enum.Material.Neon, { CanCollide = false, CanQuery = false, CastShadow = false })
 			Build.light(glow, rgb(110, 235, 255), 34, 1.3)
+		end
+	end
+	if spec.sky == "aurora" then
+		-- the northern lights over the summit: a few long, still ribbons of soft colour
+		-- high above (nothing moves or flashes; they are scenery, not light sources)
+		local ribbons = { { -0.5, 0.45, 96, rgb(90, 255, 190), 18 }, { 0.15, 0.6, 108, rgb(120, 200, 255), -12 }, { 0.55, 0.8, 100, rgb(190, 130, 255), 22 }, { -0.2, 0.9, 116, rgb(90, 255, 190), -8 } }
+		for _, r in ipairs(ribbons) do
+			local rz = -r[2] * depth
+			local half = region.halfWidth(rz)
+			Build.block(model, "Aurora", frame * CFrame.new(r[1] * half * 0.5, r[3], rz) * CFrame.Angles(0, math.rad(r[5]), math.rad(8)), Vector3.new(half * 1.5, 26, 1.2), r[4], Enum.Material.Neon, { CanCollide = false, CanQuery = false, CastShadow = false, Transparency = 0.8 })
 		end
 	end
 	if level.theme == "stage" then
@@ -664,7 +681,36 @@ local function buildRegion(folder, config, layout, index)
 	local deer = ReindeerModel.build(model, level.name, frame * CFrame.new(home.x, 0, home.z))
 	deer.model:SetAttribute("Level", index)
 
-	return { model = model, frame = frame, gifts = gifts, deer = deer, lane = lane, laneVisible = false, ring = ring, ringVisible = false }
+	-- the searchlight's patch of light on the ground (Beacon): two flat wedges that
+	-- make one long triangle with its point at the reindeer. The server turns it as
+	-- the light sweeps; what is inside it is what the rules call "in the light".
+	local beam = nil
+	if level.beam then
+		beam = {}
+		local length = level.beam.range
+		local half = length * math.tan(level.beam.half)
+		for side = 1, 2 do
+			local wedge = Instance.new("WedgePart")
+			wedge.Name = "SearchBeam"
+			wedge.Anchored = true
+			wedge.CanCollide = false
+			wedge.CanQuery = false
+			wedge.CanTouch = false
+			wedge.CastShadow = false
+			wedge.Massless = true
+			wedge.Material = Enum.Material.Neon
+			wedge.Color = rgb(196, 236, 255)
+			wedge.Transparency = 1
+			wedge.Size = Vector3.new(0.1, half, length)
+			wedge.CFrame = frame * CFrame.new(0, -6, -depth / 2)
+			wedge.Parent = model
+			game:GetService("CollectionService"):AddTag(wedge, "ReindeerRunBeamLight")
+			beam[side] = wedge
+		end
+		beam.length, beam.half = length, half
+	end
+
+	return { model = model, frame = frame, gifts = gifts, deer = deer, lane = lane, laneVisible = false, ring = ring, ringVisible = false, beam = beam, beamVisible = false }
 end
 
 function WorldBuilder.build(config, layout)

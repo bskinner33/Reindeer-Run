@@ -622,7 +622,7 @@ local function solo(args, players)
 		local person = core.players[player.UserId]
 		info(string.format("the race lasted %d:%02d (difficulty %s); the person had finished %d level(s)", math.floor(took / 60), math.floor(took % 60), tostring(config.RIVAL_DIFFICULTY), person and person.completed or -1))
 	end
-	check("finish: an AI racer completes all seven levels and wins the race - nobody helped it", wonByAi and winner.completed == levelCount and #winner.toys == levelCount, string.format("phase %s, ended by %s, winner %s", tostring(core.phase), tostring(core.endReason), tostring(winner and winner.name)))
+	check("finish: an AI racer completes every level, Beacon's too, and wins the race - nobody helped it", wonByAi and winner.completed == levelCount and #winner.toys == levelCount, string.format("phase %s, ended by %s, winner %s", tostring(core.phase), tostring(core.endReason), tostring(winner and winner.name)))
 	summary(watch)
 	check("AI racers: during the race more than one of them was caught, and a reindeer had two racers to chase at once", count(watch.caught) >= 2 and watch.mostKnown >= 2, string.format("%d caught, most known %d", count(watch.caught), watch.mostKnown))
 	if count(watch.frozen) == 0 then
@@ -854,7 +854,7 @@ local function mixed(args, players)
 	settled(one)
 	local won = false
 	if core.phase == "Racing" and core.roundId == firstRound and not p1.gift then
-		info(string.format("to save time the test now moves %s from level %d to the last level, with six levels marked as done; the last level is then played for real, against the last reindeer and the AI racers", one.Name, p1.level))
+		info(string.format("to save time the test now moves %s from level %d to the last level, with every level before it marked as done; the last level is then played for real, against the last reindeer and the AI racers", one.Name, p1.level))
 		p1.level, p1.completed = levelCount, levelCount - 1
 		for _ = 1, 3 do
 			if core.phase ~= "Racing" or p1.completed >= levelCount then

@@ -333,7 +333,7 @@ local function main(args)
 			check("start: every reindeer loaded on the client is animated and asleep ones lie down (little of the world is loaded)", fine(deerSnap), deerSnap and (deerSnap.deerAnimated .. "/" .. deerSnap.deer .. " low " .. deerSnap.deerSleepingLow .. " of " .. tostring(deerSnap.deerAsleep)))
 			info(string.format("with little of the world loaded, %d of the %d sleeping reindeer are on the client at the workshop", deerSnap and deerSnap.deerAsleep or -1, levelCount))
 		else
-			-- (the territories are too big now for all seven sleeping reindeer to be on a device at the start line)
+			-- (the territories are too big now for every sleeping reindeer to be on a device at the start line)
 			check("start: every reindeer on the client is animated and the sleeping ones lie down (Comet's among them)", snap ~= nil and snap.deerAnimated == snap.deer and snap.deerSleepingLow == snap.deerAsleep and snap.deerAsleep >= 1, snap and (snap.deerAnimated .. "/" .. snap.deer .. " low " .. snap.deerSleepingLow .. " of " .. tostring(snap.deerAsleep)))
 			info(string.format("at the start line %d of the %d sleeping reindeer are on the device", snap and snap.deerAsleep or -1, levelCount))
 		end

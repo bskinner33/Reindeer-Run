@@ -144,10 +144,12 @@ local DEER_LABELS = {
 	recover = "%s: phew...",
 	doze = "%s  Zzz... (lullaby)",
 	search = "%s: where did you go?",
+	beamwind = "%s: his antlers are glowing...",
+	beam = "%s is searching with his light!",
 	["return"] = "%s is going back to bed",
 }
 -- the animations know these poses; the new moves borrow the nearest one
-local DEER_POSE = { search = "waking", leapwind = "windup", leap = "charge", doze = "sleep" }
+local DEER_POSE = { search = "waking", leapwind = "windup", leap = "charge", doze = "sleep", beamwind = "waking", beam = "waking" }
 
 -- A name shown in a label that understands colour tags: shown as it is written.
 local function plainName(name)
@@ -651,6 +653,43 @@ local function syncDeer()
 			lane.Transparency = 1
 		end
 
+		-- the searchlight's patch of light (Beacon): dim while his antlers brighten,
+		-- showing where the sweep will start, then bright and turning with the light
+		local beam = view.beam
+		if beam then
+			local searching = deer.mode == "beamwind" or deer.mode == "beam"
+			if searching then
+				local at = region.toWorld(deer.x, 0, deer.z)
+				local ahead = region.toWorld(deer.x + deer.hx, 0, deer.z + deer.hz)
+				local apex = Vector3.new(at.x, 0.3, at.z)
+				local d = Vector3.new(ahead.x - at.x, 0, ahead.z - at.z).Unit
+				local right = d:Cross(Vector3.yAxis)
+				for side = 1, 2 do
+					local n = side == 1 and right or -right
+					beam[side].CFrame = CFrame.fromMatrix(apex + d * (beam.length / 2) + n * (beam.half / 2), n:Cross(d), n, d)
+				end
+				local dim = deer.mode == "beamwind"
+				if view.beamVisible ~= deer.mode then
+					view.beamVisible = deer.mode
+					for side = 1, 2 do
+						beam[side].Transparency = dim and 0.88 or 0.62
+					end
+					if body.searchlight then
+						body.searchlight.Enabled = true
+						body.searchlight.Brightness = dim and 1.2 or 3
+					end
+				end
+			elseif view.beamVisible then
+				view.beamVisible = false
+				for side = 1, 2 do
+					beam[side].Transparency = 1
+				end
+				if body.searchlight then
+					body.searchlight.Enabled = false
+				end
+			end
+		end
+
 		-- the ring a pounce will land in
 		local ring = view.ring
 		if deer.mode == "leapwind" or deer.mode == "leap" then
@@ -730,6 +769,13 @@ local function syncRivalFigures()
 			if view.mode ~= bot.mode then
 				view.mode = bot.mode
 				view.model:SetAttribute("Mode", bot.mode)
+			end
+			-- the Star Mark shows on an AI racer as it does on a person
+			local record = core.players[id]
+			local marked = record ~= nil and record.markUntil ~= nil and now() < record.markUntil
+			if view.marked ~= marked then
+				view.marked = marked
+				view.model:SetAttribute("Marked", marked)
 			end
 		end
 	end
@@ -975,9 +1021,13 @@ local function syncPlayers()
 				local deer = core.deer[p.level]
 				if deer.known[session.id] and deer.mode ~= "sleep" and deer.mode ~= "doze" then
 					danger = deer.mode
+				elseif deer.mode == "beamwind" or deer.mode == "beam" then
+					danger = deer.mode -- the light is looking for anybody with a present, known or not
 				end
 			end
 			setAttr(session, "RRDanger", danger)
+			-- the Star Mark (Beacon's light found them): until when, on the server's clock
+			setAttr(session, "RRMarkUntil", (p.markUntil and p.racing and p.gift and not p.secured and now() < p.markUntil) and p.markUntil or 0)
 			-- where the arrow on the screen should point
 			local target = nil
 			if objective == "GoToRegion" then

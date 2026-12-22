@@ -354,6 +354,64 @@ local function buildRegion(config, layout, index, level, count)
 	end
 	region.nav = nav
 
+	-- Is there something solid between two points that light cannot pass (a rock
+	-- wall, a hedge, a building, a landmark, a big piece of scenery)? Fences, open
+	-- water and crevasses do not count: light goes over them. Used for Beacon's
+	-- searchlight; exact geometry, not the map of squares.
+	local shadowWalls, shadowThings = {}, {}
+	for _, rect in ipairs(region.walls) do
+		if rect.solid and not Regions.SEE_THROUGH[rect.kind] then
+			table.insert(shadowWalls, rect)
+		end
+	end
+	for _, o in ipairs(region.obstacles) do
+		if o.mark or o.r >= 2.2 then
+			table.insert(shadowThings, o)
+		end
+	end
+	function region.sightBlocked(x1, z1, x2, z2)
+		local sx, sz = x2 - x1, z2 - z1
+		for _, rect in ipairs(shadowWalls) do
+			-- the segment in the wall's own axes, against the box (-hl..hl, -ht..ht)
+			local ax = (x1 - rect.x) * rect.dx + (z1 - rect.z) * rect.dz
+			local az = -(x1 - rect.x) * rect.dz + (z1 - rect.z) * rect.dx
+			local bx = sx * rect.dx + sz * rect.dz
+			local bz = -sx * rect.dz + sz * rect.dx
+			local t0, t1, hit = 0, 1, true
+			for axis = 1, 2 do
+				local from, step, half = ax, bx, rect.hl
+				if axis == 2 then
+					from, step, half = az, bz, rect.ht
+				end
+				if math.abs(step) < 1e-9 then
+					if from < -half or from > half then
+						hit = false
+						break
+					end
+				else
+					local ta, tb = (-half - from) / step, (half - from) / step
+					if ta > tb then
+						ta, tb = tb, ta
+					end
+					t0, t1 = math.max(t0, ta), math.min(t1, tb)
+					if t0 > t1 then
+						hit = false
+						break
+					end
+				end
+			end
+			if hit then
+				return true
+			end
+		end
+		for _, o in ipairs(shadowThings) do
+			if Nav.segmentDistance(x1, z1, x2, z2, o.x, o.z) < o.r * 0.85 then
+				return true
+			end
+		end
+		return false
+	end
+
 	-- How fast the ground lets a PLAYER run here (deep snow, smooth ice).
 	function region.groundFactor(lx, lz)
 		for _, drift in ipairs(region.drifts) do

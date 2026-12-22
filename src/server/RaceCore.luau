@@ -379,6 +379,11 @@ function RaceCore:_resetDeer(level)
 	deer.lastX, deer.lastZ = nil, nil
 	deer.lastSpecial = nil
 	deer.dozeUntil = nil
+	-- the searchlight (Beacon)
+	deer.beamAt = nil
+	deer.beamAngle, deer.beamMid, deer.beamArc, deer.beamT = nil, nil, nil, nil
+	deer.beamSide = nil
+	deer.beams, deer.marks = 0, 0
 end
 
 function RaceCore:_releaseGift(p)
@@ -394,6 +399,7 @@ function RaceCore:_releaseGift(p)
 	p.hideBlocked = nil
 	p.hidden = false
 	p.hideUntil = 0
+	p.markUntil = nil -- the Star Mark goes with the present
 end
 
 function RaceCore:powerLevel(p, name)
@@ -1620,7 +1626,9 @@ function RaceCore:requestPower(id, name, now)
 		deer.slowFactor = stats.factor
 	elseif name == "Lullaby" then
 		local deer = self.deer[p.level]
-		if not carrying or deer.mode == "sleep" or not deer.known[p.id] then
+		-- (Beacon's light is looking for everybody with a present, known to him or not)
+		local searching = deer.mode == "beam" or deer.mode == "beamwind"
+		if not carrying or deer.mode == "sleep" or not (deer.known[p.id] or searching) then
 			return false, "NothingChasing"
 		end
 		seconds = stats.seconds * magic
@@ -1794,7 +1802,8 @@ function RaceCore:_stepRacer(p, now, dt, pos)
 		p.hideSpot, p.hideBlocked, p.hidden = nil, nil, false
 	elseif p.hideSpot ~= spot and p.hideBlocked ~= spot then
 		local far = deer.mode == "sleep" or not deer.known[p.id] or distance(lx, lz, deer.x, deer.z) > config.HIDE_MIN_DISTANCE
-		if far then
+		local marked = p.markUntil ~= nil and now < p.markUntil -- the Star Mark glows: no hiding place hides it
+		if far and not marked then
 			local seconds = config.LEVELS[p.level].hide or 8
 			p.hideSpot = spot
 			p.hidden = true
@@ -1802,7 +1811,7 @@ function RaceCore:_stepRacer(p, now, dt, pos)
 			self:_notify(p.id, "Hidden", { seconds = seconds })
 		else
 			p.hideBlocked = spot -- it saw you duck in: this spot will not work until you leave it
-			self:_notify(p.id, "HideSeen", {})
+			self:_notify(p.id, "HideSeen", { marked = marked })
 		end
 	elseif p.hidden and now >= p.hideUntil then
 		p.hidden = false
@@ -1902,7 +1911,7 @@ function RaceCore:_startCharge(level, deer, tx, tz, vx, vz, now, windup)
 	deer.laneX, deer.laneZ = deer.x, deer.z
 	-- The dash stops a little past the spot it aimed at (so a dodged reindeer
 	-- ends up beside or behind the player), or at the first thing in its way.
-	local length = math.min(charge.speed * charge.duration, aimDist + config.CHARGE_OVERSHOOT)
+	local length = math.min(charge.speed * charge.duration, aimDist + (charge.overshoot or config.CHARGE_OVERSHOOT))
 	local free = 0
 	while free < length do
 		local probe = free + 1.5
@@ -1932,6 +1941,47 @@ function RaceCore:_startLeap(level, deer, tx, tz, vx, vz, now)
 	deer.path = nil
 end
 
+-- Starlight Search (Beacon): he stops, his antlers brighten for a moment, and then
+-- a beam of light sweeps slowly across an arc whose middle points at (tx, tz).
+-- Each sweep goes the other way from the last. Angles are compass angles in the
+-- territory's own axes: a heading is (sin a, cos a).
+function RaceCore:_startBeam(level, deer, tx, tz, now, arc)
+	local beam = self.config.LEVELS[level].beam
+	local d = distance(tx, tz, deer.x, deer.z)
+	if d > 1e-3 then
+		deer.hx, deer.hz = (tx - deer.x) / d, (tz - deer.z) / d
+	end
+	deer.mode = "beamwind"
+	deer.modeUntil = now + beam.windup
+	deer.beamMid = math.atan2(deer.hx, deer.hz)
+	deer.beamArc = arc or beam.arc
+	deer.beamSeconds = beam.seconds * deer.beamArc / beam.arc -- (a wider sweep takes longer: the light always turns at the same speed)
+	deer.beamSide = -(deer.beamSide or -1)
+	deer.beamAngle = deer.beamMid - deer.beamSide * deer.beamArc / 2
+	deer.beamT = 0
+	deer.beams = (deer.beams or 0) + 1
+	deer.hx, deer.hz = math.sin(deer.beamAngle), math.cos(deer.beamAngle)
+	deer.path = nil
+end
+
+-- Is a point (the territory's own axes) in the light right now? In the beam, near
+-- enough, and with nothing solid between it and the reindeer.
+function RaceCore:_inBeam(level, deer, x, z)
+	local beam = self.config.LEVELS[level].beam
+	local dx, dz = x - deer.x, z - deer.z
+	local d = math.sqrt(dx * dx + dz * dz)
+	if d > beam.range then
+		return false
+	elseif d < 2 then
+		return true
+	end
+	local off = (math.atan2(dx, dz) - deer.beamAngle + math.pi) % (2 * math.pi) - math.pi
+	if math.abs(off) > beam.half + math.atan2(1.2, d) then -- (a racer is about a stud and a bit wide)
+		return false
+	end
+	return not self.layout.regions[level].sightBlocked(deer.x, deer.z, x, z)
+end
+
 function RaceCore:_stepDeer(level, now, dt)
 	local config = self.config
 	local cfg = config.LEVELS[level]
@@ -1943,6 +1993,7 @@ function RaceCore:_stepDeer(level, now, dt)
 	local known = 0
 	local anyKnown = nil
 	local eligible = {}
+	local exposed = {} -- (for the searchlight) everybody carrying, past their head start and not in a hiding place
 	local nearest = nil
 	local lost = nil
 	for id, p in pairs(self.players) do
@@ -1952,6 +2003,9 @@ function RaceCore:_stepDeer(level, now, dt)
 		else
 			local lx, lz = region.toLocal(p.x, p.z)
 			local entry = { p = p, x = lx, z = lz, dist = distance(lx, lz, deer.x, deer.z) }
+			if cfg.beam and not p.hidden and now - p.carryAt >= p.grace + (p.wakeExtra or 0) and region.hideAt(lx, lz) == nil then
+				table.insert(exposed, entry)
+			end
 			if p.hidden then
 				if deer.known[id] then
 					deer.known[id] = nil
@@ -2020,6 +2074,9 @@ function RaceCore:_stepDeer(level, now, dt)
 	if deer.mode == "waking" then
 		if nearest then
 			deer.mode = "chase"
+			if cfg.beam and not deer.beamAt then
+				deer.beamAt = now + cfg.beam.first
+			end
 		elseif known == 0 then
 			deer.mode = idleMode()
 		else
@@ -2036,6 +2093,9 @@ function RaceCore:_stepDeer(level, now, dt)
 			local d = distance(deer.x, deer.z, deer.searchX, deer.searchZ)
 			if not deer.searchUntil and d > 8 and now < deer.searchGiveUp then
 				self:_deerWalk(level, deer, deer.searchX, deer.searchZ, cfg.speed * config.DEER_RETURN_FACTOR * slow, dt, now)
+			elseif cfg.beam and not deer.searchUntil then
+				-- he looks for them with his light: one wide sweep from where he stands
+				self:_startBeam(level, deer, deer.x + deer.hx * 10, deer.z + deer.hz * 10, now, cfg.beam.searchArc)
 			else
 				-- stands and looks left and right
 				if not deer.searchUntil then
@@ -2067,6 +2127,7 @@ function RaceCore:_stepDeer(level, now, dt)
 				deer.hx, deer.hz = 0, 1
 				deer.mode = "sleep"
 				deer.cooldownUntil = 0
+				deer.beamAt = nil
 				deer.path = nil
 			else
 				self:_deerWalk(level, deer, home.x, home.z, cfg.speed * config.DEER_RETURN_FACTOR * slow, dt, now)
@@ -2127,8 +2188,18 @@ function RaceCore:_stepDeer(level, now, dt)
 				dist = distance(tx, tz, deer.x, deer.z)
 
 				-- special moves, always announced first
-				if now >= deer.cooldownUntil and dist > 1e-3 then
+				local marked = p.markUntil ~= nil and now < p.markUntil
+				if cfg.beam and not deer.beamAt then
+					deer.beamAt = now + cfg.beam.first
+				end
+				if cfg.beam and not marked and now >= deer.beamAt and now >= deer.cooldownUntil and dist >= cfg.beam.near then
+					-- Starlight Search: he stops and sweeps his light across where they are
+					self:_startBeam(level, deer, tx, tz, now)
+				elseif now >= deer.cooldownUntil and dist > 1e-3 then
 					local canCharge = cfg.charge and dist <= cfg.charge.range and dist > 3 and Nav.clear(region.nav, "deer", deer.x, deer.z, tx, tz)
+					if canCharge and cfg.charge.marked then
+						canCharge = marked and not decoy -- the Northern Lights Charge is only for somebody who carries the Star Mark
+					end
 					local canLeap = cfg.leap and dist <= cfg.leap.range and dist >= 7
 					if canCharge and canLeap then
 						-- a reindeer with both takes turns
@@ -2142,6 +2213,9 @@ function RaceCore:_stepDeer(level, now, dt)
 						deer.lastSpecial = "charge"
 						deer.second = false
 						deer.again = false
+						if cfg.charge.still then
+							vx, vz = 0, 0 -- aimed at where they are now, not at where they are going
+						end
 						self:_startCharge(level, deer, tx, tz, vx, vz, now, cfg.charge.windup)
 					elseif canLeap then
 						deer.lastSpecial = "leap"
@@ -2149,6 +2223,57 @@ function RaceCore:_stepDeer(level, now, dt)
 					end
 				end
 			end
+		end
+	elseif deer.mode == "beamwind" then
+		-- antlers brightening: the light is about to sweep, starting from this side
+		deer.hx, deer.hz = math.sin(deer.beamAngle), math.cos(deer.beamAngle)
+		if now >= deer.modeUntil then
+			deer.mode = "beam"
+			deer.beamT = 0
+		end
+	elseif deer.mode == "beam" then
+		local beam = cfg.beam
+		deer.beamT = deer.beamT + dt * slow / (deer.beamSeconds or beam.seconds) -- (a snow flurry slows the sweep too)
+		local t = math.min(deer.beamT, 1)
+		deer.beamAngle = deer.beamMid + deer.beamSide * deer.beamArc * (t - 0.5)
+		deer.hx, deer.hz = math.sin(deer.beamAngle), math.cos(deer.beamAngle)
+		local found, foundX, foundZ = nil, nil, nil
+		for _, entry in ipairs(exposed) do
+			local q = entry.p
+			local decoy = q.decoy
+			if decoy and decoy.level == level and now < decoy.untilAt then
+				-- a decoy draws the light: he believes it, and goes for it
+				if not found and self:_inBeam(level, deer, decoy.x, decoy.z) then
+					found, foundX, foundZ = false, decoy.x, decoy.z
+				end
+			elseif not (q.markUntil and now < q.markUntil) and self:_inBeam(level, deer, entry.x, entry.z) then
+				if not found or entry.dist < distance(foundX, foundZ, deer.x, deer.z) then
+					found, foundX, foundZ = q, entry.x, entry.z
+				end
+			end
+		end
+		if found ~= nil then
+			deer.beamAt = now + beam.cooldown
+			if found then
+				-- Star Mark: seen. It costs nothing by itself.
+				found.markUntil = now + beam.mark
+				deer.known[found.id] = true
+				deer.marks = (deer.marks or 0) + 1
+				self:_notify(found.id, "Marked", { seconds = beam.mark, level = level })
+			end
+			local charge = cfg.charge
+			local reach = distance(foundX, foundZ, deer.x, deer.z)
+			if charge and reach <= charge.range and reach > 3 then
+				-- Northern Lights Charge, at where they stood when the light found them
+				deer.lastSpecial = "charge"
+				deer.second, deer.again = false, false
+				self:_startCharge(level, deer, foundX, foundZ, 0, 0, now, charge.windup)
+			else
+				deer.mode = (found and "chase") or (nearest and "chase") or idleMode()
+			end
+		elseif t >= 1 then
+			deer.beamAt = now + beam.cooldown
+			deer.mode = nearest and "chase" or idleMode()
 		end
 	elseif deer.mode == "windup" then
 		if known == 0 then

@@ -664,7 +664,7 @@ test("roaming is free without a present; leaving the region with one is a catch"
 end)
 
 test("normal running, a Zoom and a lag spike do not trip the movement check", function()
-	local sim = twoPlayerRace()
+	local sim = twoPlayerRace({ tame = true }) -- (about the movement check: the reindeer must not decide it)
 	local a = sim:player(A)
 	a.powers.Zoom = 3
 	a.powers.Dash = 3
@@ -1038,7 +1038,8 @@ test("first player to finish the final level wins exactly once; rematch resets e
 	local sim = twoPlayerRace({ tame = true })
 	local a, b = sim:player(A), sim:player(B)
 	local levels = #sim.config.LEVELS
-	eq(levels, 7, "seven levels")
+	eq(levels, 9, "nine levels")
+	eq(sim.config.LEVELS[levels].name, "Beacon", "and the last of them is Beacon's")
 	expect(sim:completeLevel(B), "B gets one level")
 	forceCatch(sim, B)
 	for i = 1, levels do
@@ -1783,6 +1784,362 @@ test("Donner telegraphs a charge along a lane; stepping aside dodges it; Blitzen
 	eq(lives, 3, "and both can be dodged")
 end)
 
+-- Beacon, the last level ------------------------------------------------------------
+
+-- A race with Ann at Beacon's level, holding one of his green presents on open
+-- ground, past her head start, and Beacon awake `away` studs from her with nothing
+-- solid between them. Returns everything a test needs.
+local function beaconScene(away)
+	local sim = twoPlayerRace({})
+	local a = sim:player(A)
+	local level = levelOf(sim, "Beacon")
+	eq(level, #sim.config.LEVELS, "Beacon's is the last level")
+	a.level = level
+	local region = sim.layout.regions[level]
+	local deer = sim.core.deer[level]
+	local cfg = sim.config.LEVELS[level]
+	local index, spotX, spotZ = nil, nil, nil
+	for i, gift in ipairs(sim.core.gifts[level]) do
+		local open = gift.out and gift.owner == nil and gift.tier == "green"
+		for _, hide in ipairs(region.hides) do
+			open = open and hypot(hide.x - gift.lx, hide.z - gift.lz) > 22
+		end
+		if open then
+			-- somewhere `away` studs off for Beacon to stand, in plain sight
+			for turn = 0, 15 do
+				local angle = turn * math.pi / 8
+				local x, z = gift.lx + math.sin(angle) * away, gift.lz + math.cos(angle) * away
+				if region.inside(x, z, -8) and not Nav.blocked(region.nav, "deer", x, z) and not region.sightBlocked(x, z, gift.lx, gift.lz + 2.5) and Nav.clear(region.nav, "deer", x, z, gift.lx, gift.lz + 2.5) then
+					index, spotX, spotZ = i, x, z
+					break
+				end
+			end
+		end
+		if index then
+			break
+		end
+	end
+	expect(index ~= nil, "Beacon has a green present out on open ground with a clear view of it")
+	sim:goToGift(A, index)
+	expect(sim:grab(A, index), "grab")
+	sim:advance(a.grace + (cfg.yawn or 0) + 0.3)
+	expect(a.gift ~= nil and a.lives == sim.config.LIVES, "still holding it, unharmed, when the head start is over")
+	deer.x, deer.z = spotX, spotZ
+	deer.mode = "chase"
+	deer.known[A] = true
+	deer.path = nil
+	deer.cooldownUntil = 0
+	return sim, a, level, region, deer, cfg
+end
+
+test("Beacon: Starlight Search is announced, sweeps slowly, and finds a carrier in the open - the Star Mark costs nothing by itself", function()
+	local sim, a, level, region, deer, cfg = beaconScene(30)
+	local beam = cfg.beam
+	expect(beam ~= nil and cfg.boss == true, "the last level has a searchlight")
+	expect(beam.windup >= 0.8, "the light is announced for most of a second at least")
+	expect(beam.arc / beam.seconds <= math.rad(45), string.format("the light turns slowly: %.0f degrees a second", math.deg(beam.arc / beam.seconds)))
+	deer.beamAt = sim.now -- he is due to search
+	sim:step()
+	eq(deer.mode, "beamwind", "he stops and his antlers brighten first")
+	local startAngle = deer.beamAngle
+	local px, pz = region.toLocal(sim.pos[A].x, sim.pos[A].z)
+	local toPlayer = math.atan2(px - deer.x, pz - deer.z)
+	local off = math.abs((startAngle - toPlayer + math.pi) % (2 * math.pi) - math.pi)
+	near(off, beam.arc / 2, "the sweep starts off to one side of where the carrier is", 0.05)
+	local x, z = deer.x, deer.z
+	local began = sim.now
+	while deer.mode == "beamwind" and sim.now < began + 5 do
+		expect(not sim.core:_inBeam(level, deer, px, pz) or off < beam.half + 0.1, "nobody is in the light before it moves")
+		sim:step()
+	end
+	near(sim.now - began, beam.windup, "the warning lasts as long as the settings say", 0.1)
+	eq(deer.mode, "beam", "then the light sweeps")
+	eq(a.markUntil, nil, "nobody is marked by the warning")
+	local sweepBegan, lastAngle, turned = sim.now, deer.beamAngle, 0
+	while deer.mode == "beam" and sim.now < sweepBegan + 10 do
+		sim:step()
+		local step = math.abs((deer.beamAngle - lastAngle + math.pi) % (2 * math.pi) - math.pi)
+		expect(step <= beam.arc / beam.seconds * sim.dt * 1.05 + 1e-6, "the light never jumps")
+		turned = turned + step
+		lastAngle = deer.beamAngle
+		near(deer.x, x, "he stands still while he searches", 0.001)
+		near(deer.z, z, "he stands still while he searches", 0.001)
+	end
+	expect(a.markUntil ~= nil and a.markUntil > sim.now, "standing in the open, the carrier is found: the Star Mark")
+	near(a.markUntil - sim.now, beam.mark, "the mark lasts as long as the settings say", 0.2)
+	eq(sim:countNotes(A, "Marked"), 1, "the player is told, once")
+	eq(a.lives, sim.config.LIVES, "being found costs no life")
+	expect(a.gift ~= nil, "and no present")
+	near(turned, beam.arc / 2, "found when the light came round to them: half the sweep", beam.half + 0.2)
+	-- the Northern Lights Charge follows, announced, at where they stood
+	eq(deer.mode, "windup", "then the Northern Lights Charge is announced")
+	near(deer.modeUntil - sim.now, cfg.charge.windup, "with its full warning", 0.1)
+	local aimOff = math.abs((math.atan2(deer.dirX, deer.dirZ) - toPlayer + math.pi) % (2 * math.pi) - math.pi)
+	expect(aimOff < 0.05, "aimed at where the carrier stood")
+	expect(deer.laneLength > 30 + 10, string.format("and it carries on well past that spot: a lane of %d studs", deer.laneLength))
+	-- standing in the lane is what costs the life
+	local limit = sim.now + 6
+	while a.lives == sim.config.LIVES and sim.now < limit do
+		sim:step()
+	end
+	eq(a.lives, sim.config.LIVES - 1, "standing in the lane: caught by the charge")
+	eq(a.markUntil, nil, "the mark goes with the present")
+	sim:checkInvariants()
+end)
+
+test("Beacon: stepping out of the lane dodges the Northern Lights Charge; the mark stops hiding places working and fades by itself", function()
+	local sim, a, level, region, deer, cfg = beaconScene(30)
+	deer.beamAt = sim.now
+	local limit = sim.now + 12
+	local charges = 0
+	local last = deer.mode
+	while sim.now < limit do
+		if deer.mode == "windup" or deer.mode == "charge" then
+			local px, pz = region.toLocal(sim.pos[A].x, sim.pos[A].z)
+			local offset = -(px - deer.laneX) * deer.dirZ + (pz - deer.laneZ) * deer.dirX
+			local side = offset >= 0 and 1 or -1
+			if math.abs(offset) < 9 then
+				local world = region.toWorld(px - deer.dirZ * side * a.speed * sim.dt, 0, pz + deer.dirX * side * a.speed * sim.dt)
+				move(sim, A, { x = world.x, z = world.z })
+			end
+		end
+		sim:step()
+		if deer.mode ~= last then
+			if deer.mode == "charge" then
+				charges = charges + 1
+			end
+			last = deer.mode
+		end
+		if charges >= 1 and deer.mode == "recover" then
+			break
+		end
+	end
+	expect(charges >= 1, "he charged")
+	eq(a.lives, sim.config.LIVES, "stepping aside: safe")
+	expect(a.gift ~= nil, "still carrying")
+	expect(not Nav.blocked(region.nav, "deer", deer.x, deer.z), "the charge did not end inside something")
+	-- marked: a hiding place does not hide
+	expect(a.markUntil ~= nil and a.markUntil > sim.now, "still marked")
+	local hide = region.hides[1]
+	local far = nil
+	for _, h in ipairs(region.hides) do
+		if hypot(h.x - deer.x, h.z - deer.z) > sim.config.HIDE_MIN_DISTANCE + 20 then
+			far = h
+			break
+		end
+	end
+	hide = far or hide
+	local world = region.toWorld(hide.x, 0, hide.z)
+	deer.dozeUntil = sim.now + 60 -- (keep him out of the way: this part is about the mark)
+	a.markUntil = sim.now + 3
+	move(sim, A, { x = world.x, z = world.z })
+	sim:step()
+	eq(a.hidden, false, "with the Star Mark, a hiding place does not hide")
+	-- it fades by itself, and then the same place works
+	sim:advance(3.2)
+	expect(a.markUntil == nil or a.markUntil <= sim.now, "the mark has faded")
+	local outside = region.toWorld(hide.x, 0, hide.z + sim.config.HIDE_RADIUS + 4)
+	move(sim, A, { x = outside.x, z = outside.z })
+	sim:step()
+	move(sim, A, { x = world.x, z = world.z })
+	sim:step()
+	eq(a.hidden, true, "without the mark, the hiding place hides")
+end)
+
+test("Beacon: the light does not see through rock or into a hiding place; a decoy draws it; a Lullaby puts it out; crevasses cast no shadow", function()
+	-- the geometry of shadow: every kind of thing in his territory
+	local probe = TestKit.newSim({})
+	local level = levelOf(probe, "Beacon")
+	local region = probe.layout.regions[level]
+	local rocks, flat, things = 0, 0, 0
+	for _, rect in ipairs(region.walls) do
+		if rect.solid then
+			-- a line straight across the wall, through its middle
+			local ax, az = rect.x - rect.dz * (rect.ht + 6), rect.z + rect.dx * (rect.ht + 6)
+			local bx, bz = rect.x + rect.dz * (rect.ht + 6), rect.z - rect.dx * (rect.ht + 6)
+			if rect.kind == "crevasse" then
+				flat = flat + 1
+				local shadowed = false
+				for _, o in ipairs(region.obstacles) do
+					shadowed = shadowed or Nav.segmentDistance(ax, az, bx, bz, o.x, o.z) < o.r + 1
+				end
+				if not shadowed then
+					eq(region.sightBlocked(ax, az, bx, bz), false, "light goes over a crevasse")
+				end
+			else
+				rocks = rocks + 1
+				eq(region.sightBlocked(ax, az, bx, bz), true, "a " .. tostring(rect.kind) .. " wall casts a shadow")
+			end
+		end
+	end
+	expect(rocks >= 6 and flat >= 4, string.format("his territory has rock to hide behind (%d pieces of wall) and crevasses the light crosses (%d)", rocks, flat))
+	for _, o in ipairs(region.obstacles) do
+		if o.mark then
+			things = things + 1
+			eq(region.sightBlocked(o.x - o.r - 4, o.z, o.x + o.r + 4, o.z), true, "a landmark casts a shadow")
+			eq(region.sightBlocked(o.x - o.r - 4, o.z + o.r + 3, o.x + o.r + 4, o.z + o.r + 3), false, "but only where it stands")
+		end
+	end
+	expect(things >= 5, "there are landmarks to stand behind: " .. things)
+
+	-- behind a crystal spire: the light passes over
+	do
+		local sim, a, _, reg, deer, cfg = beaconScene(30)
+		local spire = nil
+		for _, o in ipairs(reg.obstacles) do
+			if o.mark and o.kind == "crystalspire" then
+				spire = o
+				break
+			end
+		end
+		expect(spire ~= nil, "a crystal spire")
+		-- Ann stands close behind it, Beacon 28 studs off on the other side
+		local behindX, behindZ, frontX, frontZ = nil, nil, nil, nil
+		for turn = 0, 15 do
+			local angle = turn * math.pi / 8
+			local sx, sz = math.sin(angle), math.cos(angle)
+			local bx, bz = spire.x + sx * (spire.r + 2.5), spire.z + sz * (spire.r + 2.5)
+			local fx, fz = spire.x - sx * 28, spire.z - sz * 28
+			if reg.inside(bx, bz, -6) and reg.inside(fx, fz, -6) and not Nav.blocked(reg.nav, "player", bx, bz) and not Nav.blocked(reg.nav, "deer", fx, fz) and reg.hideAt(bx, bz) == nil then
+				behindX, behindZ, frontX, frontZ = bx, bz, fx, fz
+				break
+			end
+		end
+		expect(behindX ~= nil, "room on both sides of the spire")
+		local world = reg.toWorld(behindX, 0, behindZ)
+		move(sim, A, { x = world.x, z = world.z })
+		deer.x, deer.z = frontX, frontZ
+		deer.dozeUntil = nil
+		sim.core:_startBeam(sim.core.players[A].level, deer, behindX, behindZ, sim.now)
+		local limit = sim.now + cfg.beam.windup + cfg.beam.seconds + 1
+		while (deer.mode == "beamwind" or deer.mode == "beam") and sim.now < limit do
+			deer.x, deer.z = frontX, frontZ
+			sim:step()
+		end
+		eq(a.markUntil, nil, "behind a crystal spire the light passes over")
+		eq(a.lives, sim.config.LIVES, "and nothing is lost")
+		expect(deer.mode ~= "windup" and deer.mode ~= "charge", "no charge at somebody he did not find")
+	end
+
+	-- in a hiding place, not yet sniffed out: the light does not reach in
+	do
+		local sim, a, lvl, reg, deer, cfg = beaconScene(30)
+		local hide = nil
+		for _, h in ipairs(reg.hides) do
+			for turn = 0, 15 do
+				local angle = turn * math.pi / 8
+				local x, z = h.x + math.sin(angle) * 26, h.z + math.cos(angle) * 26
+				if reg.inside(x, z, -8) and not Nav.blocked(reg.nav, "deer", x, z) and not reg.sightBlocked(x, z, h.x, h.z) then
+					hide = { x = h.x, z = h.z, fx = x, fz = z }
+					break
+				end
+			end
+			if hide then
+				break
+			end
+		end
+		expect(hide ~= nil, "a hiding place he can stand in front of with a clear view")
+		deer.known[A] = nil
+		deer.mode = "return"
+		deer.x, deer.z = reg.deerHome.x, reg.deerHome.z
+		local world = reg.toWorld(hide.x, 0, hide.z)
+		move(sim, A, { x = world.x, z = world.z })
+		sim:step()
+		eq(a.hidden, true, "hidden")
+		deer.x, deer.z = hide.fx, hide.fz
+		sim.core:_startBeam(lvl, deer, hide.x, hide.z, sim.now)
+		local limit = sim.now + cfg.beam.windup + cfg.beam.seconds + 0.5
+		while (deer.mode == "beamwind" or deer.mode == "beam") and sim.now < limit and a.hidden do
+			deer.x, deer.z = hide.fx, hide.fz
+			sim:step()
+		end
+		eq(a.markUntil, nil, "the light does not reach into a hiding place")
+	end
+
+	-- a decoy draws the light, and the charge
+	do
+		local sim, a, lvl, reg, deer, cfg = beaconScene(30)
+		local px, pz = reg.toLocal(sim.pos[A].x, sim.pos[A].z)
+		a.decoy = { x = px, z = pz, wx = sim.pos[A].x, wz = sim.pos[A].z, untilAt = sim.now + 20, level = lvl }
+		-- Ann slips away sideways while he looks at the decoy
+		local side = reg.toWorld(px + 10, 0, pz)
+		if Nav.blocked(reg.nav, "player", px + 10, pz) then
+			side = reg.toWorld(px - 10, 0, pz)
+		end
+		move(sim, A, { x = side.x, z = side.z })
+		sim.core:_startBeam(lvl, deer, px, pz, sim.now)
+		local limit = sim.now + cfg.beam.windup + cfg.beam.seconds + 0.5
+		while (deer.mode == "beamwind" or deer.mode == "beam") and sim.now < limit do
+			sim:step()
+		end
+		eq(a.markUntil, nil, "the light found the decoy, not the player")
+		eq(deer.mode, "windup", "and he charges at the decoy")
+		local aim = math.atan2(deer.dirX, deer.dirZ)
+		local want = math.atan2(px - deer.x, pz - deer.z)
+		expect(math.abs((aim - want + math.pi) % (2 * math.pi) - math.pi) < 0.05, "straight at where the decoy stands")
+		eq(a.lives, sim.config.LIVES, "no life lost")
+	end
+
+	-- a Lullaby puts the light out
+	do
+		local sim, a, lvl, reg, deer, cfg = beaconScene(30)
+		a.powers.Lullaby = 1
+		deer.known[A] = nil -- (he has lost her: the light is looking)
+		sim.core:_startBeam(lvl, deer, deer.x + 10, deer.z, sim.now, cfg.beam.searchArc)
+		sim:step()
+		expect(sim:power(A, "Lullaby"), "a Lullaby may be sung at the searching light")
+		sim:step()
+		eq(deer.mode, "doze", "he dozes: the light is out")
+		eq(a.markUntil, nil, "nobody marked")
+	end
+end)
+
+test("Beacon: he searches with his light when he has lost everybody, and it is the last level - finishing it wins", function()
+	local sim, a, level, region, deer, cfg = beaconScene(30)
+	-- he loses her: she is somewhere out of sight
+	deer.known[A] = nil
+	deer.lastX, deer.lastZ = deer.x + 4, deer.z
+	deer.mode = "search"
+	deer.searchX, deer.searchZ = deer.x + 4, deer.z
+	deer.searchUntil = nil
+	deer.searchGiveUp = sim.now + 7
+	deer.lastX, deer.lastZ = nil, nil
+	-- (she is in a hiding place well away from him, and is not sniffed out meanwhile:
+	-- that is not what this is about)
+	local hide = region.hides[1]
+	for _, h in ipairs(region.hides) do
+		if hypot(h.x - deer.x, h.z - deer.z) > hypot(hide.x - deer.x, hide.z - deer.z) then
+			hide = h
+		end
+	end
+	local world = region.toWorld(hide.x, 0, hide.z)
+	move(sim, A, { x = world.x, z = world.z })
+	sim:step()
+	eq(a.hidden, true, "hidden")
+	local seen = {}
+	local limit = sim.now + 14
+	while sim.now < limit and deer.mode ~= "return" and deer.mode ~= "sleep" do
+		a.hideUntil = sim.now + 30
+		sim:step()
+		seen[deer.mode] = true
+	end
+	expect(seen.beamwind and seen.beam, "he sweeps his light instead of looking left and right")
+	near(deer.beamArc, cfg.beam.searchArc, "a wider sweep than in a chase", 0.01)
+	expect(deer.mode == "return" or deer.mode == "sleep", "and, finding nobody, goes home")
+	eq(a.lives, sim.config.LIVES, "nothing lost")
+	-- every level can be won: the race ends when somebody finishes Beacon's
+	local win = twoPlayerRace({ tame = true })
+	local b = win:player(B)
+	for _ = 1, #win.config.LEVELS - 1 do
+		expect(win:completeLevel(B), "a level")
+	end
+	eq(b.level, #win.config.LEVELS, "at Beacon's level")
+	eq(win.core.phase, "Racing", "still racing")
+	expect(win:completeLevel(B), "Beacon's level")
+	eq(win.core.phase, "Results", "finishing Beacon's level ends the race")
+	eq(win.core.winnerId, B, "and wins it")
+end)
+
 test("hiding places: the reindeer loses you, looks about and goes home", function()
 	local sim = twoPlayerRace({})
 	local a = sim:player(A)
@@ -1816,7 +2173,7 @@ end)
 
 test("hiding places: a keen nose finds you sooner, and ducking in right in front of the reindeer does not work", function()
 	local sim = twoPlayerRace({})
-	local keen = levelOf(sim, "Nova")
+	local keen = levelOf(sim, "Dasher")
 	local a = sim:player(A)
 	a.level = keen
 	local region = sim.layout.regions[keen]
@@ -1827,7 +2184,7 @@ test("hiding places: a keen nose finds you sooner, and ducking in right in front
 	local fx, fz = Nav.nearestFree(region.nav, "deer", hide.x, hide.z - 45, 8)
 	deer.x, deer.z = fx, fz
 	sim:step()
-	eq(a.hidden, true, "hidden from Nova")
+	eq(a.hidden, true, "hidden from Dasher")
 	sim:advance(sim.config.LEVELS[keen].hide + 0.3)
 	eq(a.hidden, false, "but not for long")
 	eq(sim:lastNote(A, "HideOver").reason, "Sniffed", "sniffed out")
@@ -1899,7 +2256,7 @@ test("Lullaby (the Mythic toy): the reindeer dozes for a moment and then carries
 	eq(ok, false, "nothing to sing to")
 	eq(why, "NothingChasing", "reason")
 	eq(a.cooldowns.Lullaby, nil, "a refused power does not start its rest")
-	local index = sim:outGift(1, "gold")
+	local index = sim:outGift(1, "green") -- (far enough from the bed that waking up and catching are not the same moment)
 	sim:goToGift(A, index)
 	expect(sim:grab(A, index))
 	local deer = core.deer[1]
@@ -2173,13 +2530,25 @@ test("world (rc3): bigger territories, 40 places for presents with 20 out, every
 		out = out + n
 	end
 	expect(out >= 18 and out <= 22, "18 to 22 presents out at once: " .. out)
-	eq(#config.RC2_DEPTHS, #config.LEVELS, "the old depths are on record for every level")
+	local total = 0
 	for level, region in ipairs(sim.layout.regions) do
 		local name = config.LEVELS[level].name
-		local was = config.RC2_DEPTHS[level]
-		local before = 2 * region.tan * (84 * was + was * was / 2) - 2 * region.border * was -- (the village was 84 studs then)
-		expect(region.area >= 1.5 * before, string.format("%s has at least half as much ground again: %.2f times", name, region.area / before))
-		expect(region.area <= 2.2 * before, string.format("%s is not so big that it is all walking: %.2f times", name, region.area / before))
+		total = total + region.area
+		-- as deep as candidate 3 made it (the depth is what a run home is measured by),
+		-- or, for the two territories that are new in candidate 4, in step with its neighbours
+		local was = config.RC2_DEPTHS[config.LEVELS[level].theme]
+		if was then
+			expect(region.depth >= 1.35 * was and region.depth <= 1.45 * was, string.format("%s is as deep as it was approved: %d studs, %.2f times its depth in candidate 2", name, region.depth, region.depth / was))
+		end
+		if level > 1 then
+			expect(region.depth > sim.layout.regions[level - 1].depth, name .. " is deeper than the territory before it")
+		end
+		-- nine territories share the circle that seven had, so each is narrower than it
+		-- was; it must still be much bigger than candidate 2's, which was "too small"
+		if was then
+			local before = 2 * math.tan(math.pi / 7) * (84 * was + was * was / 2) - 2 * region.border * was -- (seven wedges, and the village was 84 studs then)
+			expect(region.area >= 1.25 * before, string.format("%s has well over the ground it had in candidate 2: %.2f times", name, region.area / before))
+		end
 		expect(#region.gifts >= 36 and #region.gifts <= 44, name .. " has 36 to 44 places for presents: " .. #region.gifts)
 		eq(sim:countOut(level), out, name .. ": presents out")
 		-- guarded: nothing by the safe line; every present is within the reindeer's
@@ -2446,20 +2815,29 @@ test("headquarters: no way through the village crosses the winners' podium - rac
 	end
 	eq(crossed, 0, string.format("no stretch of any of the %d routes crosses the podium", routes))
 	expect(wentRound > 0, "some of those walks would have crossed it on a straight line")
-	-- the walk that showed the fault: a present opened just inside the village at
-	-- Comet's way in, then straight on to Cupid's
-	local from = layout.regions[1].toWorld(0, 0, 6)
-	local door = layout.regions[2].toWorld(0, 0, 7)
-	expect(layout.crossesPodium(from.x, from.z, door.x, door.z), "the straight line from Comet's way in to Cupid's meets the podium's board")
-	local route = layout.route(from.x, from.z, door.x, door.z)
-	expect(#route >= 2, "so the route has a corner in it")
-	local length, px, pz = 0, from.x, from.z
-	for _, point in ipairs(route) do
-		length = length + math.sqrt((point.x - px) ^ 2 + (point.z - pz) ^ 2)
-		px, pz = point.x, point.z
+	-- a walk that would have crossed it on a straight line has a corner in its route
+	-- instead, and going round costs little (wherever the ways in are: with nine
+	-- territories they are not where they were when the fault was found)
+	local worst = 0
+	for _, from in ipairs(froms) do
+		for _, region in ipairs(layout.regions) do
+			local door = region.toWorld(0, 0, 7)
+			local straight = math.sqrt((door.x - from.x) ^ 2 + (door.z - from.z) ^ 2)
+			local turn = math.abs((math.atan2(door.x, door.z) - math.atan2(from.x, from.z) + math.pi) % (2 * math.pi) - math.pi)
+			if layout.crossesPodium(from.x, from.z, door.x, door.z) and turn <= math.rad(24) then
+				-- (a walk this short goes straight, not by the ring road: the podium is all that is in its way)
+				local route = layout.route(from.x, from.z, door.x, door.z)
+				expect(#route >= 2, "a walk the podium is in the way of has a corner in its route")
+				local length, px, pz = 0, from.x, from.z
+				for _, point in ipairs(route) do
+					length = length + math.sqrt((point.x - px) ^ 2 + (point.z - pz) ^ 2)
+					px, pz = point.x, point.z
+				end
+				worst = math.max(worst, length - straight)
+			end
+		end
 	end
-	local straight = math.sqrt((door.x - from.x) ^ 2 + (door.z - from.z) ^ 2)
-	expect(length < straight + 8, string.format("and going round costs little (%.1f studs against %.1f)", length, straight))
+	expect(worst < 25, string.format("going round the podium costs little (%.1f studs at the most)", worst))
 	-- somebody standing on the podium is not sent round it
 	local first = layout.village.podiums[1]
 	eq(#layout.route(first.x, first.z, first.x * 0.6, first.z * 0.6), 1, "a winner steps straight down towards the tree")

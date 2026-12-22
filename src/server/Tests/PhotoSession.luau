@@ -167,7 +167,7 @@ function PhotoSession.main(args)
 	holdRivals(true)
 	local comet = { speed = config.LEVELS[1].speed, gallop = config.LEVELS[1].gallop, yawn = config.LEVELS[1].yawn }
 
-	-- 2. The seven homes, each with its sleeping reindeer -------------------------------------------
+	-- 2. The homes of all the reindeer, each asleep -------------------------------------------
 	for first = 1, #config.LEVELS, 4 do
 		local setups = {}
 		for i = 0, 3 do

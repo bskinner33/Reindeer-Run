@@ -569,7 +569,7 @@ function CrowdSession.crowd(args)
 	end
 	local w, r = record(winner), record(runnerUp)
 	info(winner.Name .. " won; " .. runnerUp.Name .. " was a moment too late")
-	check("finish: the player who was a moment too late keeps six levels and six toys, no more", r.completed == levelCount - 1 and #r.toys == levelCount - 1 and #w.toys == levelCount, r.completed)
+	check("finish: the player who was a moment too late keeps all the levels but the last and a toy for each, no more", r.completed == levelCount - 1 and #r.toys == levelCount - 1 and #w.toys == levelCount, r.completed)
 	local standings = {}
 	pcall(function()
 		standings = HttpService:JSONDecode(remotes:GetAttribute("Standings"))
