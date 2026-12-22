@@ -354,6 +354,10 @@ local function checkLobby(players, wantedAi, headline)
 		check(string.format("lobby: a player sees all %d figures on their own screen, each with a name tag that says \"AI racer\"", wantedAi), snap ~= nil and snap.rivalsSeen == wantedAi and snap.rivalsTagged == wantedAi, snap and string.format("%d seen, %d tagged", snap.rivalsSeen, snap.rivalsTagged) or ("the device gave no picture of its screen: " .. tostring(why)))
 		-- rc4 look: told apart by outfit and colour, marked AI on chest and back, tags drawn whole
 		check(string.format("lobby: the %d figures wear %d different outfits in %d different colours, each colour is the edge of its name tag, and every one has \"AI\" on chest and back", wantedAi, wantedAi, wantedAi), snap ~= nil and snap.rivalOutfits == wantedAi and snap.rivalSigns == wantedAi and snap.rivalEdges == wantedAi and snap.rivalBibs == wantedAi, snap and string.format("%s outfits, %s colours, %s edges, %s with both bibs", tostring(snap.rivalOutfits), tostring(snap.rivalSigns), tostring(snap.rivalEdges), tostring(snap.rivalBibs)))
+		-- (a second look a moment later: in the frame a tag first appears its plate is not yet
+		-- fitted to its words, and what is measured then is not what is seen)
+		task.wait(1)
+		snap = snapshot(players[1]) or snap
 		check("lobby: no name tag covers another, none is cut short, none lies in the top of the screen, none shows through a wall", snap ~= nil and snap.tagsCovering == 0 and snap.tagsCut == 0 and snap.tagsInTop == 0 and snap.tagsThroughWalls == 0 and snap.tagsUnseen == 0, snap and string.format("%s drawn: %s covering, %s cut, %s in the top, %s through walls, %s of racers out of sight", tostring(snap.tagsDrawn), tostring(snap.tagsCovering), tostring(snap.tagsCut), tostring(snap.tagsInTop), tostring(snap.tagsThroughWalls), tostring(snap.tagsUnseen)))
 	else
 		check("lobby: no AI racer figure anywhere", figureCount() == 0 and #CollectionService:GetTagged("ReindeerRunRival") == 0, figureCount())
