@@ -1862,8 +1862,8 @@ test("Beacon: Starlight Search is announced, sweeps slowly, and finds a carrier 
 		expect(step <= beam.arc / beam.seconds * sim.dt * 1.05 + 1e-6, "the light never jumps")
 		turned = turned + step
 		lastAngle = deer.beamAngle
-		near(deer.x, x, "he stands still while he searches", 0.001)
-		near(deer.z, z, "he stands still while he searches", 0.001)
+		expect(hypot(deer.x - px, deer.z - pz) <= hypot(x - px, z - pz) + 0.01, "he keeps coming while the light sweeps")
+		x, z = deer.x, deer.z
 	end
 	expect(a.markUntil ~= nil and a.markUntil > sim.now, "standing in the open, the carrier is found: the Star Mark")
 	near(a.markUntil - sim.now, beam.mark, "the mark lasts as long as the settings say", 0.2)

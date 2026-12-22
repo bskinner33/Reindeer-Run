@@ -453,10 +453,10 @@ Config.LEVELS = {
 	{
 		-- Beacon, the legendary ninth reindeer: this game's own character (see
 		-- PUBLISHING.md, "Names and characters"). He hunts with light.
-		--   beam   Starlight Search. Now and then during a chase (and when he has
-		--          lost everybody) he stops, his antlers brighten for `windup`
-		--          seconds, and a beam of light sweeps slowly across `arc`, taking
-		--          `seconds`. A racer carrying one of his presents who is in the beam
+		--   beam   Starlight Search. Now and then during a chase his antlers brighten
+		--          for `windup` seconds, and a beam of light sweeps slowly across `arc`,
+		--          taking `seconds`, while he keeps coming. When he has lost everybody
+		--          he stands still and sweeps a wider arc. A racer carrying one of his presents who is in the beam
 		--          (within `range`, within `half` of its middle), in the open, with
 		--          nothing solid between them and him, and not in a hiding place, is
 		--          seen. Being seen costs nothing by itself.
@@ -468,25 +468,23 @@ Config.LEVELS = {
 		--          for `windup` seconds with a lane of light, and carried on `overshoot`
 		--          studs past that spot: step out of the lane. With `fly` it crosses
 		--          crevasses and open water (rock, landmarks and the borders stop it).
-		--          And, like Blitzen's, it comes twice (`again`): the second at where
-		--          they stand by then.
 		name = "Beacon",
 		place = "Starlight Summit",
 		blurb = "The legendary ninth reindeer. Stay out of his light!",
 		signature = "A searching light, the Star Mark, and the Northern Lights Charge",
 		theme = "summit",
 		depth = 412,
-		speed = 12.0,
-		gallop = 22,
+		speed = 11.6,
+		gallop = 20,
 		lead = 0.6,
-		cutoff = 0.35, -- (like Vixen, he heads for your way home, not for where you are)
+		cutoff = 0.15, -- (a little of Vixen's habit: he leans towards your way home)
 		notice = 50,
 		hide = 5,
 		yawn = 0.3,
 		magic = 0.5,
 		boss = true,
-		beam = { first = 2, cooldown = 5, near = 9, windup = 0.9, seconds = 1.5, arc = 1.1, half = 0.22, range = 90, searchArc = 2.8, mark = 8 },
-		charge = { range = 64, windup = 1.05, speed = 48, duration = 1.7, recover = 1.6, cooldown = 4.5, marked = true, still = true, overshoot = 40, fly = true, again = { pause = 0.9, windup = 0.95 } },
+		beam = { first = 3, cooldown = 6, near = 9, windup = 0.9, seconds = 1.8, arc = 1.3, half = 0.22, range = 90, searchArc = 2.8, mark = 8 },
+		charge = { range = 64, windup = 1.15, speed = 44, duration = 1.7, recover = 1.6, cooldown = 4.5, marked = true, still = true, overshoot = 32, fly = true },
 	},
 }
 

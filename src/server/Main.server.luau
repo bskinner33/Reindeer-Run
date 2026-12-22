@@ -659,8 +659,10 @@ local function syncDeer()
 		if beam then
 			local searching = deer.mode == "beamwind" or deer.mode == "beam"
 			if searching then
+				-- (the light points where the rules say, which is not always where he is walking)
+				local angle = deer.beamAngle or math.atan2(deer.hx, deer.hz)
 				local at = region.toWorld(deer.x, 0, deer.z)
-				local ahead = region.toWorld(deer.x + deer.hx, 0, deer.z + deer.hz)
+				local ahead = region.toWorld(deer.x + math.sin(angle), 0, deer.z + math.cos(angle))
 				local apex = Vector3.new(at.x, 0.3, at.z)
 				local d = Vector3.new(ahead.x - at.x, 0, ahead.z - at.z).Unit
 				local right = d:Cross(Vector3.yAxis)

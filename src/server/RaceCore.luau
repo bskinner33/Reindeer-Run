@@ -2243,8 +2243,22 @@ function RaceCore:_stepDeer(level, now, dt)
 			end
 		end
 	elseif deer.mode == "beamwind" then
-		-- antlers brightening: the light is about to sweep, starting from this side
-		deer.hx, deer.hz = math.sin(deer.beamAngle), math.cos(deer.beamAngle)
+		-- antlers brightening: the light is about to sweep, starting from this side.
+		-- With somebody to chase he keeps coming meanwhile; with nobody, he stands and looks.
+		if nearest then
+			-- (he goes for a decoy as he does in a plain chase)
+			local wx, wz = nearest.x, nearest.z
+			local fake = nearest.p.decoy
+			if fake and fake.level == level and now < fake.untilAt then
+				wx, wz = fake.x, fake.z
+			end
+			local away = distance(wx, wz, deer.x, deer.z)
+			if away > config.CATCH_RADIUS then
+				self:_deerWalk(level, deer, wx, wz, (away > config.GALLOP_FROM and cfg.gallop or cfg.speed) * slow, dt, now)
+			end
+		else
+			deer.hx, deer.hz = math.sin(deer.beamAngle), math.cos(deer.beamAngle)
+		end
 		if now >= deer.modeUntil then
 			deer.mode = "beam"
 			deer.beamT = 0
@@ -2254,7 +2268,20 @@ function RaceCore:_stepDeer(level, now, dt)
 		deer.beamT = deer.beamT + dt * slow / (deer.beamSeconds or beam.seconds) -- (a snow flurry slows the sweep too)
 		local t = math.min(deer.beamT, 1)
 		deer.beamAngle = deer.beamMid + deer.beamSide * deer.beamArc * (t - 0.5)
-		deer.hx, deer.hz = math.sin(deer.beamAngle), math.cos(deer.beamAngle)
+		if nearest then
+			-- (he goes for a decoy as he does in a plain chase)
+			local wx, wz = nearest.x, nearest.z
+			local fake = nearest.p.decoy
+			if fake and fake.level == level and now < fake.untilAt then
+				wx, wz = fake.x, fake.z
+			end
+			local away = distance(wx, wz, deer.x, deer.z)
+			if away > config.CATCH_RADIUS then
+				self:_deerWalk(level, deer, wx, wz, (away > config.GALLOP_FROM and cfg.gallop or cfg.speed) * slow, dt, now)
+			end
+		else
+			deer.hx, deer.hz = math.sin(deer.beamAngle), math.cos(deer.beamAngle)
+		end
 		local found, foundX, foundZ = nil, nil, nil
 		for _, entry in ipairs(exposed) do
 			local q = entry.p
@@ -2386,7 +2413,7 @@ function RaceCore:_stepDeer(level, now, dt)
 	end
 
 	-- Catch anybody eligible who is within reach (not while it rests or is in the air).
-	if deer.mode == "chase" or deer.mode == "windup" or deer.mode == "charge" then
+	if deer.mode == "chase" or deer.mode == "windup" or deer.mode == "charge" or deer.mode == "beamwind" or deer.mode == "beam" then
 		for _, entry in ipairs(eligible) do
 			local p = entry.p
 			local reach = distance(entry.x, entry.z, deer.x, deer.z)
