@@ -8,11 +8,13 @@
 	the client HUD reads.
 
 	Client -> server input is limited to Roblox ProximityPrompts and ONE
-	remote event, "UsePower" (a power button was pressed). It carries only the
-	name of the power; the rule engine decides whether that player has the
-	power, whether it has rested, and what it does.
+	remote event, "Press" (a button on the screen was pressed). It carries one
+	short word and nothing else: the name of a power, "Open" (the OPEN PRESENT
+	button) or "Ready" (READY TO RACE). The rule engine decides whether that
+	player has the power and whether it has rested; whether they have a present
+	that the rules saw them carry to safety; and who is in the next race.
 
-	AI racers (server/Rivals) fill the workshops no person is using. They are
+	AI racers (server/Rivals) fill the places no person is using. They are
 	not Roblox players: each is a figure made of parts that this script moves to
 	where Rivals says it is, and its position goes to the rule engine together
 	with the players' positions. No client can speak for one.
@@ -76,9 +78,9 @@ remotes.Name = "ReindeerRunRemotes"
 local notifyEvent = Instance.new("RemoteEvent")
 notifyEvent.Name = "Notify"
 notifyEvent.Parent = remotes
-local powerEvent = Instance.new("RemoteEvent")
-powerEvent.Name = "UsePower"
-powerEvent.Parent = remotes
+local pressEvent = Instance.new("RemoteEvent")
+pressEvent.Name = "Press"
+pressEvent.Parent = remotes
 remotes:SetAttribute("Version", Config.VERSION)
 remotes:SetAttribute("LevelCount", #Config.LEVELS)
 remotes:SetAttribute("Phase", "Waiting")
@@ -87,6 +89,9 @@ remotes:SetAttribute("TestMode", testArgs ~= nil)
 remotes:SetAttribute("TestMenu", testArgs ~= nil and testArgs.menu == true) -- test sessions skip the main menu unless they ask for it
 remotes:SetAttribute("RivalsOn", core:rivalsOn()) -- are workshops without a person given to AI racers?
 remotes:SetAttribute("Rivals", "[]") -- the AI racers that are here, for the standings on every screen
+remotes:SetAttribute("Lobby", Config.LOBBY_READY ~= false) -- is a race only for people who pressed READY TO RACE?
+remotes:SetAttribute("PeopleHere", 0)
+remotes:SetAttribute("PeopleReady", 0)
 
 -- Which server a player lands in is Roblox's business alone: its normal
 -- matchmaking, "Join friend", invitations and private servers. This script never
@@ -240,10 +245,17 @@ local function applyEvents()
 				notifyEvent:FireClient(session.player, e.kind, e.data)
 			end
 			if e.kind == "ToyFound" and session then
+				-- the present bursts open where the racer stands (everybody sees it),
+				-- and the toy goes on the shelf of their workshop
+				session.openedAt = now()
+				local root = session.root
+				if session.alive and root and root.Parent then
+					Props.openBurst(root, e.data and e.data.tier)
+				end
 				local p = core.players[e.id]
 				local base = p and p.slot and world.bases[p.slot]
 				if base then
-					base.burst:Emit(60)
+					base.burst:Emit(40)
 				end
 			end
 		elseif e.type == "stat" then
@@ -325,15 +337,28 @@ function actions.grab(player, level, index)
 	return ok, why
 end
 
-function actions.open(player, slot)
+function actions.open(player)
 	local session = sessions[player]
 	if not session then
 		return false, "NoSession"
 	end
-	local ok, why = core:requestOpen(session.id, slot, positionOf(session), now())
+	local ok, why = core:requestOpen(session.id, positionOf(session), now())
 	applyEvents()
 	if not ok then
 		deny(player, "Open", why)
+	end
+	return ok, why
+end
+
+function actions.ready(player)
+	local session = sessions[player]
+	if not session then
+		return false, "NoSession"
+	end
+	local ok, why = core:requestReady(session.id, now())
+	applyEvents()
+	if not ok then
+		deny(player, "Ready", why)
 	end
 	return ok, why
 end
@@ -351,14 +376,17 @@ function actions.power(player, name)
 	return ok, why
 end
 
--- The only thing a client may ask for directly: "I pressed a power button".
--- Anything that is not a short name is dropped, presses are rate-limited, and
--- the rule engine checks the rest. Nothing else a client sends is read.
+-- The only thing a client may ask for directly: "I pressed this button". The
+-- message is one short word - the name of a power, "Open" or "Ready" - and
+-- nothing else: no position, no present, no toy, no level. Anything that is
+-- not a short word is dropped, presses are rate-limited, and the rule engine
+-- checks the rest against what the server itself has seen. Nothing else a
+-- client sends is read.
 -- (Roblox keeps messages sent to a channel nobody listens on, so the
 -- server-to-client channel throws away, unread, anything sent up it.)
 notifyEvent.OnServerEvent:Connect(function() end)
 local lastPowerAsk = {}
-powerEvent.OnServerEvent:Connect(function(player, name)
+pressEvent.OnServerEvent:Connect(function(player, name)
 	if type(name) ~= "string" or #name > 24 then
 		return
 	end
@@ -367,16 +395,15 @@ powerEvent.OnServerEvent:Connect(function(player, name)
 		return
 	end
 	lastPowerAsk[player] = t
-	actions.power(player, name)
+	if name == "Open" then
+		actions.open(player)
+	elseif name == "Ready" then
+		actions.ready(player)
+	else
+		actions.power(player, name)
+	end
 end)
 
-for slot, base in ipairs(world.bases) do
-	base.chestPrompt.Triggered:Connect(function(player)
-		if promptAllowed(player) then
-			actions.open(player, slot)
-		end
-	end)
-end
 for level, arena in ipairs(world.regions) do
 	for index, gift in ipairs(arena.gifts) do
 		gift.prompt.Triggered:Connect(function(player)
@@ -451,8 +478,11 @@ local function onCharacter(session, character)
 	-- A name tag that friends can see from far away and through scenery.
 	humanoid.DisplayDistanceType = Enum.HumanoidDisplayDistanceType.None
 	-- (on the root part: Roblox swaps the head when the avatar's looks arrive, and the tag would go with it)
-	local tagLabel, tagGui = Build.billboard(root, plainName(session.player.DisplayName), { name = "ReindeerRunTag", height = 4.4, size = UDim2.fromOffset(170, 44), maxDistance = 900, alwaysOnTop = true, richText = true })
+	-- (hidden behind walls like anything else; each device fades the far ones and
+	-- keeps two tags from lying on top of each other: client/NameTags)
+	local tagLabel, tagGui = Build.billboard(root, plainName(session.player.DisplayName), { name = "ReindeerRunTag", height = 5.1, size = UDim2.fromOffset(170, 44), maxDistance = 150, alwaysOnTop = true, richText = true })
 	tagGui.StudsOffsetWorldSpace = Vector3.new(0, 4.4, 0)
+	game:GetService("CollectionService"):AddTag(tagGui, "ReindeerRunNameTag")
 	session.tag = tagLabel
 	session.tagText = nil
 
@@ -665,8 +695,9 @@ local function syncGifts()
 end
 
 local function syncCarryVisual(session, p)
+	-- the present stays in their hands until it is opened (it used to wait at a toy chest)
 	local state = core:carryState(session.id)
-	local wants = state == "Carrying" and session.alive and session.root and session.root.Parent
+	local wants = state ~= "None" and session.alive and session.root and session.root.Parent
 	if wants and not (session.carryVisual and session.carryVisual.Parent) then
 		local look = WorldBuilder.TIER_LOOK[p and p.gift and p.gift.tier or "green"] or WorldBuilder.TIER_LOOK.green
 		local present = Props.present(nil, session.root.CFrame * CFrame.new(0, 3.3, 0), 1.9, look.box, look.ribbon)
@@ -712,9 +743,9 @@ local function syncRivalInfo()
 		local p = core.players[id]
 		if p then
 			local racing = p.racing == true and core.phase == "Racing"
-			table.insert(rows, { name = p.name, racing = p.racing == true, slot = p.slot or 0, level = p.level, completed = p.completed, lives = p.lives, seq = p.joinSeq })
-			-- the present it is carrying, held over its head
-			local tier = (p.gift and not p.secured) and p.gift.tier or nil
+			table.insert(rows, { name = p.name, racing = p.racing == true, slot = p.slot or 0, pad = p.pad or 0, level = p.level, completed = p.completed, lives = p.lives, seq = p.joinSeq })
+				-- the present it is carrying, held over its head until it is opened
+			local tier = p.gift and p.gift.tier or nil
 			if view.carryTier ~= tier then
 				view.carryTier = tier
 				if view.carryVisual then
@@ -723,24 +754,37 @@ local function syncRivalInfo()
 				end
 				if tier then
 					local look = WorldBuilder.TIER_LOOK[tier] or WorldBuilder.TIER_LOOK.green
-					local present = Props.present(nil, view.root.CFrame * CFrame.new(0, 6.2, -0.3), 1.9, look.box, look.ribbon)
+					local present = Props.present(nil, view.root.CFrame * CFrame.new(0, 6.3, -0.3), 1.9, look.box, look.ribbon)
 					present.model.Name = "CarriedPresent"
 					for _, part in ipairs(present.parts) do
 						part.Anchored = false
 						part.Massless = true
 						part.CanCollide = false
 						part.CanQuery = false
-						Build.weld(view.root, part)
+						Build.weld(view.torso, part) -- (the body: each device moves it smoothly)
 					end
 					present.model.Parent = view.model
 					view.carryVisual = present.model
 				end
 			end
-			-- a new toy: the same burst of sparkles a player's chest gives
-			if #p.toys > view.toys and p.slot and world.bases[p.slot] then
-				world.bases[p.slot].burst:Emit(60)
+				-- a new toy: the same burst of sparkles a person's present gives
+			if #p.toys > view.toys then
+				Props.openBurst(view.root, nil, 3.5)
+				view.joy = (view.joy or 0) + 1
+				view.model:SetAttribute("Joy", view.joy) -- its figure jumps for joy
+				if p.slot and world.bases[p.slot] then
+					world.bases[p.slot].burst:Emit(40)
+				end
 			end
 			view.toys = #p.toys
+			-- it pressed one of its toy buttons: its figure waves the toy
+			local bot = rivals:view(id)
+			local casts = bot and bot.casts or 0
+			if view.casts ~= casts then
+				view.casts = casts
+				view.model:SetAttribute("Cast", casts)
+				view.model:SetAttribute("CastPower", bot and bot.lastPower or "")
+			end
 			local text = plainName(view.entry.name)
 			if racing then
 				local triple = Config.BASE_COLORS[((p.slot or 1) - 1) % #Config.BASE_COLORS + 1]
@@ -775,17 +819,11 @@ local function syncBases()
 	end
 	for slot, base in ipairs(world.bases) do
 		local p = owners[slot]
-		local title = p and (p.name .. "'s Workshop") or ("Workshop " .. slot)
+		local title = p and (p.name .. "'s Toys") or ("Trophy Room " .. slot)
 		if base.titleText ~= title then
 			base.titleText = title
 			base.sign.Text = title
 			base.flagLabel.Text = p and p.name or ""
-		end
-		local secured = p ~= nil and p.gift ~= nil and p.secured == true
-		if base.securedVisible ~= secured then
-			base.securedVisible = secured
-			setPartsVisible(base.secured.parts, secured)
-			base.chestLabel.Text = secured and "OPEN ME!" or "TOY CHEST"
 		end
 		-- the decoy this racer has dropped, if any
 		local decoy = p and p.decoy or nil
@@ -840,6 +878,28 @@ local function syncGlobals()
 	if remotes:GetAttribute("RaceEndsAt") ~= core.raceEndsAt then
 		remotes:SetAttribute("RaceEndsAt", core.raceEndsAt)
 	end
+	local here, ready = core:lobbyCounts()
+	if remotes:GetAttribute("PeopleHere") ~= here then
+		remotes:SetAttribute("PeopleHere", here)
+	end
+	if remotes:GetAttribute("PeopleReady") ~= ready then
+		remotes:SetAttribute("PeopleReady", ready)
+	end
+	-- the big clock over the start line
+	local clock = ""
+	if core.phase == "Lobby" then
+		clock = "READY?"
+	elseif core.phase == "Countdown" then
+		clock = tostring(math.max(0, math.ceil(core.deadline - now())))
+	elseif core.phase == "Racing" then
+		clock = "GO!"
+	elseif core.phase == "Results" then
+		clock = "★"
+	end
+	if world.hq and world.hq.clockText ~= clock then
+		world.hq.clockText = clock
+		world.hq.clock.Text = clock
+	end
 	if lastPhase ~= core.phase then
 		lastPhase = core.phase
 		logSession("now " .. core.phase)
@@ -870,6 +930,23 @@ local function syncPlayers()
 			setAttr(session, "RRTier", p.gift and p.gift.tier or "")
 			setAttr(session, "RRInArena", p.inArena == true)
 			setAttr(session, "RRTimeoutUntil", p.timeoutUntil)
+			-- headquarters: have they said they are ready, and where on the line do they stand?
+			setAttr(session, "RRReady", core:_wants(p))
+			setAttr(session, "RRPad", p.pad or 0)
+			setAttr(session, "RRHeld", p.held == true and core.phase == "Countdown")
+			-- a present that is safe: may it be opened here, and when does it open by itself?
+			setAttr(session, "RRSafe", p.safeNow == true)
+			local opensAt = 0
+			if p.gift and p.secured and (Config.AUTO_OPEN_SECONDS or 0) > 0 then
+				opensAt = (p.securedAt or t) + Config.AUTO_OPEN_SECONDS
+			end
+			setAttr(session, "RROpensAt", opensAt)
+			-- what the automatic powers are doing right now, as numbers for the screen
+			local speedNow = core:desiredSpeed(session.id, t)
+			setAttr(session, "RRSpeed", math.floor(speedNow * 100 + 0.5) / 100)
+			setAttr(session, "RRGrace", math.floor((p.grace or 0) * 100 + 0.5) / 100)
+			setAttr(session, "RRCarryAt", (p.gift and not p.secured) and p.carryAt or 0)
+			setAttr(session, "RRWake", (p.gift and not p.secured) and (p.carryAt + p.grace + (p.wakeExtra or 0)) or 0)
 			local objective = core:objective(session.id)
 			setAttr(session, "RRObjective", objective)
 			-- powers: "Zoom:2,Shield:1" and, for buttons that are resting, when they are ready again
@@ -923,9 +1000,14 @@ local function syncPlayers()
 				if best then
 					target = Vector3.new(best.x, 3, best.z)
 				end
-			elseif objective == "OpenPresent" and p.slot then
-				local chest = layout.bases[p.slot].chest
-				target = Vector3.new(chest.x, 3, chest.z)
+			elseif objective == "BackToSafe" then
+				-- a safe present is opened inside the safe zone: the nearest bit of it
+				local position = positionOf(session)
+				if position then
+					local d = math.max(1, math.sqrt(position.x ^ 2 + position.z ^ 2))
+					local r = Config.VILLAGE_RADIUS - 6
+					target = Vector3.new(position.x / d * r, 3, position.z / d * r)
+				end
 			end
 			if session.attrs.RRTarget ~= target then
 				session.attrs.RRTarget = target
@@ -1029,7 +1111,26 @@ if Hooks then
 	Hooks.playerRemoving = onPlayerRemoving
 end
 
-print(string.format("[ReindeerRun] v%s ready: %d reindeer levels, %d workshops, %d parts in the world, AI racers %s, lifetime stats %s.", Config.VERSION, #Config.LEVELS, #world.bases, world.partCount or 0, core:rivalsOn() and string.format("on (%s, up to %d racers)", tostring(Config.RIVAL_DIFFICULTY), math.min(Config.RIVAL_TARGET_RACERS or Config.MAX_RACERS, Config.MAX_RACERS)) or "off", playerData:isSaving() and "saved between visits" or ("this visit only - saving " .. playerData.reason)))
+print(string.format("[ReindeerRun] v%s ready: %d reindeer levels, room for %d players, %d parts in the world, AI racers %s, lifetime stats %s.", Config.VERSION, #Config.LEVELS, Players.MaxPlayers, world.partCount or 0, core:rivalsOn() and string.format("on (%s, up to %d racers)", tostring(Config.RIVAL_DIFFICULTY), math.min(Config.RIVAL_TARGET_RACERS or Config.MAX_RACERS, Config.MAX_RACERS)) or "off", playerData:isSaving() and "saved between visits" or ("this visit only - saving " .. playerData.reason)))
+
+do
+	-- The owner's review tools (jump to any level, every magic toy) live in folders
+	-- named "Review", which the file for playing and publishing does not contain.
+	-- Where the folder exists they still start only inside Studio, and only in a
+	-- local file that was never published (ReviewTools.allowed).
+	local review = script.Parent:FindFirstChild("Review")
+	if review then
+		local okReview, problem = pcall(function()
+			local ReviewTools = require(review:WaitForChild("ReviewTools"))
+			if ReviewTools.allowed(RunService:IsStudio(), game.PlaceId, testArgs) then
+				ReviewTools.start({ core = core, layout = layout, config = Config, sessions = sessions, actions = actions, applyEvents = applyEvents, now = now })
+			end
+		end)
+		if not okReview then
+			warn("[ReindeerRun] the review tools did not start: " .. tostring(problem)) -- the game goes on without them
+		end
+	end
+end
 
 if testArgs then
 	local okTest, err = pcall(function()

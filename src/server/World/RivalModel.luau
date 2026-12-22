@@ -12,8 +12,9 @@
 	        └ LegL / LegR (Motor6D, pivot at the hip)
 
 	The server only ever moves Root (server/Main, from where server/Rivals says
-	the racer is). The client swings the arms and legs (client/RivalAnimator)
-	from the "Mode" attribute and from how fast the figure is really moving. No
+	the racer is). The client smooths that movement and swings the arms and legs
+	(client/RivalAnimator) from the "Mode", "Cast" and "Joy" attributes and from
+	how fast the figure is really moving. No
 	part of it is solid: an AI racer can never block, push or trap anybody.
 ]]
 
@@ -166,11 +167,15 @@ function RivalModel.build(parent, entry, at)
 	root.CFrame = at * CFrame.new(0, 0.1, 0)
 	CollectionService:AddTag(model, RivalModel.TAG)
 
-	-- the name tag: like a player's, with "AI racer" underneath
-	local label, gui = Build.billboard(root, entry.name, { name = "ReindeerRunTag", height = 7.4, size = UDim2.fromOffset(190, 62), maxDistance = 400, alwaysOnTop = true, richText = true })
-	gui.StudsOffsetWorldSpace = Vector3.new(0, 7.4, 0)
+	-- the name tag: like a player's, with "AI racer" underneath. It hangs over the
+	-- body (which each device moves smoothly). Each device hides the tags of racers
+	-- that are behind a wall or far away, and keeps tags from covering each other
+	-- (client/NameTags).
+	local label, gui = Build.billboard(root, entry.name, { name = "ReindeerRunTag", height = 5.3, size = UDim2.fromOffset(190, 62), maxDistance = 150, alwaysOnTop = true, richText = true })
+	gui.Adornee = torso
+	CollectionService:AddTag(gui, "ReindeerRunNameTag")
 
-	return { model = model, root = root, label = label, coat = coat }
+	return { model = model, root = root, torso = torso, label = label, coat = coat }
 end
 
 return RivalModel

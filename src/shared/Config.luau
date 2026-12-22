@@ -18,16 +18,42 @@
 
 local Config = {}
 
-Config.VERSION = "1.0.0-rc2"
+Config.VERSION = "1.0.0-rc3"
 
 -- Race rules ---------------------------------------------------------------
 Config.MAX_RACERS = 6 -- one workshop each; more players than this wait for a turn
 Config.LIVES = 3
 Config.TIMEOUT_SECONDS = 10
 
-Config.COUNTDOWN_SECONDS = 15 -- lobby countdown before a race
+Config.COUNTDOWN_SECONDS = 15 -- countdown before a race when LOBBY_READY is false (see below)
 Config.CHALLENGER_COUNTDOWN_SECONDS = 10 -- when a 2nd player interrupts solo practice
-Config.RESULTS_SECONDS = 15
+Config.RESULTS_SECONDS = 18 -- the results ceremony; then everybody is back at headquarters
+
+-- Santa's Race Headquarters (developer decisions) ----------------------------------
+-- true: a race starts only for people who pressed READY TO RACE. Nobody is put
+-- into a race while they are still reading a menu.
+--   * the first press starts a countdown of LOBBY_WAIT_SECONDS, so that others can
+--     get ready too; once everybody here is ready it is cut to READY_COUNTDOWN_SECONDS
+--     (alone, that is the whole wait)
+--   * for the last READY_COUNTDOWN_SECONDS the racers are held on the start line
+--   * somebody who presses it while a race is running joins that race at level one
+--   * after the results nobody is ready: one press on RACE AGAIN and they are
+-- false: everybody is ready the moment they arrive and COUNTDOWN_SECONDS is used
+-- (the rule tests written before the headquarters check the rules that way).
+Config.LOBBY_READY = true
+Config.LOBBY_WAIT_SECONDS = 20
+Config.READY_COUNTDOWN_SECONDS = 5
+
+-- Opening a present (owner decision for rc3: where you stand, once you are safe) -----
+-- A present that has been carried over the safe line is opened with the OPEN
+-- PRESENT button, anywhere inside the safe zone. Somebody who does not press it
+-- (a small child who has not seen the button) has it opened for them after this
+-- long in the safe zone. 0 = never by itself.
+Config.AUTO_OPEN_SECONDS = 20
+-- The first present of every race holds a toy with one of these button powers,
+-- whatever its rarity: everybody learns a button on their first toy, and
+-- everybody gets the same kind of start. nil = any toy.
+Config.FIRST_TOY_POWERS = { "Zoom", "Dash" }
 
 -- Playing together (developer decisions) ------------------------------------------
 -- Somebody who arrives while a race is running joins it straight away (at
@@ -267,9 +293,14 @@ Config.MUSIC_SOUND_ID = ""
 -- speed   : chase speed close to you, in studs/second (approved range 10 - 13.5)
 -- gallop  : speed while it is still far away and catching up (it slows to `speed`
 --           once it is within GALLOP_FROM studs, so it never simply outruns you)
--- depth   : how far the reindeer's region reaches out from the village. From rc2
---           these are 1.7 times what they were (Config.RC1_DEPTHS, kept for the
---           tests and the documents): well over twice the ground in every region.
+-- depth   : how far the reindeer's region reaches out from the village. From rc3
+--           the regions have about 1.8 times the ground they had in rc2
+--           (Config.RC2_DEPTHS and RC1_DEPTHS are kept for the tests and the documents).
+-- speed   : how fast it runs once it is close behind you. From rc3 no reindeer
+--           is faster than a racer carrying a present (Config.BASE_SPEED): with
+--           every present beside or beyond the reindeer the run home is long, and
+--           a reindeer that simply outran you would make the far presents
+--           impossible. The later reindeer are dangerous for what they DO.
 -- lead    : 0..1, how much it aims ahead of a running player
 -- cutoff  : 0..1, how much it aims at your way home instead of at you
 -- notice  : how close an awake reindeer must be to spot a carrier who had hidden
@@ -279,7 +310,9 @@ Config.MUSIC_SOUND_ID = ""
 --           and stomps for `windup` seconds while a glowing lane shows where it
 --           will dash; then it dashes along that lane at `speed` for at most
 --           `duration` (step out of the lane to dodge), rests for `recover`, and
---           cannot use a special move again for `cooldown`. `again` = it stomps
+--           cannot use a special move again for `cooldown` (longer from rc3 for
+--           the later reindeer: the runs home are longer, and a run should hold
+--           about as many special moves as it used to). `again` = it stomps
 --           and dashes a second time straight after the first.
 -- leap    : optional pounce. A glowing ring shows where it will land `windup` +
 --           `air` seconds later; anybody carrying a present inside `radius` of
@@ -289,15 +322,16 @@ Config.MUSIC_SOUND_ID = ""
 --           and lullabies last seconds * magic). The later reindeer shake magic
 --           off sooner, so toys help there but never do the running for you.
 Config.RC1_DEPTHS = { 122, 134, 146, 154, 160, 166, 170 }
+Config.RC2_DEPTHS = { 208, 228, 248, 262, 272, 282, 290 } -- (the village was 84 studs then)
 Config.LEVELS = {
 	{
 		name = "Comet",
 		place = "Sleepy Meadow",
 		blurb = "A slow sleepyhead. Perfect for learning!",
 		theme = "meadow",
-		depth = 208,
+		depth = 288,
 		speed = 10.0,
-		gallop = 13,
+		gallop = 16,
 		lead = 0,
 		notice = 22,
 		hide = 60,
@@ -308,9 +342,9 @@ Config.LEVELS = {
 		place = "Candy Cane Lane",
 		blurb = "Sweet, but she hops! Leave the ring.",
 		theme = "candy",
-		depth = 228,
+		depth = 314,
 		speed = 10.5,
-		gallop = 15,
+		gallop = 17,
 		lead = 0.3,
 		notice = 28,
 		hide = 30,
@@ -322,7 +356,7 @@ Config.LEVELS = {
 		place = "Thunder Ridge",
 		blurb = "Stomps, then CHARGES. Step aside!",
 		theme = "ridge",
-		depth = 248,
+		depth = 340,
 		speed = 11.0,
 		gallop = 16,
 		lead = 0.3,
@@ -335,58 +369,58 @@ Config.LEVELS = {
 		place = "Mischief Woods",
 		blurb = "Sneaky! She cuts you off and pounces.",
 		theme = "woods",
-		depth = 262,
-		speed = 11.5,
+		depth = 360,
+		speed = 11.3,
 		gallop = 17,
 		lead = 0.5,
 		cutoff = 0.45,
 		notice = 36,
 		hide = 7,
 		magic = 0.9,
-		leap = { range = 18, windup = 0.95, air = 0.5, radius = 5.5, recover = 1.7, cooldown = 4.6 },
+		leap = { range = 18, windup = 0.95, air = 0.5, radius = 5.5, recover = 1.7, cooldown = 6.4 },
 	},
 	{
 		name = "Nova",
 		place = "Glimmer Hollow",
 		blurb = "Her glowing antlers find you, even hiding.",
 		theme = "hollow",
-		depth = 272,
-		speed = 12.0,
+		depth = 374,
+		speed = 11.6,
 		gallop = 18,
 		lead = 0.5,
 		notice = 70,
 		hide = 2.5,
 		magic = 0.8,
-		charge = { range = 26, windup = 0.9, speed = 38, duration = 1.25, recover = 1.7, cooldown = 4.2 },
+		charge = { range = 26, windup = 0.9, speed = 38, duration = 1.25, recover = 1.7, cooldown = 6.0 },
 	},
 	{
 		name = "Blitzen",
 		place = "Lightning Lake",
 		blurb = "Lightning strikes twice: two charges!",
 		theme = "lake",
-		depth = 282,
-		speed = 12.8,
+		depth = 386,
+		speed = 11.8,
 		gallop = 19,
 		lead = 0.6,
 		notice = 40,
 		hide = 5,
 		magic = 0.65,
-		charge = { range = 21, windup = 0.95, speed = 36, duration = 1.2, recover = 1.6, cooldown = 4.6, again = { pause = 0.5, windup = 0.8 } },
+		charge = { range = 20, windup = 1.0, speed = 35, duration = 1.1, recover = 1.7, cooldown = 6.8, again = { pause = 1.0, windup = 0.95 } },
 	},
 	{
 		name = "Dancer",
 		place = "Starlight Stage",
 		blurb = "The grand finale. She twirls, leaps AND charges!",
 		theme = "stage",
-		depth = 290,
-		speed = 13.5,
+		depth = 398,
+		speed = 12.0,
 		gallop = 20,
 		lead = 0.6,
 		notice = 44,
 		hide = 4,
 		magic = 0.55,
-		charge = { range = 22, windup = 0.8, speed = 40, duration = 1.2, recover = 1.3, cooldown = 3.8 },
-		leap = { range = 20, windup = 0.85, air = 0.5, radius = 6, recover = 1.4, cooldown = 3.8 },
+		charge = { range = 22, windup = 1.0, speed = 38, duration = 1.2, recover = 1.3, cooldown = 5.4 },
+		leap = { range = 20, windup = 0.85, air = 0.5, radius = 6, recover = 1.4, cooldown = 5.4 },
 		sway = { angle = 0.45, freq = 0.9 },
 	},
 }
@@ -398,21 +432,28 @@ Config.LEVELS = {
 Config.VILLAGE_REINDEER = { "Dasher", "Prancer" }
 
 -- Presents -----------------------------------------------------------------------
--- Every region has 28 places where a present can be. Fourteen are out at any
--- one time; when a present is opened, a new one appears somewhere else.
---   green : the shorter runs home. On the first level they are well away from
---           the reindeer; from the second level on, the reindeer naps in the
---           middle of its presents, so every present starts a real chase.
---   red   : deep in the region, beyond the reindeer, with more walls to get
---           through on the way back. A long run home, but luckier.
---   gold  : right beside the sleeping reindeer. Riskiest, luckiest.
+-- Every region has 40 places where a present can be (16 green, 14 red, 10 gold).
+-- Twenty are out at any one time; when a present is opened, a new one appears
+-- somewhere else. From rc3 every one of them is guarded: none is near the safe
+-- line, and the reindeer sleeps among them.
+--   green : round the edge of the reindeer's clearing, on the side nearer home.
+--           It wakes and comes after you; you have a start on it.
+--   red   : beyond the reindeer or far out on the flanks: you have to get past
+--           it, or outrun it for longer. Luckier.
+--   gold  : right beside the sleeping reindeer, or in the treasure spots at the
+--           far end of the region. Riskiest, luckiest.
 Config.GIFT_TIERS = { "green", "red", "gold" }
-Config.GIFTS_OUT = { green = 7, red = 5, gold = 2 } -- how many of each are out at once
+Config.GIFTS_OUT = { green = 9, red = 7, gold = 4 } -- how many of each are out at once
+-- What the map check (tools/studio_test.py map) insists on for every place a present can be:
+Config.GIFT_MIN_HOME_STUDS = 70 -- the walk to the safe line is never shorter than this
+Config.GIFT_CHASE_STUDS = 32 -- "a chase": the reindeer gets this close to somebody who simply runs home
 Config.GIFT_RETURN_SECONDS = 3 -- a new present appears this long after one is opened
 
 -- Magic toys -----------------------------------------------------------------
 -- Rarity decides how often a toy turns up. Red and gold presents hold the same
--- toys with better odds. All chances are provisional.
+-- toys with better odds, and a golden present never holds a Common toy: the
+-- risk of taking one always buys something. (Epic or better: green 17 in 100,
+-- red 26, gold 50.) All chances are provisional.
 Config.RARITY_ORDER = { "Common", "Rare", "Epic", "Legendary", "Mythic" }
 Config.RARITIES = {
 	Common = { chance = 0.55, color = { 120, 200, 140 } },
@@ -424,7 +465,7 @@ Config.RARITIES = {
 Config.TIER_CHANCES = {
 	green = { Common = 0.55, Rare = 0.28, Epic = 0.12, Legendary = 0.04, Mythic = 0.01 },
 	red = { Common = 0.40, Rare = 0.34, Epic = 0.18, Legendary = 0.06, Mythic = 0.02 },
-	gold = { Common = 0.22, Rare = 0.38, Epic = 0.26, Legendary = 0.10, Mythic = 0.04 },
+	gold = { Common = 0, Rare = 0.50, Epic = 0.33, Legendary = 0.13, Mythic = 0.04 },
 }
 
 -- Powers ---------------------------------------------------------------------------
@@ -452,7 +493,8 @@ Config.POWERS = {
 		button = true,
 		icon = "⚡",
 		title = "ZOOM",
-		how = "Tap to run super fast for a moment!",
+		short = "ZOOM",
+		how = "Press it to run super fast for a moment!",
 		levels = {
 			{ cooldown = 18, seconds = 2.0, speed = 5 },
 			{ cooldown = 16, seconds = 2.4, speed = 6 },
@@ -463,7 +505,8 @@ Config.POWERS = {
 		button = true,
 		icon = "💨",
 		title = "DASH",
-		how = "Tap to leap forward. Great for dodging!",
+		short = "DASH",
+		how = "Press it to leap forward. Great for dodging!",
 		levels = {
 			{ cooldown = 14, seconds = 0.35, speed = 26 },
 			{ cooldown = 12, seconds = 0.35, speed = 30 },
@@ -474,7 +517,8 @@ Config.POWERS = {
 		button = true,
 		icon = "🎭",
 		title = "DECOY",
-		how = "Tap to drop a decoy. The reindeer chases it instead of you!",
+		short = "DECOY",
+		how = "Press it to drop a decoy. The reindeer chases it instead of you!",
 		levels = {
 			{ cooldown = 40, seconds = 2.5 },
 			{ cooldown = 34, seconds = 3.2 },
@@ -485,7 +529,8 @@ Config.POWERS = {
 		button = true,
 		icon = "❄",
 		title = "SNOW FLURRY",
-		how = "Tap to slow the reindeer down with a flurry of snow!",
+		short = "SNOW",
+		how = "Press it to slow the reindeer down with a flurry of snow!",
 		levels = {
 			{ cooldown = 36, seconds = 2.5, factor = 0.5 },
 			{ cooldown = 30, seconds = 3.0, factor = 0.45 },
@@ -497,7 +542,8 @@ Config.POWERS = {
 		button = true,
 		icon = "🎵",
 		title = "LULLABY",
-		how = "Tap to sing the reindeer chasing you to sleep for a moment!",
+		short = "SING",
+		how = "Press it to sing the reindeer chasing you to sleep for a moment!",
 		levels = {
 			{ cooldown = 50, seconds = 3.5 },
 		},
@@ -505,31 +551,36 @@ Config.POWERS = {
 	Shield = {
 		icon = "🛡",
 		title = "LUCKY SHIELD",
-		how = "Blocks one catch all by itself, using one magic spark. It comes back when you open a present.",
+		short = "SHIELD",
+		how = "A magic bubble. It blocks one catch all by itself, then comes back when you open a present.",
 		levels = { { charges = 1 } },
 	},
 	Swift = {
 		icon = "👟",
 		title = "SWIFT",
-		how = "You run a little faster, always.",
+		short = "SWIFT",
+		how = "You run faster, always. Look for the sparkles at your feet!",
 		levels = { { speed = 0.25 }, { speed = 0.5 }, { speed = 0.75 }, { speed = 1.0 } },
 	},
 	HeadStart = {
 		icon = "🤫",
 		title = "HEAD START",
-		how = "The reindeer takes longer to wake up.",
+		short = "HEAD START",
+		how = "The reindeer takes longer to wake up when you grab a present.",
 		levels = { { grace = 0.25 }, { grace = 0.5 }, { grace = 0.75 }, { grace = 0.95 } },
 	},
 	Trail = {
 		icon = "🛷",
 		title = "TRAIL BOOTS",
+		short = "BOOTS",
 		how = "You travel faster whenever you are not carrying a present.",
 		levels = { { speed = 2 }, { speed = 4 }, { speed = 6 } },
 	},
 	Spark = {
 		icon = "✨",
 		title = "EXTRA SPARK",
-		how = "One more magic spark for every present you carry.",
+		short = "SPARK",
+		how = "One more magic spark: use one more power on every present you carry.",
 		levels = { { sparks = 1 } },
 	},
 	Heart = {
@@ -586,10 +637,13 @@ Config.TOYS = {
 -- World layout ---------------------------------------------------------------
 -- One round world: the village in the middle, and one wedge-shaped region per
 -- reindeer all the way round it. The village is the safe zone.
-Config.VILLAGE_RADIUS = 84
+Config.VILLAGE_RADIUS = 100
 Config.BASE_RING_RADIUS = 50 -- workshops stand on this ring, facing outwards
 Config.BASE_SIZE = 20
-Config.RING_ROAD_RADIUS = 74 -- clear ground between the workshops and the regions
+Config.RING_ROAD_RADIUS = 88 -- clear ground between the workshops and the regions
+-- Santa's Race Headquarters: the start line, in front of the way into the first region
+Config.START_LINE_DISTANCE = 80 -- from the big tree
+Config.START_PAD_SPACING = 6
 Config.REGION_BORDER = 3 -- half the thickness of the borders between regions
 Config.REGION_BOUNDS_MARGIN = 8
 

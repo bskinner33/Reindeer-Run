@@ -12,7 +12,7 @@
 	    than 1. It walks round walls and scenery on the same map of squares the
 	    reindeer use, and may go wherever a person fits, crawl-through gaps included.
 	  * it asks for the same three things a person can: take this present, open my
-	    chest, press this power button (RaceCore:requestGrab / requestOpen /
+	    present, press this power button (RaceCore:requestGrab / requestOpen /
 	    requestPower). The rules answer exactly as they would for a person: too
 	    far is too far, a present somebody else took is gone, a power that is
 	    resting is resting.
@@ -34,8 +34,9 @@ local Rivals = {}
 Rivals.__index = Rivals
 
 local GRAB_REACH = 7 -- how close it walks before picking a present up (a person's prompt reaches 10)
-local OPEN_REACH = 8 -- how close to its chest it stands to open it
-local PATH_LIMIT = 20000
+local PATH_LIMIT = 30000
+local AVOID_RADIUS = 27 -- how wide a berth it gives a reindeer that is awake, when it thinks of it
+local AVOID_COST = 4
 
 local function hypot(x, z)
 	return math.sqrt(x * x + z * z)
@@ -239,7 +240,7 @@ function Rivals:handle(e)
 		return false
 	end
 	if e.type == "teleport" then
-		-- the game puts it somewhere (its workshop, the village edge after a catch, the podium)
+		-- the game puts it somewhere (the start line, the village edge after a catch, the podium)
 		bot.x, bot.y, bot.z = e.x, e.y, e.z
 		if e.lookAt then
 			local dx, dz = e.lookAt.x - e.x, e.lookAt.z - e.z
@@ -317,10 +318,19 @@ end
 
 -- Where to head next to get from one place in a region to another, round
 -- whatever is in the way (region coordinates). `fresh`: how old its way may get.
-function Rivals:_aim(bot, region, lx, lz, tx, tz, now, layer, fresh)
+function Rivals:_aim(bot, region, lx, lz, tx, tz, now, layer, fresh, avoid)
 	local nav = region.nav
 	-- judged on its own map: one that has forgotten the crawl-throughs does not see through them either
-	if Nav.clear(nav, layer, lx, lz, tx, tz) then
+	local direct = Nav.clear(nav, layer, lx, lz, tx, tz)
+	if direct and avoid then
+		-- not straight past a reindeer that is awake (straight away from it is fine)
+		local near = Nav.segmentDistance(lx, lz, tx, tz, avoid.x, avoid.z)
+		local ends = math.min(hypot(lx - avoid.x, lz - avoid.z), hypot(tx - avoid.x, tz - avoid.z))
+		if near < avoid.r and near < ends - 0.5 then
+			direct = false
+		end
+	end
+	if direct then
 		bot.path = nil
 		return tx, tz
 	end
@@ -330,9 +340,9 @@ function Rivals:_aim(bot, region, lx, lz, tx, tz, now, layer, fresh)
 	if stale and self.searches < 1 and now >= (bot.searchAt or 0) then
 		self.searches = self.searches + 1
 		self.counts.searches = self.counts.searches + 1
-		path = Nav.path(nav, layer, lx, lz, tx, tz, PATH_LIMIT)
+		path = Nav.path(nav, layer, lx, lz, tx, tz, PATH_LIMIT, avoid)
 		if not path and layer ~= "player" then
-			path = Nav.path(nav, "player", lx, lz, tx, tz, PATH_LIMIT)
+			path = Nav.path(nav, "player", lx, lz, tx, tz, PATH_LIMIT, avoid)
 		end
 		bot.path, bot.pathRegion, bot.pathLayer, bot.pathIndex = path, region, layer, 1
 		bot.pathAt = now + fresh
@@ -341,7 +351,7 @@ function Rivals:_aim(bot, region, lx, lz, tx, tz, now, layer, fresh)
 	end
 	if path and #path > 0 then
 		local index = math.min(bot.pathIndex or 1, #path)
-		index = Nav.furthestVisible(nav, layer, lx, lz, path, index, 10)
+		index = Nav.furthestVisible(nav, layer, lx, lz, path, index, 10, avoid)
 		local point = path[index]
 		if index < #path and hypot(point.x - lx, point.z - lz) < 1.0 then
 			index = index + 1
@@ -355,7 +365,7 @@ end
 
 -- One step towards a place in a region, round whatever is in the way.
 -- Returns true when it has arrived.
-function Rivals:_walkLocal(bot, region, tx, tz, speed, dt, now, lean, fresh)
+function Rivals:_walkLocal(bot, region, tx, tz, speed, dt, now, lean, fresh, avoid)
 	local nav = region.nav
 	local lx, lz = region.toLocal(bot.x, bot.z)
 	if hypot(tx - lx, tz - lz) < 0.6 then
@@ -363,7 +373,7 @@ function Rivals:_walkLocal(bot, region, tx, tz, speed, dt, now, lean, fresh)
 	end
 	if bot.aimRegion ~= region or not bot.aimX or now >= bot.thinkAt or hypot(bot.aimX - lx, bot.aimZ - lz) < 0.8 then
 		bot.thinkAt = now + self.config.RIVAL_THINK_SECONDS + bot.stagger
-		bot.aimX, bot.aimZ = self:_aim(bot, region, lx, lz, tx, tz, now, bot.layer, fresh or 4)
+		bot.aimX, bot.aimZ = self:_aim(bot, region, lx, lz, tx, tz, now, bot.layer, fresh or 4, avoid)
 		bot.aimRegion = region
 	end
 	bot.route = nil
@@ -509,6 +519,8 @@ function Rivals:_press(bot, name, now)
 	local ok = self.core:requestPower(bot.id, name, now)
 	if ok then
 		self.counts.powers = self.counts.powers + 1
+		bot.casts = (bot.casts or 0) + 1 -- its figure waves its toy
+		bot.lastPower = name
 	end
 	return ok
 end
@@ -553,7 +565,14 @@ function Rivals:_stepBot(bot, p, now, dt)
 		return
 	end
 	if core.phase ~= "Racing" or not p.racing then
-		bot.mode = (core.phase == "Results" and core.winnerId == bot.id) and "cheer" or "idle"
+		-- on the start line, or at the results (the first three cheer on the podium)
+		local cheer = false
+		if core.phase == "Results" and core.endReason == "Won" then
+			for place = 1, math.min(3, #core.standings) do
+				cheer = cheer or core.standings[place].id == bot.id
+			end
+		end
+		bot.mode = cheer and "cheer" or "idle"
 		bot.roundId = -1
 		return
 	end
@@ -584,30 +603,28 @@ function Rivals:_stepBot(bot, p, now, dt)
 	end
 	local speed = core:desiredSpeed(bot.id, now) * profile.pace
 
-	-- Home safe with a present: to the workshop, and open it.
+	-- Home safe with a present: a few more steps into the village, then open it.
 	if p.gift and p.secured then
-		bot.mode = "run" -- the present is waiting at its chest now: its hands are empty
+		bot.mode = "carry"
 		bot.target = nil
-		local base = layout.bases[p.slot]
-		local chest, home = base.chest, base.home
-		local hx, hz = home.x - chest.x, home.z - chest.z
-		local hd = math.max(hypot(hx, hz), 1e-3)
-		local spotX, spotZ = chest.x + hx / hd * OPEN_REACH, chest.z + hz / hd * OPEN_REACH
-		if hypot(spotX - bot.x, spotZ - bot.z) < 1.5 then
-			self:_face(bot, chest.x - bot.x, chest.z - bot.z)
-			bot.actAt = bot.actAt or (now + profile.fumble * (0.6 + 0.8 * bot.random()))
-			if now >= bot.actAt then
-				bot.actAt = nil
-				if core:requestOpen(bot.id, p.slot, self:_pos(bot), now) then
-					self.counts.opens = self.counts.opens + 1
-					bot.restUntil = now + self:_rest(bot, p)
-					bot.pondered = false
-					forget(bot)
-				end
+		bot.path, bot.aimX, bot.aimRegion = nil, nil, nil
+		bot.actAt = bot.actAt or (now + 0.5 + profile.fumble * (0.6 + 0.8 * bot.random()))
+		if now < bot.actAt then
+			-- still coming to a stop, a little way inside the safe line
+			local d = hypot(bot.x, bot.z)
+			if d > config.VILLAGE_RADIUS - 9 then
+				self:_stepWorld(bot, bot.x / d * (config.VILLAGE_RADIUS - 10), bot.z / d * (config.VILLAGE_RADIUS - 10), speed, dt)
 			end
 			return
 		end
-		self:_walkWorld(bot, spotX, spotZ, speed, dt, now)
+		bot.actAt = nil
+		if core:requestOpen(bot.id, self:_pos(bot), now) then
+			self.counts.opens = self.counts.opens + 1
+			bot.restUntil = now + self:_rest(bot, p)
+			bot.cheerUntil = now + 1.8 -- look what I got!
+			bot.pondered = false
+			forget(bot)
+		end
 		return
 	end
 
@@ -647,13 +664,18 @@ function Rivals:_stepBot(bot, p, now, dt)
 				end
 			end
 		end
-		self:_walkLocal(bot, region, homeX, homeZ, speed, dt, now, lean, config.RIVAL_REPATH_SECONDS)
+		-- a careful one goes round a reindeer that is awake instead of straight past it
+		local avoid = nil
+		if bot.wary and deer.mode ~= "sleep" and deer.mode ~= "doze" and deer.mode ~= "recover" then
+			avoid = { x = deer.x, z = deer.z, r = AVOID_RADIUS, cost = AVOID_COST }
+		end
+		self:_walkLocal(bot, region, homeX, homeZ, speed, dt, now, lean, config.RIVAL_REPATH_SECONDS, avoid)
 		return
 	end
 
 	-- Nothing in hand.
 	if now < bot.restUntil then
-		bot.mode = "idle"
+		bot.mode = now < (bot.cheerUntil or 0) and "cheer" or "idle"
 		return
 	end
 	bot.mode = "run"
@@ -722,6 +744,7 @@ function Rivals:_stepBot(bot, p, now, dt)
 				bot.hesitation = profile.hesitation * (0.6 + 0.8 * bot.random())
 				bot.layer = bot.random() < profile.shortcuts and "player" or "walker"
 				bot.useHide = bot.random() < profile.hides
+				bot.wary = bot.random() < profile.notice
 				bot.magicOn = bot.random() < profile.magic
 				bot.magicAt = 0
 				bot.path = nil

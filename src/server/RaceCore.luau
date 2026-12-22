@@ -12,7 +12,10 @@
 	That keeps the rules testable without a running game
 	(see Tests/RaceCoreSpec.luau and Tests/BotSim.luau).
 
-	Phases: Waiting (nobody here) -> Countdown -> Racing -> Results -> Countdown ...
+	Phases: Waiting (nobody here) -> Lobby (nobody ready) -> Countdown -> Racing
+	-> Results -> Lobby ...   A race is for the people who said they are ready
+	(requestReady, the READY TO RACE button); see Config.LOBBY_READY. With that
+	switched off everybody counts as ready and the Lobby phase is skipped.
 
 	AI racers ("rivals", Config.RIVALS_ENABLED) are ordinary player records with
 	`bot = true` and an id that is a string ("AI:Frost"). Every rule in this file
@@ -25,7 +28,9 @@
 	The world (shared/Layout): the village in the middle is the safe zone; each
 	reindeer has a wedge-shaped region around it. There are no gates: a racer
 	walks into the region of their level, takes a present (that wakes the
-	reindeer), and is safe the moment they are back inside the village.
+	reindeer), and is safe the moment they are back inside the village. There
+	the present is opened where they stand (requestOpen): one present, one toy,
+	one level - for the racer the rules saw take it and carry it over the line.
 ]]
 
 local shared = game:GetService("ReplicatedStorage"):WaitForChild("ReindeerRun")
@@ -96,6 +101,7 @@ function RaceCore.new(config, layout, random, seed)
 	self.players = {} -- [id] = player record
 	self.found = {} -- [id] = { [toy key] = times found } during this visit (never read by the race rules except to avoid repeats)
 	self.joinCounter = 0
+	self.readyCounter = 0 -- the order in which people said they were ready
 	self.departed = {} -- [id] = what a racer who left during this race had (so they can come back)
 	-- how often the movement checks stepped in, and the most of the pace slack anyone used (for the server log and the tests)
 	self.tooFast = { budget = 0, pace = 0, worst = 0 }
@@ -281,7 +287,13 @@ function RaceCore:_syncRivals(now, place)
 	local wanted = 0
 	if humans > 0 and self:rivalsOn() then
 		local target = math.min(config.RIVAL_TARGET_RACERS or config.MAX_RACERS, config.MAX_RACERS)
-		wanted = math.min(math.max(0, target - humans), #config.RIVAL_ROSTER)
+		-- the people who will be in the race: with the headquarters, those who are
+		-- ready (and one place is always kept for a person)
+		local people = humans
+		if config.LOBBY_READY ~= false then
+			people = math.max(1, math.min(#self:_readyPeople(), config.MAX_RACERS))
+		end
+		wanted = math.min(math.max(0, target - people), #config.RIVAL_ROSTER)
 	end
 	local bots = self:_rivalList()
 	for i = #bots, wanted + 1, -1 do
@@ -375,6 +387,7 @@ function RaceCore:_releaseGift(p)
 		p.gift = nil
 	end
 	p.secured = false
+	p.securedAt = nil
 	p.carryAt = 0
 	p.decoy = nil
 	p.hideSpot = nil
@@ -508,7 +521,205 @@ function RaceCore:_resetRoundStats(p)
 	p.idleX, p.idleZ = nil, nil
 	p.joinedLate = false
 	p.ground = 1
+	p.pad = nil
+	p.held = false
+	p.atStart = nil
+	p.securedAt = nil
+	p.safeNow = false
 	self:_applyStats(p)
+end
+
+-- Santa's Race Headquarters ------------------------------------------------------
+
+-- Does this person want to be in a race? (With the headquarters switched off, everybody does.)
+function RaceCore:_wants(p)
+	return not p.bot and (self.config.LOBBY_READY == false or p.ready == true)
+end
+
+-- The people who are ready, in the order they will be given places: whoever sat
+-- out the last race first, then in the order they said so.
+function RaceCore:_readyPeople()
+	local list = {}
+	for _, p in pairs(self.players) do
+		if self:_wants(p) then
+			table.insert(list, p)
+		end
+	end
+	table.sort(list, function(a, b)
+		if a.satOut ~= b.satOut then
+			return a.satOut
+		end
+		local ar, br = a.readySeq or a.joinSeq, b.readySeq or b.joinSeq
+		if ar ~= br then
+			return ar < br
+		end
+		return a.joinSeq < b.joinSeq
+	end)
+	return list
+end
+
+-- Everybody who would be in a race that started now: people first, then AI racers.
+function RaceCore:_lineUp()
+	local list = self:_readyPeople()
+	for i = #list, self.config.MAX_RACERS + 1, -1 do
+		list[i] = nil
+	end
+	for _, p in ipairs(self:_rivalList()) do
+		if #list < self.config.MAX_RACERS then
+			table.insert(list, p)
+		end
+	end
+	return list
+end
+
+-- Before a race: everybody who will be in it stands on the start line, one
+-- place each. With nobody ready yet the first place is kept free for a person.
+function RaceCore:_assignPads(now, placeAll)
+	if self.config.LOBBY_READY == false then
+		return
+	end
+	local lineUp = self:_lineUp()
+	local people = 0
+	for _, p in ipairs(lineUp) do
+		if not p.bot then
+			people = people + 1
+		end
+	end
+	local onLine = {}
+	for index, p in ipairs(lineUp) do
+		local pad = index
+		if p.bot and people == 0 then
+			pad = math.min(index + 1, self.config.MAX_RACERS)
+		end
+		onLine[p] = true
+		if p.pad ~= pad or placeAll then
+			p.pad = pad
+			self:_place(p, now)
+		end
+	end
+	for _, p in ipairs(self:_sortedPlayers()) do
+		if not onLine[p] and (p.pad ~= nil or placeAll) then
+			p.pad = nil
+			p.held = false
+			self:_place(p, now)
+		end
+	end
+end
+
+-- "I am ready to race" (the READY TO RACE button). Before a race it puts the
+-- person on the start line; during one, into the race at level one.
+function RaceCore:requestReady(id, now)
+	local p = self.players[id]
+	if not p or p.bot then
+		return false, "NoSuchPlayer"
+	end
+	if self.config.LOBBY_READY == false then
+		return false, "AlwaysReady"
+	end
+	if self.phase == "Racing" and p.racing then
+		return false, "AlreadyRacing"
+	end
+	if p.ready then
+		return false, (self.phase == "Racing" and p.satOut) and "RaceFull" or "AlreadyReady"
+	end
+	self.readyCounter = self.readyCounter + 1
+	p.ready = true
+	p.readySeq = self.readyCounter
+	self:_touch(now, p)
+	if self.phase == "Racing" then
+		self:_joinRunningRace(p, now)
+		if p.racing then
+			self:_place(p, now)
+		elseif not self.practice then
+			self:_notify(p.id, "RaceFull", {}) -- (somebody practising alone: a race together starts instead)
+		end
+	elseif self.phase == "Lobby" or self.phase == "Countdown" then
+		self:_stepLobby(now)
+	end
+	return true
+end
+
+-- How many people are here and how many of them are ready (for the screens).
+function RaceCore:lobbyCounts()
+	local here, ready = 0, 0
+	for _, p in pairs(self.players) do
+		if not p.bot then
+			here = here + 1
+			if self:_wants(p) or (self.phase == "Racing" and p.racing) then
+				ready = ready + 1
+			end
+		end
+	end
+	return here, ready
+end
+
+-- Between races. Called every step while nobody is racing.
+function RaceCore:_stepLobby(now)
+	local config = self.config
+	local lobby = config.LOBBY_READY ~= false
+	self:_syncRivals(now, not lobby) -- (with the headquarters, _assignPads places them)
+	local ready = self:_readyPeople()
+	if #ready == 0 then
+		if self.phase == "Countdown" then
+			-- whoever was ready has gone
+			self.phase = "Lobby"
+			self.deadline = 0
+			for _, p in pairs(self.players) do
+				p.held = false
+			end
+		end
+	elseif self.phase == "Lobby" then
+		self.phase = "Countdown"
+		self.deadline = now + (config.LOBBY_WAIT_SECONDS or 20)
+	end
+	if not lobby then
+		if self.phase == "Countdown" and now >= self.deadline then
+			self:_beginRound(now)
+		end
+		return
+	end
+	local final = config.READY_COUNTDOWN_SECONDS or 5
+	if self.phase == "Countdown" and #ready >= math.min(self:humanCount(), config.MAX_RACERS) then
+		-- everybody here is ready: no reason to wait
+		self.deadline = math.min(self.deadline, now + final)
+	end
+	self:_assignPads(now)
+	if self.phase == "Countdown" then
+		if now >= self.deadline then
+			self:_beginRound(now)
+		elseif now >= self.deadline - final then
+			-- on your marks: the racers are held on the line for the last few seconds
+			for _, p in ipairs(self:_lineUp()) do
+				if not p.held then
+					p.held = true
+					self:_place(p, now)
+				end
+			end
+		end
+	end
+end
+
+-- Back to headquarters: after the results, or when a race was abandoned.
+function RaceCore:_enterLobby(now)
+	if self.config.LOBBY_READY == false then
+		self:_startCountdown(now, self.config.COUNTDOWN_SECONDS)
+		return
+	end
+	self.phase = "Lobby"
+	self.deadline = 0
+	self.practice = false
+	self.winnerId = nil
+	self.winnerName = nil
+	self.endReason = nil
+	self.raceEndsAt = 0
+	self.standings = {}
+	self.departed = {}
+	self:_resetWorld()
+	for _, p in ipairs(self:_sortedPlayers()) do
+		self:_resetRoundStats(p)
+	end
+	self:_syncRivals(now)
+	self:_assignPads(now, true)
 end
 
 -- A racer did something (moved, used a prompt): the race is not abandoned.
@@ -568,22 +779,44 @@ end
 
 -- Put a player wherever the current phase says they belong.
 function RaceCore:_place(p, now)
-	local tree = self.layout.village.tree
+	local layout = self.layout
+	local start = layout.start
+	local village = layout.village
 	if self.phase == "Racing" and p.racing and p.slot then
-		local base = self.layout.bases[p.slot]
 		local back = p.diedAt
 		p.diedAt = nil
+		local region = layout.regions[p.level]
 		if back and p.gift and p.secured then
-			self:_teleport(p, back, now, base.home)
+			-- a present that is already safe is kept; they come back where they were
+			self:_teleport(p, back, now, { x = back.x * 2, z = back.z * 2 })
+		elseif p.atStart then
+			-- the start of their race: their place on the start line
+			if p.alive then
+				p.atStart = nil
+			end
+			self:_teleport(p, start.pads[p.slot], now, start.lookAt)
 		else
-			self:_teleport(p, base.home, now, { x = base.home.x * 2, z = base.home.z * 2 })
+			-- a new character in the middle of a race: at the way into their region
+			self:_teleport(p, region.camp(p.slot), now, region.toWorld(0, 0, -30))
 		end
-	elseif self.phase == "Results" and self.winnerId == p.id then
-		local podium = self.layout.village.podium
-		self:_teleport(p, podium, now, { x = podium.x, z = podium.z + 20 })
-	else
-		self:_teleport(p, self:_lobbySpotFor(p), now, tree)
+		return
 	end
+	if self.phase == "Results" and self.endReason == "Won" then
+		-- the ceremony: the first three on the podium, everybody else looking on
+		for place = 1, math.min(3, #self.standings) do
+			if self.standings[place].id == p.id then
+				self:_teleport(p, village.podiums[place], now, village.podiumLookAt)
+				return
+			end
+		end
+		self:_teleport(p, self:_lobbySpotFor(p), now, village.podium)
+		return
+	end
+	if p.pad and (self.phase == "Lobby" or self.phase == "Countdown") then
+		self:_teleport(p, start.pads[p.pad], now, start.lookAt)
+		return
+	end
+	self:_teleport(p, self:_lobbySpotFor(p), now, start.lookAt)
 end
 
 -- Player lifecycle ---------------------------------------------------------------
@@ -621,15 +854,25 @@ function RaceCore:addPlayer(id, name, now)
 		vz = 0,
 	}
 	self:_resetRoundStats(p)
+	p.ready = self.config.LOBBY_READY == false -- (with the headquarters: when they press READY TO RACE)
 	self.players[id] = p
 	self.found[id] = self.found[id] or {}
 	if self.phase == "Waiting" then
-		self.phase = "Countdown"
-		self.deadline = now + self.config.COUNTDOWN_SECONDS
+		if self.config.LOBBY_READY == false then
+			self.phase = "Countdown"
+			self.deadline = now + self.config.COUNTDOWN_SECONDS
+		else
+			self:_enterLobby(now)
+		end
 	elseif self.phase == "Racing" then
-		self:_joinRunningRace(p, now)
+		-- somebody whose connection dropped carries on at once; a newcomer joins
+		-- when they are ready (straight away, with the headquarters switched off)
+		local back = self.departed[id]
+		if self:_wants(p) or (back and back.roundId == self.roundId) then
+			self:_joinRunningRace(p, now)
+		end
 	elseif self.phase == "Results" then
-		p.satOut = true -- first in line for the next race
+		p.satOut = self.config.LOBBY_READY == false -- first in line for the next race
 	end
 end
 
@@ -679,6 +922,10 @@ function RaceCore:_joinRunningRace(p, now)
 	p.slot = slot
 	p.lastProgressAt = now
 	p.joinedLate = true
+	p.atStart = back == nil or nil -- a newcomer starts on the line; somebody coming back, at their region
+	if self.config.LOBBY_READY ~= false then
+		p.ready = false -- that wish has been granted
+	end
 	if back then
 		p.level = back.level
 		p.completed = back.completed
@@ -855,15 +1102,28 @@ function RaceCore:_beginRound(now)
 		self.deadline = 0
 		return
 	end
-	-- People first: whoever sat out the last race, then join order. AI racers
-	-- take the workshops that are left.
+	-- People who are ready first: whoever sat out the last race, then the order in
+	-- which they said so. AI racers take the places that are left. People who are
+	-- not ready stay at headquarters (they can join this race later).
+	local order = {}
+	for index, p in ipairs(self:_readyPeople()) do
+		order[p] = index
+	end
+	if next(order) == nil then
+		-- nobody is ready after all: no race
+		self.phase = "Lobby"
+		self.deadline = 0
+		return
+	end
+	local lobby = self.config.LOBBY_READY ~= false
 	table.sort(everyone, function(a, b)
 		local aBot, bBot = a.bot == true, b.bot == true
 		if aBot ~= bBot then
 			return bBot
 		end
-		if a.satOut ~= b.satOut then
-			return a.satOut
+		local ao, bo = order[a] or math.huge, order[b] or math.huge
+		if ao ~= bo then
+			return ao < bo
 		end
 		return a.joinSeq < b.joinSeq
 	end)
@@ -884,17 +1144,22 @@ function RaceCore:_beginRound(now)
 	self:_resetWorld()
 	self.rivalGapSince = nil
 	local racers, people = 0, 0
-	for index, p in ipairs(everyone) do
+	for _, p in ipairs(everyone) do
 		self:_resetRoundStats(p)
-		if index <= self.config.MAX_RACERS then
+		if (p.bot or order[p]) and racers < self.config.MAX_RACERS then
 			racers = racers + 1
 			people = people + (p.bot and 0 or 1)
 			p.racing = true
-			p.slot = index
+			p.slot = racers
 			p.satOut = false
 			p.lastProgressAt = now
+			p.atStart = true
+			if lobby and not p.bot then
+				p.ready = false -- being in this race is what they were ready for
+			end
 		else
-			p.satOut = true
+			-- no place left: first in line. (Somebody who is not ready is not waiting for anything.)
+			p.satOut = p.bot or order[p] ~= nil
 		end
 	end
 	self.practice = racers == 1
@@ -1014,15 +1279,10 @@ function RaceCore:_catch(p, now, cause)
 		self:_notify(p.id, "Caught", { lives = p.lives, cause = cause })
 	end
 	if p.alive and p.slot then
-		if timedOut then
-			-- sit the time-out out at the workshop
-			local base = self.layout.bases[p.slot]
-			self:_teleport(p, base.home, now, { x = base.home.x * 2, z = base.home.z * 2 })
-		else
-			-- a gentle pop back to the edge of the village, ready to try again
-			local region = self.layout.regions[level]
-			self:_teleport(p, region.camp(p.slot), now, region.toWorld(0, 0, -30))
-		end
+		-- a gentle pop back to the edge of the village, at the way into the region:
+		-- ready to try again (a time-out is sat out there too)
+		local region = self.layout.regions[level]
+		self:_teleport(p, region.camp(p.slot), now, region.toWorld(0, 0, -30))
 	end
 end
 
@@ -1165,6 +1425,33 @@ function RaceCore:_rollToy(p, tier)
 	end
 	rarity = rarity or config.RARITY_ORDER[1]
 	local pool = self.toysByRarity[rarity]
+	local wanted = config.FIRST_TOY_POWERS
+	if wanted and #p.toys == 0 then
+		-- The first toy of a race has a button to press, for everybody alike: a toy
+		-- of the rarity that was rolled, or the nearest less rare one that has such a toy.
+		local from = 1
+		for index, name in ipairs(config.RARITY_ORDER) do
+			if name == rarity then
+				from = index
+			end
+		end
+		for index = from, 1, -1 do
+			local candidates = {}
+			for _, toy in ipairs(self.toysByRarity[config.RARITY_ORDER[index]] or {}) do
+				for _, give in ipairs(toy.gives) do
+					for _, power in ipairs(wanted) do
+						if give[1] == power and candidates[#candidates] ~= toy then
+							table.insert(candidates, toy)
+						end
+					end
+				end
+			end
+			if #candidates > 0 then
+				pool = candidates
+				break
+			end
+		end
+	end
 	local found = self.found[p.id] or {}
 	local fresh = {}
 	for _, toy in ipairs(pool) do
@@ -1211,26 +1498,36 @@ function RaceCore:_giveToy(p, toy)
 	return gains, heart or bonus
 end
 
-function RaceCore:requestOpen(id, slot, pos, now)
+-- "Open my present" (the OPEN PRESENT button). The only present a racer can
+-- open is the one the rules saw them take and carry over the safe line, and
+-- only while they are inside the safe zone.
+function RaceCore:requestOpen(id, pos, now)
 	local p = self.players[id]
 	local ok, why = self:_canAct(p)
 	if not ok then
 		return false, why
 	end
-	if p.slot ~= slot then
-		return false, "NotYourBase"
+	if not p.gift or p.gift.owner ~= id then
+		return false, "NoPresent"
 	end
-	if not p.gift or not p.secured or p.gift.owner ~= id then
-		return false, "NoSecuredPresent"
+	if not p.secured then
+		return false, "NotSafeYet"
 	end
-	local chest = self.layout.bases[slot].chest
-	if not pos or not sane(pos) or not (distance(pos.x, pos.z, chest.x, chest.z) <= self.config.INTERACT_RANGE) then
+	if not pos or not sane(pos) or not self:_arrive(p, pos) then
 		return false, "TooFar"
 	end
-	if not self:_arrive(p, pos) then
-		return false, "TooFar"
+	if not self.layout.inVillage(pos.x, pos.z, 0.5) then
+		return false, "NotInSafeZone"
 	end
+	self:_openPresent(p, now)
+	return true
+end
 
+-- The present a racer has brought to safety is opened: exactly one toy, and
+-- exactly one level up. (Only requestOpen and the kindness in _stepRacer for
+-- somebody who has not found the button call this.)
+function RaceCore:_openPresent(p, now, byItself)
+	local id = p.id
 	local gift = p.gift
 	local tier = gift.tier
 	self:_releaseGift(p)
@@ -1254,6 +1551,7 @@ function RaceCore:requestOpen(id, slot, pos, now)
 		self:_stat(p.id, "GoldOpened", 1)
 	end
 	self:_stat(p.id, "Toy:" .. toy.key, 1)
+	p.lastOpenAt = now
 	self:_notify(p.id, "ToyFound", {
 		toy = toy.key,
 		name = toy.name,
@@ -1265,6 +1563,8 @@ function RaceCore:requestOpen(id, slot, pos, now)
 		lives = p.lives,
 		level = finishedLevel,
 		finished = finished,
+		first = #p.toys == 1, -- the first toy of this race: the screen has them try its button
+		byItself = byItself == true,
 	})
 	if finished then
 		self:_finish(p, now)
@@ -1341,8 +1641,7 @@ end
 -- taken; they go back to where they were a moment ago (or home, if unknown).
 function RaceCore:_putBack(p, back, now)
 	if not back then
-		local base = p.slot and self.layout.bases[p.slot]
-		back = base and base.home or self:_lobbySpotFor(p)
+		back = p.slot and self.layout.regions[p.level].camp(p.slot) or self:_lobbySpotFor(p)
 	end
 	p.pushedBack = (p.pushedBack or 0) + 1
 	p.budget = 0
@@ -1452,8 +1751,16 @@ function RaceCore:_stepRacer(p, now, dt, pos)
 		p.ground = 1
 	end
 
+	p.safeNow = inVillage
 	if not carrying then
-		return -- nothing to lose: free to roam anywhere (on foot)
+		-- nothing to lose: free to roam anywhere (on foot)
+		local wait = config.AUTO_OPEN_SECONDS or 0
+		if p.gift and p.secured and inVillage and wait > 0 and now - (p.securedAt or now) >= wait then
+			-- a present that has been safe this long opens by itself (for somebody
+			-- who has not found the button)
+			self:_openPresent(p, now, true)
+		end
+		return
 	end
 
 	-- Carrying a present that is not safe yet.
@@ -1461,13 +1768,14 @@ function RaceCore:_stepRacer(p, now, dt, pos)
 	if inVillage then
 		-- Home safe!
 		p.secured = true
+		p.securedAt = now
 		p.inArena = false
 		p.decoy = nil
 		p.hidden = false
 		p.hideSpot = nil
 		self.deer[p.level].known[p.id] = nil
 		self:_stat(p.id, "Escapes", 1)
-		self:_notify(p.id, "Escaped", { level = p.level })
+		self:_notify(p.id, "Escaped", { level = p.level, tier = p.gift.tier, opensIn = config.AUTO_OPEN_SECONDS or 0 })
 		return
 	end
 
@@ -1981,19 +2289,17 @@ function RaceCore:step(now, dt, positions)
 
 	if self.phase == "Waiting" then
 		if count > 0 then
-			self:_startCountdown(now, self.config.COUNTDOWN_SECONDS)
+			self:_enterLobby(now)
 		end
 		return
 	end
 
-	if self.phase == "Countdown" then
+	if self.phase == "Lobby" or self.phase == "Countdown" then
 		if count == 0 then
 			self.phase = "Waiting"
 			self.deadline = 0
-		elseif now >= self.deadline then
-			self:_beginRound(now)
 		else
-			self:_syncRivals(now, true) -- they gather round the tree with everybody else
+			self:_stepLobby(now) -- the AI racers gather on the start line with everybody else
 		end
 		self:_trackIdle(positions, now)
 		return
@@ -2004,7 +2310,7 @@ function RaceCore:step(now, dt, positions)
 			self.phase = "Waiting"
 			self.deadline = 0
 		elseif now >= self.deadline then
-			self:_startCountdown(now, self.config.COUNTDOWN_SECONDS)
+			self:_enterLobby(now)
 		end
 		self:_trackIdle(positions, now)
 		return
@@ -2024,10 +2330,19 @@ function RaceCore:step(now, dt, positions)
 			self.phase = "Waiting"
 			self.deadline = 0
 			self:_resetWorld()
-		else
+		elseif self.config.LOBBY_READY == false then
 			self:_startCountdown(now, self.config.CHALLENGER_COUNTDOWN_SECONDS)
+		else
+			self:_enterLobby(now)
 		end
 		return
+	end
+	-- people who are not in the race but want to be
+	local waiting = 0
+	for _, p in pairs(self.players) do
+		if not p.racing and self:_wants(p) then
+			waiting = waiting + 1
+		end
 	end
 	local rivalsOn = self:rivalsOn()
 	if #racers == 1 and not self.practice and not rivalsOn then
@@ -2035,20 +2350,23 @@ function RaceCore:step(now, dt, positions)
 		self.practice = true
 		self:_notify(racers[1].id, "NowPractice", {})
 	end
-	if self.practice and count > #racers then
+	if self.practice and waiting > 0 then
 		-- somebody is waiting: stop practising and start a real race together
 		for _, p in ipairs(self:_sortedPlayers()) do
 			self:_notify(p.id, "Challenger", { seconds = self.config.CHALLENGER_COUNTDOWN_SECONDS })
+			if p.racing and not p.bot and self.config.LOBBY_READY ~= false then
+				p.ready = true -- whoever was practising is in the race that follows
+			end
 		end
 		self:_startCountdown(now, self.config.CHALLENGER_COUNTDOWN_SECONDS)
 		return
 	end
 
 	-- A workshop came free while somebody is waiting: they join the race now.
-	if count > people and people < self.config.MAX_RACERS and self.config.LATE_JOIN ~= false then
+	if waiting > 0 and people < self.config.MAX_RACERS and self.config.LATE_JOIN ~= false then
 		local joined = false
-		for _, p in ipairs(self:_sortedPlayers()) do
-			if not p.racing and not p.bot and people < self.config.MAX_RACERS then
+		for _, p in ipairs(self:_readyPeople()) do
+			if not p.racing and people < self.config.MAX_RACERS then
 				self:_joinRunningRace(p, now) -- (an AI racer makes way if every workshop is taken)
 				if p.racing then
 					people = people + 1
@@ -2063,7 +2381,7 @@ function RaceCore:step(now, dt, positions)
 	end
 
 	-- A workshop has been free for a while and nobody is waiting for it: an AI racer joins.
-	if rivalsOn and count == people and #racers < math.min(self.config.RIVAL_TARGET_RACERS or self.config.MAX_RACERS, self.config.MAX_RACERS) and self:_freeRival() then
+	if rivalsOn and waiting == 0 and #racers < math.min(self.config.RIVAL_TARGET_RACERS or self.config.MAX_RACERS, self.config.MAX_RACERS) and self:_freeRival() then
 		self.rivalGapSince = self.rivalGapSince or now
 		if now - self.rivalGapSince >= (self.config.RIVAL_REFILL_SECONDS or 20) then
 			self.rivalGapSince = nil
@@ -2111,7 +2429,7 @@ function RaceCore:step(now, dt, positions)
 			for _, p in ipairs(self:_sortedPlayers()) do
 				self:_notify(p.id, "IdleRestart", {})
 			end
-			self:_startCountdown(now, self.config.COUNTDOWN_SECONDS)
+			self:_enterLobby(now)
 			return
 		end
 		if not self.idleWarned and quiet >= idleLimit - (self.config.RACE_IDLE_WARNING_SECONDS or 30) then
@@ -2206,6 +2524,9 @@ function RaceCore:desiredSpeed(id, now)
 		return config.LOBBY_SPEED, false
 	end
 	if not (self.phase == "Racing" and p.racing) then
+		if p.held and self.phase == "Countdown" then
+			return 0, true -- on the start line for the last few seconds
+		end
 		return config.LOBBY_SPEED, false
 	end
 	if p.timeoutUntil > 0 then
@@ -2241,21 +2562,21 @@ function RaceCore:objective(id)
 	if not p then
 		return "None"
 	end
-	if self.phase == "Countdown" then
-		return "GetReady"
+	if self.phase == "Lobby" or self.phase == "Countdown" then
+		return self:_wants(p) and "GetReady" or "PressReady"
 	elseif self.phase == "Results" then
 		return "Results"
 	elseif self.phase ~= "Racing" then
 		return "None"
 	end
 	if not p.racing then
-		return "Spectate"
+		return self:_wants(p) and "Spectate" or "PressReady"
 	end
 	if p.timeoutUntil > 0 then
 		return "Timeout"
 	end
 	if p.gift and p.secured then
-		return "OpenPresent"
+		return p.safeNow and "OpenPresent" or "BackToSafe"
 	end
 	if p.gift then
 		return p.hidden and "Hiding" or "Run"

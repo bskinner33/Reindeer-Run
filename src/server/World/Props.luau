@@ -1350,6 +1350,57 @@ function Props.lane(parent, at, length, half)
 end
 
 -- ---------------------------------------------------------------------------
+-- A present bursting open.
+-- ---------------------------------------------------------------------------
+
+local BURST_COLORS = {
+	green = { Color3.fromRGB(120, 255, 160), WHITE },
+	red = { Color3.fromRGB(255, 120, 90), GOLD },
+	gold = { GOLD, WHITE },
+}
+
+-- A puff of sparkles and paper over a racer's head (`root` is the part they are
+-- built round), in the colours of the present. Everybody near sees it; nothing
+-- is left behind.
+function Props.openBurst(root, tier, lift)
+	local colors = BURST_COLORS[tier or "gold"] or BURST_COLORS.gold
+	local at = Instance.new("Attachment")
+	at.Name = "OpenBurst"
+	at.Position = Vector3.new(0, lift or 3.3, 0)
+	at.Parent = root
+	local sparkle = Instance.new("ParticleEmitter")
+	sparkle.Name = "Sparkle"
+	sparkle.Texture = "rbxasset://textures/particles/sparkles_main.dds"
+	sparkle.Rate = 0
+	sparkle.Lifetime = NumberRange.new(0.8, 1.5)
+	sparkle.Speed = NumberRange.new(9, 17)
+	sparkle.SpreadAngle = Vector2.new(180, 180)
+	sparkle.Acceleration = Vector3.new(0, -14, 0)
+	sparkle.Size = NumberSequence.new({ NumberSequenceKeypoint.new(0, 1.0), NumberSequenceKeypoint.new(1, 0) })
+	sparkle.LightEmission = 0.8
+	sparkle.Color = ColorSequence.new(colors[1], colors[2])
+	sparkle.Parent = at
+	local paper = Instance.new("ParticleEmitter")
+	paper.Name = "Paper"
+	paper.Rate = 0
+	paper.Lifetime = NumberRange.new(1.0, 1.8)
+	paper.Speed = NumberRange.new(6, 12)
+	paper.SpreadAngle = Vector2.new(60, 60)
+	paper.EmissionDirection = Enum.NormalId.Top
+	paper.Acceleration = Vector3.new(0, -22, 0)
+	paper.Rotation = NumberRange.new(0, 360)
+	paper.RotSpeed = NumberRange.new(-260, 260)
+	paper.Size = NumberSequence.new(0.35)
+	paper.Transparency = NumberSequence.new({ NumberSequenceKeypoint.new(0, 0), NumberSequenceKeypoint.new(0.8, 0), NumberSequenceKeypoint.new(1, 1) })
+	paper.Color = ColorSequence.new(colors[1])
+	paper.Parent = at
+	sparkle:Emit(46)
+	paper:Emit(18)
+	game:GetService("Debris"):AddItem(at, 3)
+	return at
+end
+
+-- ---------------------------------------------------------------------------
 -- Signs.
 -- ---------------------------------------------------------------------------
 

@@ -2,6 +2,9 @@
 	Reindeer Run - client-side world effects (all cosmetic).
 
 	  * animates every reindeer (DeerAnimator) and every AI racer's figure (RivalAnimator)
+	  * shows the magic toys at work on every racer: the shield bubble, the speed
+	    streaks (PowerFx)
+	  * keeps name tags from lying on top of each other (NameTags)
 	  * gentle snowfall around the camera
 	  * shows only the prompts that matter to you right now
 	  * a floating arrow over the thing you should go to next, and a sparkling
@@ -26,12 +29,15 @@ local remotes = ReplicatedStorage:WaitForChild("ReindeerRunRemotes")
 local Config = require(ReplicatedStorage:WaitForChild("ReindeerRun"):WaitForChild("Config"))
 local DeerAnimator = require(script.Parent:WaitForChild("DeerAnimator"))
 local RivalAnimator = require(script.Parent:WaitForChild("RivalAnimator"))
+local PowerFx = require(script.Parent:WaitForChild("PowerFx"))
+local NameTags = require(script.Parent:WaitForChild("NameTags"))
 local Sfx = require(script.Parent:WaitForChild("Sfx"))
 local Settings = require(script.Parent:WaitForChild("Settings"))
 local Lighting = game:GetService("Lighting")
 
 DeerAnimator.start()
 RivalAnimator.start()
+PowerFx.start(Config)
 
 -- Snow ------------------------------------------------------------------------------
 local snowPart = Instance.new("Part")
@@ -261,15 +267,12 @@ end
 local function refresh()
 	local phase = remotes:GetAttribute("Phase")
 	local racing = player:GetAttribute("RRRacing") == true and phase == "Racing"
-	local slot = player:GetAttribute("RRSlot") or 0
 	local level = player:GetAttribute("RRLevel") or 1
 	local objective = player:GetAttribute("RRObjective") or "None"
 	for _, prompt in ipairs(CollectionService:GetTagged("ReindeerRunPrompt")) do
 		local kind = prompt:GetAttribute("Kind")
 		local parent = prompt.Parent
-		if kind == "Chest" then
-			prompt.Enabled = racing and prompt:GetAttribute("OwnerSlot") == slot and objective == "OpenPresent"
-		elseif kind == "Gift" then
+		if kind == "Gift" then
 			local visible = parent and parent:IsA("BasePart") and parent.Transparency < 0.5
 			prompt.Enabled = racing and objective == "GrabPresent" and prompt:GetAttribute("Level") == level and visible == true
 		end
@@ -298,11 +301,13 @@ local function refresh()
 		setMarker(target, "THIS WAY!", 9, BLUE)
 	elseif racing and typeof(target) == "Vector3" and objective == "GrabPresent" then
 		setMarker(target, "GRAB!", 6, GOLD)
-	elseif racing and typeof(target) == "Vector3" and objective == "OpenPresent" then
-		setMarker(target, "OPEN HERE!", 7, GREEN)
+	elseif racing and typeof(target) == "Vector3" and objective == "BackToSafe" then
+		-- a present in my hands is safe, but I have wandered out again
+		setMarker(target, "BACK HERE!", 9, GREEN)
 	else
 		setMarker(nil)
 	end
+	PowerFx.refresh(Settings.get("Calm") == true)
 	-- snow swirling round a reindeer that has been slowed by a Snow Flurry
 	for model, rig in pairs(DeerAnimator.rigs) do
 		local slowed = model:GetAttribute("Slowed") == true
@@ -372,6 +377,8 @@ RunService.RenderStepped:Connect(function(dt)
 	DeerAnimator.step(dt, os.clock())
 	RivalAnimator.step(dt, os.clock())
 	local camera = workspace.CurrentCamera
+	PowerFx.step(dt, camera, Settings.get("Calm") == true)
+	NameTags.step(camera, player.Character)
 	if camera then
 		snowPart.CFrame = CFrame.new(camera.CFrame.Position + Vector3.new(0, 38, 0))
 	end

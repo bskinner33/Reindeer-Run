@@ -2,9 +2,11 @@
 	Reindeer Run - builds the whole world from code.
 
 	One round world: the Christmas village (the safe zone) round the big tree,
-	every racer's workshop on a ring inside it, and one wedge-shaped region per
-	reindeer all the way round. No gates: you walk out of the village straight
-	into a region.
+	every racer's workshop (a trophy room for their toys) on a ring inside it,
+	Santa's Race Headquarters - the start line, the countdown and the winners'
+	podium - in front of the way to the first reindeer, and one wedge-shaped
+	region per reindeer all the way round. No gates: you walk out of the village
+	straight into a region, across the glowing green safe line.
 
 	Positions come from shared/Layout so the scenery always matches what the
 	rule engine believes. Returns handles the server script needs (prompts,
@@ -109,6 +111,85 @@ local function facing(x, z, dx, dz)
 	return CFrame.lookAt(Vector3.new(x, 0, z), Vector3.new(x - dx, 0, z - dz))
 end
 
+-- Santa's Race Headquarters ---------------------------------------------------
+-- In front of the way to the first reindeer: an avenue from the big tree, the
+-- chequered start line with a numbered place for each racer, the START arch
+-- with the countdown clock over it, and the winners' podium beside the avenue.
+-- Nothing here is solid except the arch's two pillars and the podium steps.
+
+local function buildHeadquarters(village, config, layout)
+	local start = layout.start
+	local lineZ = start.z
+	local half = start.half + 3
+	local radius = layout.village.radius
+
+	-- the avenue: from the tree's plaza to the safe line
+	Build.block(village, "Avenue", CFrame.new(0, -0.1, (36 + radius) / 2), Vector3.new(half * 2 + 6, 0.5, radius - 36), rgb(206, 196, 214), Enum.Material.Cobblestone, { CustomPhysicalProperties = NORMAL_FRICTION, CastShadow = false })
+	for _, s in ipairs({ -1, 1 }) do
+		Build.block(village, "AvenueEdge", CFrame.new(s * (half + 3), 0.2, (40 + lineZ) / 2), Vector3.new(0.8, 0.3, lineZ - 40), RED, nil, DECOR)
+		for _, z in ipairs({ lineZ - 30, lineZ - 12 }) do
+			Props.lampPost(village, CFrame.new(s * (half + 5), 0, z))
+		end
+	end
+
+	-- the start line, chequered
+	Build.block(village, "StartLine", CFrame.new(0, 0.2, lineZ), Vector3.new(half * 2, 0.12, 3), WHITE, nil, DECOR)
+	local squares = 14
+	local side = half * 2 / squares
+	for i = 1, squares do
+		local x = -half + (i - 0.5) * side
+		Build.block(village, "StartSquare", CFrame.new(x, 0.22, lineZ + ((i % 2) * 2 - 1) * 0.75), Vector3.new(side, 0.12, 1.5), rgb(30, 34, 46), nil, DECOR)
+	end
+
+	-- one place each, in the racers' colours
+	for i, pad in ipairs(start.pads) do
+		local color = Build.fromTriple(config.BASE_COLORS[((i - 1) % #config.BASE_COLORS) + 1])
+		Build.cylinder(village, "StartPlace", CFrame.new(pad.x, 0.2, pad.z), 0.12, 4.8, color, Enum.Material.Neon, { CanCollide = false, CastShadow = false, Transparency = 0.25 })
+		local number = Build.block(village, "StartNumber", CFrame.new(pad.x, 0.24, pad.z) * CFrame.Angles(0, math.pi, 0), Vector3.new(3, 0.1, 3), WHITE, nil, { CanCollide = false, CastShadow = false, Transparency = 1, CanQuery = false })
+		Build.signFace(number, Enum.NormalId.Top, tostring(i), { color = WHITE, pixelsPerStud = 24 })
+	end
+
+	-- the START arch, and the big clock over it
+	Props.archway(village, CFrame.new(0, 0, lineZ), half * 2 + 3, RED, "SANTA'S RACE HQ", "START LINE")
+	local clockPart = Build.ghost(village, { Name = "RaceClock", Size = Vector3.new(1, 1, 1), CFrame = CFrame.new(0, 21.5, lineZ), Transparency = 1 })
+	local clock = Build.billboard(clockPart, "", { name = "Clock", height = 0, size = UDim2.fromScale(26, 8), color = GOLD, maxDistance = 240 })
+
+	-- the banner over the avenue, for somebody arriving from the tree
+	local bannerZ = 44
+	for _, s in ipairs({ -1, 1 }) do
+		for k = 0, 5 do
+			Build.cylinder(village, "BannerPost", CFrame.new(s * 11.5, 1.4 + k * 2.8, bannerZ), 2.8, 1.3, k % 2 == 0 and RED or WHITE, nil, SOFT)
+		end
+		local bulb = Build.ball(village, "Bulb", CFrame.new(s * 11.5, 18, bannerZ), 1.8, GOLD, Enum.Material.Neon, DECOR)
+		Build.light(bulb, GOLD, 20, 1)
+	end
+	local banner = Build.block(village, "HeadquartersBanner", CFrame.new(0, 14.2, bannerZ), Vector3.new(22, 4.6, 0.6), rgb(28, 40, 70), Enum.Material.Wood, SOFT)
+	Build.block(village, "BannerSnow", CFrame.new(0, 16.7, bannerZ), Vector3.new(22.4, 0.4, 1), SNOW, Enum.Material.Snow, DECOR)
+	for _, face in ipairs({ Enum.NormalId.Front, Enum.NormalId.Back }) do
+		Build.signFace(banner, face, '<font color="#FFD250">SANTA\'S RACE HEADQUARTERS</font>\nRaces start here', { pixelsPerStud = 30 })
+	end
+
+	-- the winners' podium: three steps side by side, facing the avenue
+	local podiums = layout.village.podiums
+	local looks = { { GOLD, Enum.Material.Metal }, { rgb(206, 214, 226), Enum.Material.Metal }, { rgb(205, 140, 90), Enum.Material.Metal } }
+	for place, spot in ipairs(podiums) do
+		local top = spot.y - layout.spawnHeight
+		local step = Build.block(village, "Podium", CFrame.new(spot.x, top / 2, spot.z), Vector3.new(6, top, 6.5), looks[place][1], looks[place][2])
+		Build.signFace(step, Enum.NormalId.Left, tostring(place), { color = rgb(30, 40, 70), pixelsPerStud = 20 })
+	end
+	local first = podiums[1]
+	local back = Build.block(village, "PodiumBoard", CFrame.new(first.x + 4.2, 6.4, first.z), Vector3.new(0.8, 12.8, 21), rgb(28, 40, 70), Enum.Material.Wood)
+	Build.block(village, "PodiumBoardSnow", CFrame.new(first.x + 4.2, 13, first.z), Vector3.new(1.3, 0.5, 21.4), SNOW, Enum.Material.Snow, DECOR)
+	local title = Build.block(village, "PodiumTitle", CFrame.new(first.x + 3.7, 10.6, first.z), Vector3.new(0.2, 3.6, 19), rgb(28, 40, 70), nil, DECOR)
+	Build.signFace(title, Enum.NormalId.Left, '<font color="#FFD250">★ WINNERS ★</font>', { pixelsPerStud = 30 })
+	for _, s in ipairs({ -1, 1 }) do
+		local bulb = Build.ball(village, "Bulb", CFrame.new(first.x + 4.2, 13.9, first.z + s * 10), 1.6, GOLD, Enum.Material.Neon, DECOR)
+		Build.light(bulb, GOLD, 18, 1)
+	end
+
+	return { clock = clock, clockText = "" }
+end
+
 -- Village ---------------------------------------------------------------------
 
 local function buildVillage(folder, config, layout)
@@ -135,7 +216,7 @@ local function buildVillage(folder, config, layout)
 	local segmentLength = 2 * math.pi * radius / segments + 0.3
 	for i = 1, segments do
 		local a = (i - 0.5) / segments * math.pi * 2
-		Build.block(village, "SafeRing", CFrame.Angles(0, a, 0) * CFrame.new(0, 0.16, -radius), Vector3.new(segmentLength, 0.14, 1.4), SAFE, Enum.Material.Neon, DECOR)
+		Build.block(village, "SafeRing", CFrame.Angles(0, a, 0) * CFrame.new(0, 0.16, -radius), Vector3.new(segmentLength, 0.14, 2.6), SAFE, Enum.Material.Neon, DECOR)
 	end
 	for i = 0, 5 do
 		local a = i / 6 * math.pi * 2
@@ -158,14 +239,7 @@ local function buildVillage(folder, config, layout)
 		Props.present(village, CFrame.new(math.sin(a) * 7.5, 0, math.cos(a) * 7.5) * CFrame.Angles(0, a * 2, 0), size, giftColors[(i % #giftColors) + 1], i % 2 == 0 and GOLD or WHITE, true)
 	end
 
-	-- winner's podium
-	local podium = layout.village.podium
-	local podiumBase = CFrame.new(podium.x, 0, podium.z)
-	Build.cylinder(village, "Podium", podiumBase * CFrame.new(0, 0.7, 0), 1.4, 13, WHITE)
-	Build.cylinder(village, "Podium", podiumBase * CFrame.new(0, 1.4, 0), 2.8, 10, RED)
-	Build.cylinder(village, "Podium", podiumBase * CFrame.new(0, 2.1, 0), 4.2, 7, GOLD, Enum.Material.Metal)
-	local podiumSign = Build.ghost(village, { Name = "PodiumSign", Size = Vector3.new(1, 1, 1), CFrame = podiumBase * CFrame.new(0, 2, 0), Transparency = 1 })
-	Build.billboard(podiumSign, "WINNER'S PODIUM", { height = 1.2, size = UDim2.fromScale(9, 1.3), color = GOLD, maxDistance = 70 })
+	local hq = buildHeadquarters(village, config, layout)
 
 	-- Santa's sleigh, between two workshops, with the friendly reindeer hitched to it
 	local sleighAt = CFrame.new(0, 0, -47) * CFrame.Angles(0, math.pi / 2, 0) -- its front (-X) points at the tree
@@ -218,7 +292,9 @@ local function buildVillage(folder, config, layout)
 	local n = #layout.bases
 	for i = 1, n do
 		local a = (i - 1) * (2 * math.pi / n)
-		Props.lampPost(village, CFrame.new(math.sin(a) * (ring - 9), 0, math.cos(a) * (ring - 9)))
+		if i > 1 then -- (the first would stand on the start line)
+			Props.lampPost(village, CFrame.new(math.sin(a) * (ring - 9), 0, math.cos(a) * (ring - 9)))
+		end
 		if i % 2 == 0 then
 			Props.snowman(village, CFrame.lookAt(Vector3.new(math.sin(a + 0.16) * (ring - 12), 0, math.cos(a + 0.16) * (ring - 12)), Vector3.new(0, 0, 0)), 2.3)
 		end
@@ -236,7 +312,7 @@ local function buildVillage(folder, config, layout)
 	spawn.Duration = 0
 	spawn.Parent = village
 
-	return { friends = friends }
+	return { friends = friends, hq = hq }
 end
 
 -- Borders between the regions, and the ends of the world ------------------------------
@@ -310,11 +386,11 @@ local function buildBase(folder, config, base)
 	end
 	Build.block(model, "Gable", frame * CFrame.new(0, 12.4, -10), Vector3.new(19, 3, 0.6), WOOD, Enum.Material.WoodPlanks, SOFT)
 	local signPart = Build.block(model, "SignBoard", frame * CFrame.new(0, 12.2, -1.6), Vector3.new(15, 2.6, 0.5), rgb(40, 34, 40), Enum.Material.Wood, SOFT)
-	local sign = Build.signFace(signPart, Enum.NormalId.Back, "Workshop " .. base.index, { color = pale })
+	local sign = Build.signFace(signPart, Enum.NormalId.Back, "Trophy Room " .. base.index, { color = pale })
 	local warm = Build.ghost(model, { Name = "HutLight", Size = Vector3.new(1, 1, 1), CFrame = frame * CFrame.new(0, 9, -6), Transparency = 1 })
 	Build.light(warm, rgb(255, 214, 160), 26, 1.5)
 	-- how to play, in four pictures, on the wall that faces the tree
-	Build.signFace(backWall, Enum.NormalId.Front, '<font color="#FFD250">HOW TO PLAY</font>\n🎁 GRAB a present\n🏃 RUN to the green ring\n🧰 OPEN it at your chest\n⭐ Beat all 7 reindeer!', { pixelsPerStud = 24 })
+	Build.signFace(backWall, Enum.NormalId.Front, '<font color="#FFD250">HOW TO PLAY</font>\n🎁 GRAB a present\n🏃 RUN over the green line\n✨ OPEN it: a magic toy!\n⭐ Beat all 7 reindeer!', { pixelsPerStud = 24 })
 
 	-- a tall flag in the owner's colour, so the workshop is easy to find
 	Build.cylinder(model, "FlagPole", frame * CFrame.new(-9.2, 10, -9.2), 20, 0.6, DARK_WOOD, Enum.Material.Wood, SOFT)
@@ -337,21 +413,14 @@ local function buildBase(folder, config, base)
 	toys.Name = "Toys"
 	toys.Parent = model
 
-	-- toy chest, on the outer side so it is on the way home
+	-- a toy chest by the door (decoration now: presents are opened wherever their
+	-- owner stands in the safe zone, and the toys they hold go on the shelves here)
 	local chestAt = frame * CFrame.new(5.5, 0.45, 6) * turn
 	local chest = Build.block(model, "ToyChest", chestAt * CFrame.new(0, 1.3, 0), Vector3.new(4.6, 2.2, 3), RED, Enum.Material.WoodPlanks)
 	Build.block(model, "ChestTrim", chestAt * CFrame.new(0, 2.3, 0), Vector3.new(4.8, 0.3, 3.2), GOLD, Enum.Material.Metal, SOFT)
 	Build.block(model, "ChestTrim", chestAt * CFrame.new(0, 1.3, -1.52), Vector3.new(0.7, 0.9, 0.2), GOLD, Enum.Material.Metal, SOFT)
 	Build.block(model, "ChestLid", chestAt * CFrame.new(0, 3.3, 1.9) * CFrame.Angles(math.rad(-70), 0, 0), Vector3.new(4.6, 0.5, 3), RED, Enum.Material.WoodPlanks, SOFT)
 	Build.block(model, "ChestBase", chestAt * CFrame.new(0, 0.2, 0), Vector3.new(5.4, 0.3, 3.8), DARK_WOOD, Enum.Material.Wood)
-	local chestPrompt = Build.prompt(chest, "Open present", "Toy Chest", config.PROMPT_DISTANCE)
-	chestPrompt:SetAttribute("OwnerSlot", base.index)
-	chestPrompt:SetAttribute("Kind", "Chest")
-	local chestLabel = Build.billboard(chest, "TOY CHEST", { height = 6.4, size = UDim2.fromScale(9, 2), maxDistance = 90 })
-	local secured = Props.present(model, chestAt * CFrame.new(0, 2.45, 0), 2.1, color, GOLD)
-	for _, p in ipairs(secured.parts) do
-		p.Transparency = 1
-	end
 	local sparkle = Instance.new("ParticleEmitter")
 	sparkle.Name = "OpenBurst"
 	sparkle.Texture = "rbxasset://textures/particles/sparkles_main.dds"
@@ -364,10 +433,7 @@ local function buildBase(folder, config, base)
 	sparkle.LightEmission = 0.8
 	sparkle.Color = ColorSequence.new(GOLD, WHITE)
 	sparkle.EmissionDirection = Enum.NormalId.Top
-	sparkle.Parent = secured.box
-
-	-- where the owner stands at the start: a doormat just outside
-	Build.cylinder(model, "HomeSpot", frame * CFrame.new(-3, 0.18, 12), 0.12, 5, color, Enum.Material.Neon, { CanCollide = false, Transparency = 0.4, CastShadow = false })
+	sparkle.Parent = chest
 
 	-- this racer's decoy (a jolly jack-in-the-box), kept out of sight until it is used
 	local decoy = Instance.new("Model")
@@ -393,11 +459,7 @@ local function buildBase(folder, config, base)
 		color = color,
 		sign = sign,
 		flagLabel = flagLabel,
-		chestPrompt = chestPrompt,
-		chestLabel = chestLabel,
 		chest = chest,
-		secured = secured,
-		securedVisible = false,
 		burst = sparkle,
 		slots = slots,
 		toys = toys,
@@ -445,6 +507,12 @@ local function buildRegion(folder, config, layout, index)
 	for i = 1, backdrop do
 		local x = -endHalf + (i - 0.5) * (endHalf * 2 / backdrop)
 		soften(Props.pine(model, frame * CFrame.new(x, 0, -depth - 9 - (i % 3) * 4), 5 + (i % 2), 19 + (i % 3) * 4, level.theme == "stage" or level.theme == "candy"))
+	end
+
+	-- the safe line, written on the ground for somebody running home
+	for _, x in ipairs({ -0.5, 0, 0.5 }) do
+		local word = Build.block(model, "SafeWord", frame * CFrame.new(x * region.halfWidth(0), 0.14, 7) * CFrame.Angles(0, math.pi, 0), Vector3.new(16, 0.1, 4), WHITE, nil, { CanCollide = false, CanQuery = false, CastShadow = false, Transparency = 1 })
+		Build.signFace(word, Enum.NormalId.Top, '<font color="#3CFF82">✔ SAFE ZONE</font>', { pixelsPerStud = 16 })
 	end
 
 	-- the way in: a festive arch just inside the village, and the name high above it
@@ -618,7 +686,7 @@ function WorldBuilder.build(config, layout)
 	setupLighting()
 	local village = buildVillage(folder, config, layout)
 	buildBorders(folder, config, layout)
-	local world = { folder = folder, bases = {}, regions = {}, friends = village.friends }
+	local world = { folder = folder, bases = {}, regions = {}, friends = village.friends, hq = village.hq }
 	for i, base in ipairs(layout.bases) do
 		world.bases[i] = buildBase(folder, config, base)
 	end

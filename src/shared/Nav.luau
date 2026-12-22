@@ -167,8 +167,12 @@ local STEPS = {
 	and the length of the way in studs; or nil when there is no way (or it
 	would take more than `limit` squares to find).
 	Start and goal are moved to the nearest free square if they are blocked.
+	`avoid` (optional) = { x, z, r, cost }: squares within r studs of that place
+	cost more to cross (up to `cost` squares' worth at its middle), so the way
+	bends round it when there is room. It is how somebody gives a reindeer a
+	wide berth; nothing is ever blocked by it.
 ]]
-function Nav.path(grid, layer, x1, z1, x2, z2, limit)
+function Nav.path(grid, layer, x1, z1, x2, z2, limit, avoid)
 	local cells = grid[layer]
 	local nx, nz = grid.nx, grid.nz
 	local sx, sz = Nav.nearestFree(grid, layer, x1, z1)
@@ -186,6 +190,12 @@ function Nav.path(grid, layer, x1, z1, x2, z2, limit)
 		local dx = math.abs((index - 1) % nx - goalX)
 		local dz = math.abs(math.floor((index - 1) / nx) - goalZ)
 		return (math.max(dx, dz) + (SQRT2 - 1) * math.min(dx, dz))
+	end
+	local avoidX, avoidZ, avoidR, avoidCost
+	if avoid and (avoid.r or 0) > 0 then
+		-- in squares
+		avoidX, avoidZ = (avoid.x - grid.minX) / grid.cell - 0.5, (avoid.z - grid.minZ) / grid.cell - 0.5
+		avoidR, avoidCost = avoid.r / grid.cell, avoid.cost or 4
 	end
 	local cost = { [start] = 0 }
 	local score = { [start] = estimate(start) }
@@ -215,6 +225,13 @@ function Nav.path(grid, layer, x1, z1, x2, z2, limit)
 						local fine = step[3] == 1 or (not cells[cz * nx + tx + 1] and not cells[tz * nx + cx + 1])
 						if fine then
 							local newCost = cost[current] + step[3]
+							if avoidR then
+								local ax, az = tx - avoidX, tz - avoidZ
+								local d = math.sqrt(ax * ax + az * az)
+								if d < avoidR then
+									newCost = newCost + avoidCost * (1 - d / avoidR) * step[3]
+								end
+							end
 							if not cost[nextIndex] or newCost < cost[nextIndex] then
 								cost[nextIndex] = newCost
 								score[nextIndex] = newCost + estimate(nextIndex)
@@ -242,18 +259,50 @@ function Nav.path(grid, layer, x1, z1, x2, z2, limit)
 		table.insert(points, { x = px, z = pz })
 	end
 	points[#points] = { x = gx, z = gz }
+	if avoidR then
+		-- the length walked, not what it cost
+		local length, px, pz = 0, sx, sz
+		for _, point in ipairs(points) do
+			length = length + math.sqrt((point.x - px) ^ 2 + (point.z - pz) ^ 2)
+			px, pz = point.x, point.z
+		end
+		return points, length
+	end
 	return points, cost[goal] * grid.cell
+end
+
+-- How near does the straight line from (x1, z1) to (x2, z2) pass to (cx, cz)?
+function Nav.segmentDistance(x1, z1, x2, z2, cx, cz)
+	local dx, dz = x2 - x1, z2 - z1
+	local lengthSq = dx * dx + dz * dz
+	local t = 0
+	if lengthSq > 1e-9 then
+		t = math.clamp(((cx - x1) * dx + (cz - z1) * dz) / lengthSq, 0, 1)
+	end
+	local px, pz = x1 + dx * t - cx, z1 + dz * t - cz
+	return math.sqrt(px * px + pz * pz)
 end
 
 -- Walks along a path as far as can be seen in a straight line from (x, z).
 -- Returns the index of the furthest point that can be walked to directly.
-function Nav.furthestVisible(grid, layer, x, z, points, fromIndex, lookAhead)
+-- With `avoid` ({ x, z, r }), a short cut is not taken if it passes nearer to
+-- that place than the walker and the point it cuts to both are.
+function Nav.furthestVisible(grid, layer, x, z, points, fromIndex, lookAhead, avoid)
 	local best = fromIndex
 	local last = math.min(#points, fromIndex + (lookAhead or 8))
 	for i = last, fromIndex + 1, -1 do
-		if Nav.clear(grid, layer, x, z, points[i].x, points[i].z) then
-			best = i
-			break
+		local point = points[i]
+		if Nav.clear(grid, layer, x, z, point.x, point.z) then
+			local fine = true
+			if avoid then
+				local near = Nav.segmentDistance(x, z, point.x, point.z, avoid.x, avoid.z)
+				local ends = math.min(math.sqrt((x - avoid.x) ^ 2 + (z - avoid.z) ^ 2), math.sqrt((point.x - avoid.x) ^ 2 + (point.z - avoid.z) ^ 2))
+				fine = near >= avoid.r or near >= ends - 0.5
+			end
+			if fine then
+				best = i
+				break
+			end
 		end
 	end
 	return best

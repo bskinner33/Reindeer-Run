@@ -313,7 +313,9 @@ local function buildRegion(config, layout, index, level, count)
 			local half = region.halfWidth(cz) - border
 			local fromTree = hypot(cx, R0 - cz)
 			nav.deer[i] = cz < -depth + deerPad + 1 or math.abs(cx) > half - deerPad or fromTree < R0 + config.DEER_SAFE_MARGIN
-			nav.player[i] = cz < -depth + playerPad + 1 or math.abs(cx) > half - playerPad
+			-- (the corner of the map that lies in the village is open ground: racers who
+			-- opened a present just inside the safe line walk across it to the next way in)
+			nav.player[i] = cz < -depth + playerPad + 1 or (math.abs(cx) > half - playerPad and fromTree >= R0 - 1)
 			nav.walker[i] = nav.player[i]
 		end
 	end
@@ -403,17 +405,74 @@ function Layout.build(config)
 	local R0 = config.VILLAGE_RADIUS
 
 	-- Village ------------------------------------------------------------
+	-- Santa's Race Headquarters: the start line lies across the way to the first
+	-- region (which is straight out along +z), with one place per racer just
+	-- behind it. Everybody at the line faces the region.
+	local lineZ = config.START_LINE_DISTANCE or 80
+	local spacing = config.START_PAD_SPACING or 6
+	layout.start = { z = lineZ, half = spacing * config.MAX_RACERS / 2, pads = {}, lookAt = { x = 0, z = R0 + 40 } }
+	for i = 1, config.MAX_RACERS do
+		layout.start.pads[i] = { x = (i - (config.MAX_RACERS + 1) / 2) * spacing, y = layout.spawnHeight + 0.2, z = lineZ - 3.5 }
+	end
+	-- the winners' podium, beside the avenue: first in the middle, second and third
+	-- either side of them as seen from the avenue
+	local podiumX, podiumZ = 35, lineZ - 16
 	layout.village = {
 		radius = R0,
 		tree = { x = 0, z = 0 },
-		podium = { x = 0, y = 4.2 + layout.spawnHeight, z = 21 },
+		podium = { x = podiumX, y = 4.2 + layout.spawnHeight, z = podiumZ },
+		podiums = {
+			{ x = podiumX, y = 4.2 + layout.spawnHeight, z = podiumZ },
+			{ x = podiumX, y = 2.8 + layout.spawnHeight, z = podiumZ - 6.5 },
+			{ x = podiumX, y = 1.4 + layout.spawnHeight, z = podiumZ + 6.5 },
+		},
+		podiumLookAt = { x = 0, z = podiumZ },
 	}
+	-- The podium's steps and the board behind them are solid. This is the ground
+	-- they stand on, with room for a racer to pass: routes go round it (below).
+	local podiumBox = { x0 = podiumX - 3 - 2.5, x1 = podiumX + 4.6 + 2.5, z0 = podiumZ - 10.5 - 2.5, z1 = podiumZ + 10.5 + 2.5 }
+	layout.village.podiumBox = podiumBox
+	local function onPodium(x, z)
+		return x > podiumBox.x0 and x < podiumBox.x1 and z > podiumBox.z0 and z < podiumBox.z1
+	end
+	-- Does the straight line from a to b pass over that ground? (Touching its edge does not count.)
+	local function crossesPodium(ax, az, bx, bz)
+		local t0, t1 = 0, 1
+		for _, slab in ipairs({ { ax, bx - ax, podiumBox.x0 + 0.25, podiumBox.x1 - 0.25 }, { az, bz - az, podiumBox.z0 + 0.25, podiumBox.z1 - 0.25 } }) do
+			local origin, delta, low, high = slab[1], slab[2], slab[3], slab[4]
+			if math.abs(delta) < 1e-9 then
+				if origin <= low or origin >= high then
+					return false
+				end
+			else
+				local ta, tb = (low - origin) / delta, (high - origin) / delta
+				if ta > tb then
+					ta, tb = tb, ta
+				end
+				t0, t1 = math.max(t0, ta), math.min(t1, tb)
+				if t0 >= t1 then
+					return false
+				end
+			end
+		end
+		return true
+	end
+	layout.crossesPodium = crossesPodium
 
-	-- Lobby standing spots: a ring around the tree so players never stack.
+	-- Where people stand who are not on the start line: in rows on the avenue
+	-- behind it, looking at it (ten places; with more than ten two may share).
 	function layout.lobbySpot(index)
 		local n = 10
-		local a = (((index - 1) % n) + 0.5) / n * math.pi * 2
-		return { x = math.sin(a) * 31, y = layout.spawnHeight + 0.2, z = math.cos(a) * 31 }
+		local i = (index - 1) % n
+		local x, z
+		if i < 5 then
+			x, z = (i - 2) * 7, lineZ - 14
+		elseif i < 9 then
+			x, z = (i - 6.5) * 7, lineZ - 20
+		else
+			x, z = 0, lineZ - 26
+		end
+		return { x = x, y = layout.spawnHeight + 0.2, z = z }
 	end
 
 	function layout.inVillage(x, z, margin)
@@ -481,7 +540,38 @@ function Layout.build(config)
 			end
 		end
 		table.insert(points, { x = toX, z = toZ })
-		return points
+
+		-- Round the winners' podium, by its outer end (the ring road's side: the
+		-- other end is close to a workshop). A racer standing on the podium, or
+		-- going to it, walks straight.
+		local clear = {}
+		local px, pz = fromX, fromZ
+		for _, point in ipairs(points) do
+			if crossesPodium(px, pz, point.x, point.z) and not onPodium(px, pz) and not onPodium(point.x, point.z) then
+				local west = { x = podiumBox.x0, z = podiumBox.z1 }
+				local east = { x = podiumBox.x1, z = podiumBox.z1 }
+				local best, bestLength = nil, math.huge
+				for _, way in ipairs({ { east }, { west }, { west, east }, { east, west } }) do
+					local free, length, cx, cz = true, 0, px, pz
+					for _, corner in ipairs(way) do
+						free = free and not crossesPodium(cx, cz, corner.x, corner.z)
+						length = length + hypot(corner.x - cx, corner.z - cz)
+						cx, cz = corner.x, corner.z
+					end
+					free = free and not crossesPodium(cx, cz, point.x, point.z)
+					length = length + hypot(point.x - cx, point.z - cz)
+					if free and length < bestLength then
+						best, bestLength = way, length
+					end
+				end
+				for _, corner in ipairs(best or {}) do
+					table.insert(clear, { x = corner.x, z = corner.z })
+				end
+			end
+			table.insert(clear, point)
+			px, pz = point.x, point.z
+		end
+		return clear
 	end
 
 	return layout
