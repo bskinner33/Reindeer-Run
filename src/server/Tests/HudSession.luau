@@ -11,6 +11,14 @@
 	  * our fixed panels do not overlap each other
 	  * our fixed panels do not overlap Roblox's chat window, jump button or thumbstick
 	  * no text is smaller than 11 pixels, and no text is cut off
+	  * the magic buttons: big enough for a thumb on a phone, the seconds of a
+	    resting button never on its key cap, and the four states (ready, working,
+	    resting, cannot be used now) each with a look of its own
+	  * the AUTO strip: every chip tall enough to read
+	  * the spark tokens: there exactly while a present is carried
+	  * the time-out dimming: over the whole screen, edge to edge
+	  * the results: nothing else of ours is on the screen with the card, and RACE
+	    AGAIN is on it
 
 	It does this for the real screen of the test window, and then again with
 	the HUD asked to lay itself out for a list of phone, tablet and PC screen
@@ -31,6 +39,8 @@ local check, info, waitFor, ask = Driver.check, Driver.info, Driver.waitFor, Dri
 local HudSession = {}
 
 local MIN_TEXT_PIXELS = 11
+local MIN_BUTTON_PIXELS = 48 -- a magic button on a touch screen: about 9 mm on a phone (see TESTING.md for the sum)
+local MIN_CHIP_PIXELS = 16 -- an AUTO chip: the smallest text (11) with room round it
 local TOP_BAR = 58 -- measured: Roblox's top bar on PC and in the Device Simulator
 
 -- landscape sizes as Roblox reports them (the game cannot be played in portrait)
@@ -49,7 +59,7 @@ local SCREENS = {
 }
 
 local FIXED = { "Banner", "Track", "Alert", "Stats", "Auto", "HelpButton", "BookButton", "Standings", "Objective", "OpenPresent", "WakeBar" }
-local ALWAYS_ON_SCREEN = { "Banner", "Track", "Alert", "Stats", "Auto", "HelpButton", "BookButton", "Standings", "Objective", "Modal", "ModalClose", "ToyReveal", "Toast", "OpenPresent", "WakeBar", "BigCount" }
+local ALWAYS_ON_SCREEN = { "Banner", "Track", "Alert", "Stats", "Auto", "HelpButton", "BookButton", "Standings", "Objective", "Modal", "ModalClose", "ToyReveal", "Toast", "OpenPresent", "WakeBar", "BigCount", "RaceAgain" }
 
 local function overlap(a, b)
 	return a.x < b.x + b.w - 0.5 and b.x < a.x + a.w - 0.5 and a.y < b.y + b.h - 0.5 and b.y < a.y + a.h - 0.5
@@ -134,11 +144,67 @@ local function analyse(layout, others)
 	-- buttons, the warning, the power buttons and the two big buttons
 	local toast = panels.Toast
 	if toast then
-		for _, name in ipairs({ "Standings", "HelpButton", "BookButton", "Alert", "Stats", "OpenPresent", "Lobby.ReadyButton" }) do
+		for _, name in ipairs({ "Standings", "HelpButton", "BookButton", "Alert", "Stats", "Auto", "Objective", "OpenPresent", "Lobby.ReadyButton" }) do
 			local r = panels[name]
 			if r and r.visible and overlap(toast, r) then
 				table.insert(problems, "a pop-up message would overlap " .. name)
 			end
+		end
+	end
+	-- the magic buttons, part by part
+	for name, b in pairs(layout.power or {}) do
+		if b.box and b.box.visible then
+			if math.min(b.box.w, b.box.h) < MIN_BUTTON_PIXELS - 0.01 then
+				table.insert(problems, string.format("the %s button is only %.0f x %.0f px", name, b.box.w, b.box.h))
+			end
+			-- the seconds of a resting button are never drawn where its key cap is
+			if b.key and b.key.visible and b.count and b.count.visible and overlap(b.key, b.count) then
+				table.insert(problems, string.format("the %s button's seconds are on its key cap", name))
+			end
+			if b.key and b.key.visible and b.whyBox and b.whyBox.visible and overlap(b.key, b.whyBox) then
+				table.insert(problems, string.format("the %s button's reason is on its key cap", name))
+			end
+			if b.state == "resting" and not (b.count and b.count.visible and b.bar and b.bar.visible and string.match(b.countText or "", "^%d+s$")) then
+				table.insert(problems, string.format("the resting %s button shows no bar with its seconds ('%s')", name, tostring(b.countText)))
+			end
+			if b.state == "unavailable" and not (b.whyBox and b.whyBox.visible and #(b.whyText or "") > 0) then
+				table.insert(problems, string.format("the %s button cannot be used and does not say why", name))
+			end
+			-- the "try it" bubble stays on the screen and clear of Roblox's own buttons
+			if b.coach and b.coach.visible then
+				local c = b.coach
+				if c.x < root.x - 1 or c.y < root.y - 1 or c.x + c.w > root.x + root.w + 1 or c.y + c.h > root.y + root.h + 1 then
+					table.insert(problems, "the try-it bubble is partly off the screen")
+				end
+				for otherName, r in pairs(others) do
+					if overlap(c, r) then
+						table.insert(problems, "the try-it bubble overlaps Roblox's " .. otherName)
+					end
+				end
+				if panels.Objective and panels.Objective.visible and overlap(c, panels.Objective) then
+					table.insert(problems, "the try-it bubble overlaps Objective")
+				end
+			end
+		end
+	end
+	-- the AUTO strip: every chip tall enough to read, its words whole
+	for name, chip in pairs(layout.auto or {}) do
+		if chip.h < MIN_CHIP_PIXELS - 0.01 or chip.textPx < MIN_TEXT_PIXELS - 0.01 or chip.fits == false then
+			table.insert(problems, string.format("AUTO strip: %s is %.1f px tall with %.1f px text%s", name, chip.h, chip.textPx, chip.fits == false and ", cut off" or ""))
+		end
+	end
+	-- the spark tokens are there exactly while a present is carried (and there is magic to spend them on)
+	if layout.sparks and layout.carrying ~= nil and panels.Stats and panels.Stats.visible then
+		if layout.sparks.visible ~= (layout.carrying == true) then
+			table.insert(problems, string.format("spark tokens %s while %s", layout.sparks.visible and "shown" or "hidden", layout.carrying and "carrying a present" or "not carrying"))
+		elseif layout.sparks.visible and #layout.sparks.tokens ~= layout.sparks.max then
+			table.insert(problems, string.format("%d spark tokens for %s sparks", #layout.sparks.tokens, tostring(layout.sparks.max)))
+		end
+	end
+	-- name tags in the world must not show through the panels at the top
+	for name, transparency in pairs(layout.backing or {}) do
+		if transparency > 0.01 then
+			table.insert(problems, name .. " has no solid backing")
 		end
 	end
 	if layout.smallestTextPx < MIN_TEXT_PIXELS - 0.01 then
@@ -185,16 +251,39 @@ function HudSession.main(args)
 		return nil
 	end
 
+	-- the fullest the results get: six racers, two of them AI racers with the longest names, this player the winner
+	local levelCount = #config.LEVELS
 	local fakeStandings = {}
 	for i = 1, 4 do
-		fakeStandings[i] = { place = i, name = (players[i] or player).DisplayName, completed = 7 - i, toys = 7 - i, catches = i }
+		local who = players[i] or player
+		fakeStandings[i] = { place = i, id = i == 1 and player.UserId or (who ~= player and who.UserId or -i), name = (i == 1 and player or who).DisplayName, completed = math.max(0, levelCount + 1 - i), toys = math.max(0, levelCount + 1 - i), catches = i - 1 }
 	end
+	fakeStandings[5] = { place = 5, id = "AI:Peppermint", name = "Peppermint (AI)", bot = true, completed = 1, toys = 1, catches = 4 }
+	fakeStandings[6] = { place = 6, id = "AI:Snowball", name = "Snowball (AI)", bot = true, completed = 0, toys = 0, catches = 6 }
 	local realStandings = remotes:GetAttribute("Standings")
 	local function showResults(reason)
 		remotes:SetAttribute("Standings", HttpService:JSONEncode(fakeStandings))
 		remotes:SetAttribute("WinnerName", player.DisplayName)
+		remotes:SetAttribute("WinnerId", reason == "Won" and player.UserId or 0)
 		remotes:SetAttribute("EndReason", reason)
+		Driver.notifyEvent:FireClient(player, "RaceOver", { reason = reason, seconds = 431, standings = fakeStandings })
+		task.wait(0.1)
 		ask(player, "panel", { name = "results" })
+	end
+	-- with the results card up, nothing else of ours may be on the screen with it
+	local function resultsAlone(layout, problems)
+		for _, name in ipairs({ "Stats", "Auto", "Objective", "OpenPresent", "Toast", "ToyReveal" }) do
+			local r = layout.panels[name]
+			if r and r.visible then
+				table.insert(problems, name .. " is on the screen with the results card")
+			end
+		end
+		local again, card = layout.panels.RaceAgain, layout.panels.Modal
+		if not (again and again.visible and card and again.x >= card.x and again.y >= card.y and again.x + again.w <= card.x + card.w and again.y + again.h <= card.y + card.h) then
+			table.insert(problems, "RACE AGAIN is not on the results card")
+		elseif again.w < card.w * 0.5 then
+			table.insert(problems, "RACE AGAIN is not the big button of the card")
+		end
 	end
 	-- (the server sends these values only when they change, so a value set here stays until it is put back)
 	local wasSafe = nil
@@ -250,6 +339,7 @@ function HudSession.main(args)
 		task.wait(0.05)
 		player:SetAttribute("RRInArena", was)
 	end
+	local dimSeen = nil -- the time-out dimming as last measured
 	local raceStates = {
 		{ "racing", function() end, nil, "Stats" },
 		{ "chat open", function()
@@ -268,6 +358,60 @@ function HudSession.main(args)
 		end, function()
 			player:SetAttribute("RRDanger", "")
 			p.cooldowns = {}
+		end, "Alert", function(layout, problems)
+			for name, b in pairs(layout.power or {}) do
+				if b.state ~= "resting" then
+					table.insert(problems, name .. " is " .. tostring(b.state) .. ", not resting")
+				end
+			end
+		end },
+		{ "chased: the warning names the reindeer", function()
+			pretendPresent("Carrying", false)
+			player:SetAttribute("RRDanger", "chase")
+		end, function()
+			player:SetAttribute("RRDanger", "")
+			noPresent()
+		end, "Alert" },
+		-- one button in each of the four states at the same moment: Zoom working, Dash
+		-- resting, Decoy ready (a present is in hand), Lullaby not usable (nothing is chasing)
+		{ "the four looks of a magic button, with the spark tokens", function()
+			pretendPresent("Carrying", false)
+			p.cooldowns = { Dash = workspace:GetServerTimeNow() + 30 }
+			Driver.notifyEvent:FireClient(player, "PowerUsed", { power = "Zoom", seconds = 3, cooldown = 18 })
+		end, function()
+			p.cooldowns = {}
+			noPresent()
+			task.wait(3) -- (until the pretended Zoom is over)
+		end, "Stats", function(layout, problems)
+			local seen, looks = {}, {}
+			for name, b in pairs(layout.power or {}) do
+				seen[b.state or "?"] = name
+				-- what tells one state from another at a glance: the fill, the rim, the dimming, and which words are on it
+				looks[b.state or "?"] = string.format("%s/%s/%s/%s/%s", tostring(b.color), tostring(b.rim), tostring(b.shade), tostring(b.status and b.status.visible and b.word or ""), b.state == "resting" and "bar" or (b.whyBox and b.whyBox.visible and "why" or ""))
+			end
+			local wanted = { "ready", "active", "resting", "unavailable" }
+			for _, state in ipairs(wanted) do
+				if not seen[state] then
+					table.insert(problems, "no button was " .. state)
+				end
+			end
+			for i = 1, #wanted do
+				for j = i + 1, #wanted do
+					if looks[wanted[i]] ~= nil and looks[wanted[i]] == looks[wanted[j]] then
+						table.insert(problems, wanted[i] .. " and " .. wanted[j] .. " look the same")
+					end
+				end
+			end
+			local ready, active = layout.power[seen.ready or ""], layout.power[seen.active or ""]
+			if ready and ready.word ~= "READY" then
+				table.insert(problems, "the ready button does not say READY")
+			end
+			if active and active.word ~= "ON!" then
+				table.insert(problems, "the working button does not say ON!")
+			end
+			if not (layout.sparks and layout.sparks.visible and #layout.sparks.tokens >= 2) then
+				table.insert(problems, "no spark tokens while carrying")
+			end
 		end },
 		{ "carrying a present while the reindeer wakes", function()
 			pretendPresent("Carrying", false)
@@ -276,6 +420,10 @@ function HudSession.main(args)
 		end, noPresent, "WakeBar" },
 		{ "present safe: the OPEN PRESENT button", function()
 			pretendPresent("Secured", true)
+		end, noPresent, "OpenPresent" },
+		{ "present safe, and a long message", function()
+			pretendPresent("Secured", true)
+			Driver.notifyEvent:FireClient(player, "IdleWarning", { seconds = 30 })
 		end, noPresent, "OpenPresent" },
 		{ "present safe, but back outside the green line", function()
 			pretendPresent("Secured", false)
@@ -295,11 +443,34 @@ function HudSession.main(args)
 		{ "toy reveal with the longest explanation", function()
 			Driver.notifyEvent:FireClient(player, "ToyFound", { toy = "Mittens", name = "Lucky Mittens", rarity = "Epic", tier = "red", isNew = false, gains = { { power = "Shield", level = 1, was = 0 } }, heart = false, lives = 3, level = 1, finished = false })
 		end, putCardAway, "ToyReveal" },
+		-- a message that arrives while a toy card is up waits for the card to go
+		{ "toy reveal, and a long message", function()
+			Driver.notifyEvent:FireClient(player, "ToyFound", { toy = "Train", name = "Wind-up Train", rarity = "Common", tier = "green", isNew = false, gains = { { power = "Zoom", level = 3, was = 2 } }, heart = false, lives = 3, level = math.max(1, levelCount - 1), finished = false })
+			task.wait(0.2)
+			Driver.notifyEvent:FireClient(player, "IdleWarning", { seconds = 30 })
+		end, putCardAway, "ToyReveal", function(layout, problems)
+			if layout.panels.Toast and layout.panels.Toast.visible then
+				table.insert(problems, "a message is drawn over the toy card")
+			end
+		end },
+		{ "after the toy card: the next reindeer is announced, and the message that waited", function() end, nil, "Banner" },
 		{ "time-out", function()
 			player:SetAttribute("RRTimeoutUntil", workspace:GetServerTimeNow() + 30)
 		end, function()
 			player:SetAttribute("RRTimeoutUntil", 0)
-		end, "Timeout" },
+		end, "Timeout", function(layout, problems)
+			-- the dimming covers the whole screen, edge to edge (also under Roblox's top bar and in a phone's notches)
+			local dim, screen = layout.dim, layout.viewport
+			if not (dim and dim.enabled) then
+				table.insert(problems, "the time-out does not dim the screen")
+			elseif dim.x > 0.5 or dim.y > 0.5 or dim.w < screen.x - 0.5 or dim.h < screen.y - 0.5 or dim.x + dim.w < layout.root.x + layout.root.w - 0.5 or dim.y + dim.h < layout.root.y + layout.root.h - 0.5 then
+				-- (measured from the corner of the part of the screen a game may normally draw on:
+				-- it must start at or before that corner, be at least as big as the whole
+				-- screen, and reach past the far corner of the display's own area)
+				table.insert(problems, string.format("the time-out dimming is %.0f x %.0f from %.0f,%.0f on a %.0f x %.0f screen", dim.w, dim.h, dim.x, dim.y, screen.x, screen.y))
+			end
+			dimSeen = string.format("%.0f x %.0f from %.0f,%.0f on a %.0f x %.0f screen (%s)", dim and dim.w or 0, dim and dim.h or 0, dim and dim.x or 0, dim and dim.y or 0, screen.x, screen.y, tostring(dim and dim.insets))
+		end },
 		{ "Help", function()
 			ask(player, "panel", { name = "help" })
 		end, nil, "Modal" },
@@ -319,27 +490,32 @@ function HudSession.main(args)
 		end, "Modal" },
 		{ "results", function()
 			showResults("Won")
-		end, nil, "Modal" },
+		end, nil, "Modal", resultsAlone },
 		{ "results when time ran out", function()
 			showResults("TimeUp")
 		end, function()
 			ask(player, "panel", { name = "close" })
 			remotes:SetAttribute("Standings", realStandings)
 			remotes:SetAttribute("WinnerName", "")
+			remotes:SetAttribute("WinnerId", 0)
 			remotes:SetAttribute("EndReason", "")
-		end, "Modal" },
+		end, "Modal", resultsAlone },
 	}
 
 	-- One look at the screen as it is: adds what is wrong to `problems`.
-	local function look(stateName, expect, others, problems)
+	local function look(stateName, expect, others, problems, also)
 		local layout = layoutNow()
 		if not layout then
 			table.insert(problems, stateName .. ": the client did not report its layout")
 			return nil
 		end
+		layout.carrying = player:GetAttribute("RRCarry") == "Carrying"
 		local found = analyse(layout, others or robloxMeasured(layout))
 		if expect and not (layout.panels[expect] and layout.panels[expect].visible) then
 			table.insert(found, expect .. " was not on the screen")
+		end
+		if also then
+			also(layout, found) -- what this state in particular must show
 		end
 		for _, problem in ipairs(found) do
 			local line = stateName .. ": " .. problem
@@ -352,10 +528,11 @@ function HudSession.main(args)
 
 	local function walk(label, states, others, holdSeconds)
 		local problems, seen, smallest, facts = {}, 0, math.huge, nil
+		local sizes = { button = math.huge, icon = math.huge, chip = math.huge }
 		for _, state in ipairs(states) do
 			state[2]()
 			task.wait(0.45)
-			local layout = look(state[1], state[4], others, problems)
+			local layout = look(state[1], state[4], others, problems, state[5])
 			if holdSeconds then
 				task.wait(holdSeconds) -- long enough for --shots to photograph this state
 			end
@@ -363,6 +540,15 @@ function HudSession.main(args)
 				seen = seen + 1
 				facts = facts or layout
 				smallest = math.min(smallest, layout.smallestTextPx)
+				for name, b in pairs(layout.power or {}) do
+					if b.box and b.box.visible then
+						sizes.button = math.min(sizes.button, b.box.w, b.box.h)
+						sizes.icon = math.min(sizes.icon, b.iconPx or math.huge)
+					end
+				end
+				for _, chip in pairs(layout.auto or {}) do
+					sizes.chip = math.min(sizes.chip, chip.h)
+				end
 			end
 			if state[3] then
 				state[3]()
@@ -370,6 +556,9 @@ function HudSession.main(args)
 		end
 		ask(player, "panel", { name = "close" })
 		check(string.format("%s: in all %d screen states nothing of ours overlaps or is off screen, and text is readable (smallest %.1f px)", label, seen, smallest), #problems == 0 and seen == #states, table.concat(problems, "; "))
+		if sizes.button < math.huge then
+			info(string.format("%s: the smallest magic button is %.0f px across (its picture %.0f px), the lowest AUTO chip %.0f px", label, sizes.button, sizes.icon, sizes.chip))
+		end
 		return facts
 	end
 
@@ -503,6 +692,7 @@ function HudSession.main(args)
 		end
 	end
 	walk(realLabel, raceStates, nil, args.stateSeconds)
+	info("time-out dimming on the real screen: " .. tostring(dimSeen))
 	if not args.realOnly then
 		for _, screen in ipairs(SCREENS) do
 			ask(player, "screen", { w = screen[2], h = screen[3], top = TOP_BAR })

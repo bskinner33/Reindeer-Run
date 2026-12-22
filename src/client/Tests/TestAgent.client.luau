@@ -51,7 +51,10 @@ RunService.Heartbeat:Connect(function()
 	local root = character and character:FindFirstChild("HumanoidRootPart")
 	if root then
 		local now = os.clock()
-		table.insert(motion, { now, root.Position.X, root.Position.Z })
+		-- rc4 screen: [4] the speed the physics engine has the character at, [5] the walk speed set for it
+		local velocity = root.AssemblyLinearVelocity
+		local humanoid = character:FindFirstChildOfClass("Humanoid")
+		table.insert(motion, { now, root.Position.X, root.Position.Z, math.sqrt(velocity.X * velocity.X + velocity.Z * velocity.Z), humanoid and humanoid.WalkSpeed or 0 })
 		while motion[1][1] < now - 12 do
 			table.remove(motion, 1)
 		end
@@ -319,7 +322,82 @@ local function snapshot()
 			end
 		end
 	end
+	-- rc4 screen: a look round the screen that failed (the game catches these and carries on) counts as a script error
+	for _, holder in ipairs({ gui, workspace:FindFirstChild("ReindeerRunMarkerSpot") }) do
+		local failure = holder:GetAttribute("RefreshError")
+		if failure and not table.find(errors, "refresh: " .. string.sub(failure, 1, 180)) and #errors < 10 then
+			table.insert(errors, "refresh: " .. string.sub(failure, 1, 180))
+		end
+	end
+	-- rc4 screen: the magic buttons' reasons, the spark tokens, the level-to-level banner,
+	-- the trail and the light at the way in, the chase warning, the results card
+	local screen = {}
+	do
+		local why, uses = {}, {}
+		if powerRow then
+			for _, item in ipairs(powerRow:GetChildren()) do
+				if item:IsA("TextButton") then
+					why[string.sub(item.Name, 7)] = item:GetAttribute("Why")
+					uses[string.sub(item.Name, 7)] = item:GetAttribute("Uses") or 0
+				end
+			end
+		end
+		screen.powerWhy, screen.powerUses = why, uses
+		local sparks = stats and stats:FindFirstChild("Sparks")
+		screen.sparks = sparks and { shown = sparks.Visible and stats.Visible, left = sparks:GetAttribute("Left"), max = sparks:GetAttribute("Max") } or nil
+		screen.bannerSub = gui and labelText(gui, { "Root", "Banner", "Sub" })
+		screen.transition = gui and gui:GetAttribute("Transition") or ""
+		screen.transitionDone = gui and gui:GetAttribute("TransitionDone") or ""
+		screen.transitionNext = gui and gui:GetAttribute("TransitionNext") or ""
+		local alertLabel = root and root:FindFirstChild("Alert")
+		local pointer = alertLabel and alertLabel:FindFirstChild("Pointer")
+		local far = alertLabel and alertLabel:FindFirstChild("Far")
+		screen.chase = alertLabel and alertLabel.Visible and { text = alertLabel.Text, pointer = pointer ~= nil and pointer.Visible, far = far and far.Visible and far.Text or nil } or nil
+		local markerSpot = workspace:FindFirstChild("ReindeerRunMarkerSpot")
+		local light = workspace:FindFirstChild("ReindeerRunWayLight")
+		local me = player.Character and player.Character:FindFirstChild("HumanoidRootPart")
+		local goal = markerSpot and markerSpot:GetAttribute("Goal")
+		local arrowLabel = root and root:FindFirstChild("Objective") and root.Objective:FindFirstChild("Arrow")
+		screen.guide = {
+			way = markerSpot and markerSpot:GetAttribute("Way") or "",
+			path = player:GetAttribute("RRPath") or "",
+			goalX = goal and goal.X, goalZ = goal and goal.Z,
+			retargetAt = markerSpot and markerSpot:GetAttribute("RetargetAt"),
+			lightX = light and light.Position.X, lightZ = light and light.Position.Z,
+			lightHeight = light and light.Size.X,
+			x = me and me.Position.X, z = me and me.Position.Z,
+			arrow = arrowLabel and arrowLabel.Visible and arrowLabel.Rotation or nil,
+			serverNow = workspace:GetServerTimeNow(),
+		}
+		local objectiveBar = root and root:FindFirstChild("Objective")
+		screen.objectiveVisible = objectiveBar ~= nil and objectiveBar.Visible
+		screen.autoVisible = autoStrip ~= nil and autoStrip.Visible
+		screen.trackVisible = root and root:FindFirstChild("Track") and root.Track.Visible or false
+		if card and modal.Visible and card:GetAttribute("Rows") ~= nil then
+			local again = card:FindFirstChild("RaceAgain")
+			local did = {}
+			local mine = card:FindFirstChild("Mine")
+			for _, item in ipairs(mine and mine:GetChildren() or {}) do
+				if item:IsA("TextLabel") and string.sub(item.Name, 1, 3) == "Did" then
+					table.insert(did, item.Text)
+				end
+			end
+			screen.results = {
+				rows = card:GetAttribute("Rows"), time = card:GetAttribute("Time"), seconds = card:GetAttribute("Seconds"),
+				reindeer = card:GetAttribute("Reindeer"), toys = card:GetAttribute("Toys"), hearts = card:GetAttribute("Hearts"),
+				iWon = card:GetAttribute("IWon"), said = labelText(card, { "Said" }), did = did,
+				timeShown = mine and labelText(mine, { "Time" }), reindeerShown = mine and labelText(mine, { "Reindeer" }),
+				toysShown = mine and labelText(mine, { "Toys" }), heartsShown = mine and labelText(mine, { "Hearts" }),
+				again = again ~= nil, againLabel = again and labelText(again, { "Label" }), nextText = labelText(card, { "Next" }),
+			}
+		end
+		local confettiLayer = root and root:FindFirstChild("Confetti")
+		screen.confettiWaves = confettiLayer and confettiLayer:GetAttribute("Waves") or 0
+		screen.fireworks = workspace:GetAttribute("ReindeerRunFireworks") or 0
+		screen.dashes = PowerFx.dashes
+	end
 	return {
+		screen = screen, -- rc4 screen
 		deerSeen = deerSeen,
 		decoySeen = decoySeen,
 		powersAttr = player:GetAttribute("RRPowers"),
@@ -508,6 +586,80 @@ local function layout()
 				r.visible = onScreen(item, gui)
 				out.panels[item.Name] = r
 			end
+		end
+	end
+	-- rc4 screen: the magic buttons part by part, the AUTO strip, the spark tokens, the
+	-- time-out dimming, and a few more things that must be on the screen and clear of others
+	do
+		local function hex(color)
+			return string.format("%02X%02X%02X", math.floor(color.R * 255 + 0.5), math.floor(color.G * 255 + 0.5), math.floor(color.B * 255 + 0.5))
+		end
+		local function part(item)
+			if not item then
+				return nil
+			end
+			local r = rect(item)
+			r.visible = onScreen(item, gui)
+			return r
+		end
+		out.power = {}
+		for _, item in ipairs(powers and powers:GetChildren() or {}) do
+			if item:IsA("TextButton") then
+				local resting = item:FindFirstChild("Resting")
+				local status = item:FindFirstChild("Status")
+				local why = item:FindFirstChild("Why")
+				local rim = item:FindFirstChildOfClass("UIStroke")
+				out.power[string.sub(item.Name, 7)] = {
+					state = item:GetAttribute("State"), why = item:GetAttribute("Why"),
+					box = part(item), key = part(item:FindFirstChild("Key")), icon = part(item:FindFirstChild("Icon")),
+					caption = part(item:FindFirstChild("Caption")), count = part(resting and resting:FindFirstChild("Count")),
+					bar = part(resting and resting:FindFirstChild("Bar")), status = part(status), whyBox = part(why),
+					word = status and status:FindFirstChild("Word") and status.Word.Text or "", whyText = why and why.Text or "",
+					countText = resting and resting:FindFirstChild("Count") and resting.Count.Text or "",
+					iconPx = item:FindFirstChild("Icon") and item.Icon.TextSize * scale or 0,
+					color = hex(item.BackgroundColor3), rim = rim and rim.Thickness or 0, rimColor = rim and hex(rim.Color) or "",
+					shade = item:FindFirstChild("Shade") ~= nil and item.Shade.Visible, coach = part(item:FindFirstChild("Coach")),
+				}
+			end
+		end
+		out.auto = {}
+		local strip = root:FindFirstChild("Auto")
+		for _, item in ipairs(strip and strip:GetChildren() or {}) do
+			if item:IsA("GuiObject") and item.Visible and strip.Visible then
+				local r = rect(item)
+				r.textPx = (item:IsA("TextButton") or item:IsA("TextLabel")) and item.TextSize * scale or 0
+				r.fits = (item:IsA("TextButton") or item:IsA("TextLabel")) and item.TextFits
+				out.auto[item.Name] = r
+			end
+		end
+		local sparks = root:FindFirstChild("Stats") and root.Stats:FindFirstChild("Sparks")
+		if sparks then
+			out.sparks = { visible = onScreen(sparks, gui), left = sparks:GetAttribute("Left"), max = sparks:GetAttribute("Max"), tokens = {} }
+			for _, item in ipairs(sparks:GetChildren()) do
+				if string.sub(item.Name, 1, 5) == "Spark" then
+					local r = rect(item)
+					r.bright = item.BackgroundTransparency < 0.1
+					table.insert(out.sparks.tokens, r)
+				end
+			end
+		end
+		local dimGui = player.PlayerGui:FindFirstChild("ReindeerRunDim")
+		local shade = dimGui and dimGui:FindFirstChild("Shade")
+		if shade then
+			out.dim = rect(shade)
+			out.dim.enabled = dimGui.Enabled
+			out.dim.ignoreInset = dimGui.IgnoreGuiInset
+			out.dim.insets = tostring(dimGui.ScreenInsets)
+		end
+		for _, name in ipairs({ "ToastBack" }) do
+			out.panels[name] = part(root:FindFirstChild(name))
+		end
+		local again = root:FindFirstChild("RaceAgain", true)
+		out.panels.RaceAgain = part(again)
+		out.backing = {}
+		for _, name in ipairs({ "Banner", "Track", "Standings" }) do
+			local item = root:FindFirstChild(name)
+			out.backing[name] = item and item.BackgroundTransparency or 1
 		end
 	end
 	local modal = root:FindFirstChild("Modal")
@@ -769,6 +921,9 @@ remote.OnClientEvent:Connect(function(command, data)
 			state = button and button:GetAttribute("State"),
 			caption = caption and caption.Text,
 			count = count and count.Text, -- the seconds left, as the resting button shows them
+			why = button and button:GetAttribute("Why"), -- rc4 screen: why it cannot be used, and the words on the button
+			whyText = button and button:FindFirstChild("Why") and button.Why.Visible and button.Why.Text or nil,
+			uses = button and button:GetAttribute("Uses"),
 			toast = toastLabel and toastLabel.TextTransparency < 0.5 and toastLabel.Text or nil, -- the short message on the screen just then
 		})
 	elseif command == "press" then
@@ -807,6 +962,7 @@ remote.OnClientEvent:Connect(function(command, data)
 		local from = os.clock() - (data.seconds or 2)
 		local above = data.above or math.huge
 		local covered, fastFor, stalled, peak, steps = 0, 0, 0, 0, 0
+		local fastCovered, peakVelocity, walkSpeedMax, peakFrame = 0, 0, 0, 0 -- rc4 screen
 		local first, last = nil, nil
 		local j = 1
 		for i = 2, #motion do
@@ -816,6 +972,13 @@ remote.OnClientEvent:Connect(function(command, data)
 				last = b[1]
 				steps = steps + 1
 				covered = covered + math.sqrt((b[2] - a[2]) ^ 2 + (b[3] - a[3]) ^ 2)
+				-- rc4 screen: the fastest the physics engine had the character, the highest walk
+				-- speed it was given, and the fastest single step (one frame: a noisy reading)
+				peakVelocity = math.max(peakVelocity, b[4] or 0)
+				walkSpeedMax = math.max(walkSpeedMax, b[5] or 0)
+				if b[1] - a[1] > 0.004 then
+					peakFrame = math.max(peakFrame, math.sqrt((b[2] - a[2]) ^ 2 + (b[3] - a[3]) ^ 2) / (b[1] - a[1]))
+				end
 				while motion[j + 1][1] <= b[1] - 0.1 do
 					j = j + 1
 				end
@@ -825,6 +988,7 @@ remote.OnClientEvent:Connect(function(command, data)
 					peak = math.max(peak, v)
 					if v > above then
 						fastFor = fastFor + (b[1] - a[1])
+						fastCovered = fastCovered + math.sqrt((b[2] - a[2]) ^ 2 + (b[3] - a[3]) ^ 2) -- rc4 screen
 					end
 					if v < 2 then
 						stalled = stalled + (b[1] - a[1])
@@ -833,7 +997,7 @@ remote.OnClientEvent:Connect(function(command, data)
 			end
 		end
 		local span = first and (last - first) or 0
-		remote:FireServer("motion", { id = data.id, seconds = span, covered = covered, mean = span > 0 and covered / span or 0, peak = peak, fast = fastFor, stalled = stalled, steps = steps })
+		remote:FireServer("motion", { id = data.id, seconds = span, covered = covered, mean = span > 0 and covered / span or 0, peak = peak, fast = fastFor, stalled = stalled, steps = steps, fastCovered = fastCovered, peakVelocity = peakVelocity, walkSpeedMax = walkSpeedMax, peakFrame = peakFrame })
 	elseif command == "snapshot" then
 		frames, elapsed = 0, 0
 		task.wait(0.5)
