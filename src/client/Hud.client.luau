@@ -242,16 +242,20 @@ banner.Parent = root
 -- The row of level numbers: as many as there are levels, sized so that they
 -- always fit under the banner (nine fit at full size; more get smaller).
 local track, pips = nil, {}
-do
-	local gap = LEVEL_COUNT > 9 and 5 or 8
-	local pipSize = math.clamp(math.floor((BANNER_WIDTH - 12 - (LEVEL_COUNT - 1) * gap) / LEVEL_COUNT), 24, 36)
-	track = new("Frame", { Name = "Track", BackgroundColor3 = NIGHT, BackgroundTransparency = 0, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 97), Size = UDim2.fromOffset(LEVEL_COUNT * (pipSize + gap) - gap + 12, 44), Visible = false }, {
+local function buildTrack(count)
+	if track then
+		track:Destroy()
+	end
+	pips = {}
+	local gap = count > 9 and 5 or 8
+	local pipSize = math.clamp(math.floor((BANNER_WIDTH - 12 - (count - 1) * gap) / count), 24, 36)
+	track = new("Frame", { Name = "Track", BackgroundColor3 = NIGHT, BackgroundTransparency = 0, BorderSizePixel = 0, AnchorPoint = Vector2.new(0.5, 0), Position = UDim2.new(0.5, 0, 0, 97), Size = UDim2.fromOffset(count * (pipSize + gap) - gap + 12, 44), Visible = false }, {
 		corner(22),
 		new("UIListLayout", { FillDirection = Enum.FillDirection.Horizontal, HorizontalAlignment = Enum.HorizontalAlignment.Center, VerticalAlignment = Enum.VerticalAlignment.Center, Padding = UDim.new(0, gap), SortOrder = Enum.SortOrder.LayoutOrder }),
 	})
 	stroke(SNOW, 2, 0.55).Parent = track
 	track.Parent = root
-	for i = 1, LEVEL_COUNT do
+	for i = 1, count do
 		local pip = new("TextLabel", {
 			Name = "Pip" .. i,
 			LayoutOrder = i,
@@ -269,6 +273,13 @@ do
 		pips[i] = { label = pip, ring = ring }
 	end
 end
+buildTrack(LEVEL_COUNT)
+-- (the layout checks can ask for the row as it would be with another number of levels)
+gui:GetAttributeChangedSignal("PretendLevels"):Connect(function()
+	local visible = track.Visible
+	buildTrack(math.clamp(tonumber(gui:GetAttribute("PretendLevels")) or LEVEL_COUNT, 1, 16))
+	track.Visible = visible
+end)
 
 -- Standings (top right), with the two buttons underneath ---------------------------------
 local boardTitle = text({ Name = "Title", Font = TITLE_FONT, TextSize = 20, TextColor3 = GOLD, Size = UDim2.new(1, 0, 0, 26), Position = UDim2.fromOffset(0, 5) })
@@ -299,6 +310,10 @@ local objectiveLabel = text({ Name = "Text", Font = TITLE_FONT, TextSize = 24, S
 local objectiveStep = new("TextLabel", { Name = "Step", Font = TITLE_FONT, TextSize = 22, TextColor3 = NIGHT, BackgroundColor3 = GOLD, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -8, 0.5, 0), Size = UDim2.fromOffset(50, 50), Text = "1/5", Visible = false }, { corner(25) })
 objective = panel({ Name = "Objective", AnchorPoint = Vector2.new(0.5, 1), Position = UDim2.new(0.5, 0, 1, -PowerBar.TOP), Size = UDim2.fromOffset(OBJECTIVE_WIDTH, OBJECTIVE_HEIGHT), BackgroundColor3 = NIGHT }, { objectiveArrow, objectiveLabel, objectiveStep })
 local objectiveStroke = objective:FindFirstChildOfClass("UIStroke")
+-- (the last reindeer can mark a racer: the seconds the mark still lasts)
+local markBadge = new("TextLabel", { Name = "Mark", Font = TITLE_FONT, TextSize = 22, TextColor3 = NIGHT, TextWrapped = false, BackgroundColor3 = GOLD, BorderSizePixel = 0, AnchorPoint = Vector2.new(1, 0.5), Position = UDim2.new(1, -6, 0.5, 0), Size = UDim2.fromOffset(58, 44), Text = "", Visible = false, ZIndex = 2 }, { corner(Kit.RADIUS.chip) })
+stroke(RED, 3, 0).Parent = markBadge
+markBadge.Parent = objective
 objective.Parent = root
 
 -- My hearts, my sparks and my magic buttons; the AUTO strip above them (PowerBar).
@@ -450,6 +465,10 @@ local ALERTS = {
 	leap = { "POUNCE! Leave the ring!", Color3.fromRGB(225, 120, 40) },
 	search = { "It lost you! Go go go!", GREEN },
 	recover = { "It is dizzy! Go go go!", GREEN },
+	-- the last reindeer's searchlight: about to sweep, and sweeping (two lines of smaller words;
+	-- %s is the reindeer's own name, from Config)
+	beamwind = { "%s's antlers are glowing - get behind something!", Color3.fromRGB(150, 96, 20), true },
+	beam = { "The light is searching - stay in the shadow!", Color3.fromRGB(150, 96, 20), true },
 }
 -- The reindeer of my level, as it is on this device (it arrives with its part of the world).
 local myDeer = { model = nil, level = 0, root = nil }
@@ -1449,7 +1468,8 @@ local function refresh()
 			end
 		elseif showing == "next" then
 			local nextLevel = LEVELS[transition.level + 1]
-			bannerTitle.Text = string.format("NEXT: LEVEL %d - %s", transition.level + 1, string.upper(nextLevel.name))
+			-- (a level marked `boss` in Config is announced as the final boss)
+			bannerTitle.Text = string.format(nextLevel.boss and "FINAL BOSS: LEVEL %d - %s" or "NEXT: LEVEL %d - %s", transition.level + 1, string.upper(nextLevel.name))
 			bannerSub.Text = nextLevel.place .. " - " .. signatureOf(nextLevel)
 		elseif racing then
 			bannerTitle.Text = string.format("Level %d of %d:  %s", level, LEVEL_COUNT, string.upper(LEVELS[level].name))
@@ -1506,7 +1526,7 @@ local function refresh()
 	for i, pip in ipairs(pips) do
 		local done = racing and i <= completed
 		local current = racing and phase == "Racing" and i == level and not done
-		pip.label.Text = done and "✓" or tostring(i)
+		pip.label.Text = done and "✓" or ((LEVELS[i] and LEVELS[i].boss) and "★" or tostring(i))
 		pip.label.BackgroundColor3 = done and GOLD or (current and RED or PANEL)
 		pip.label.TextColor3 = done and NIGHT or (current and SNOW or DIM)
 		pip.ring.Color = done and GOLD or (current and SNOW or DIM)
@@ -1612,8 +1632,18 @@ local function refresh()
 	chasePointer.Visible = chasing and myDeer.root ~= nil
 	chaseFar.Visible = chasePointer.Visible
 	if warning then
-		alert.Text = chasing and string.format(warning[1], string.upper(LEVELS[level].name)) or warning[1]
+		local named = string.find(warning[1], "%s", 1, true) ~= nil
+		alert.Text = named and string.format(warning[1], chasing and string.upper(LEVELS[level].name) or LEVELS[level].name) or warning[1]
 		alert.BackgroundColor3 = warning[2]
+		-- (a long warning takes two lines of smaller words)
+		alert.TextWrapped = warning[3] == true
+		alert.TextSize = warning[3] and 20 or 26
+	end
+	-- marked by the last reindeer: how long the mark still lasts, beside what to do next
+	local markLeft = racing and phase == "Racing" and ((player:GetAttribute("RRMarkUntil") or 0) - now()) or 0
+	markBadge.Visible = markLeft > 0
+	if markLeft > 0 then
+		markBadge.Text = string.format("★%d", math.ceil(markLeft))
 	end
 
 	-- time-out overlay
@@ -1752,6 +1782,10 @@ notifyEvent.OnClientEvent:Connect(function(kind, data)
 	elseif kind == "Spotted" then
 		Sfx.stomp()
 		showToast("It spotted you! RUN!", RED, 1.6)
+	elseif kind == "Marked" then
+		-- the last reindeer's mark: hiding will not shake it off while it lasts
+		Sfx.stomp()
+		showToast("STAR MARK! Hiding won't work - step out of the lane!", GOLD, 3)
 	elseif kind == "ToyFound" then
 		Sfx.toy(data.rarity)
 		showReveal(data)
@@ -1810,7 +1844,7 @@ Settings.Changed:Connect(function(name, value, byItself)
 	end
 end)
 -- What the server says about me changes: the screen follows at once, not at its next look.
-for _, name in ipairs({ "RRLevel", "RRObjective", "RRCarry", "RRPowers", "RRResting", "RRSparks", "RRDanger", "RRSafe", "RRRacing" }) do
+for _, name in ipairs({ "RRLevel", "RRObjective", "RRCarry", "RRPowers", "RRResting", "RRSparks", "RRDanger", "RRSafe", "RRRacing", "RRMarkUntil" }) do
 	player:GetAttributeChangedSignal(name):Connect(function()
 		refreshNow = true
 	end)
@@ -1820,15 +1854,15 @@ remotes:GetAttributeChangedSignal("Phase"):Connect(function()
 end)
 
 -- The walkable way to where the arrow points, as the server worked it out
--- ("x,z;x,z;..."): the arrow on the screen turns towards the next corner of it,
--- not through a wall at the place itself.
+-- ("x,z;x,z;...", from where I was to the goal): the arrow on the screen turns
+-- towards the next corner of it, not through a wall at the place itself.
 local guide = { text = nil, points = {} }
 local function guidePoint(position, fallback)
 	local textNow = player:GetAttribute("RRPath") or ""
 	if textNow ~= guide.text then
 		guide.text = textNow
 		table.clear(guide.points)
-		for x, z in string.gmatch(textNow, "(-?%d+),(-?%d+)") do
+		for x, z in string.gmatch(textNow, "(-?[%d%.]+),(-?[%d%.]+)") do
 			table.insert(guide.points, Vector3.new(tonumber(x), 0, tonumber(z)))
 		end
 	end

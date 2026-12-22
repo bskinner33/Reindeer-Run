@@ -656,6 +656,14 @@ local function layout()
 		end
 		local again = root:FindFirstChild("RaceAgain", true)
 		out.panels.RaceAgain = part(again)
+		local trackRow = root:FindFirstChild("Track")
+		out.pips = 0
+		for _, item in ipairs(trackRow and trackRow:GetChildren() or {}) do
+			if item:IsA("TextLabel") then
+				out.pips = out.pips + 1
+				out.pipPx = math.min(out.pipPx or math.huge, item.AbsoluteSize.X)
+			end
+		end
 		out.backing = {}
 		for _, name in ipairs({ "Banner", "Track", "Standings" }) do
 			local item = root:FindFirstChild(name)
@@ -1075,6 +1083,14 @@ remote.OnClientEvent:Connect(function(command, data)
 			gui:SetAttribute("PretendScreen", data.w and Vector3.new(data.w, data.h, data.top or 0) or nil)
 		end
 		remote:FireServer("screen", { id = data.id, found = gui ~= nil })
+	elseif command == "levels" then
+		-- rc4 screen: ask the HUD to draw its row of level numbers for another number of levels (nil = the real one)
+		local gui = player.PlayerGui:FindFirstChild("ReindeerRunHud")
+		if gui then
+			gui:SetAttribute("PretendLevels", data.n)
+		end
+		task.wait(0.3)
+		remote:FireServer("levels", { id = data.id, found = gui ~= nil })
 	elseif command == "photo" then
 		local ok, err = pcall(photo, data)
 		remote:FireServer("photo", { id = data.id, ok = ok, err = not ok and tostring(err) or nil })

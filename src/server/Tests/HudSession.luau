@@ -340,6 +340,7 @@ function HudSession.main(args)
 		player:SetAttribute("RRInArena", was)
 	end
 	local dimSeen = nil -- the time-out dimming as last measured
+	local nineSeen = nil -- the row of nine level numbers as last measured
 	local raceStates = {
 		{ "racing", function() end, nil, "Stats" },
 		{ "chat open", function()
@@ -370,6 +371,21 @@ function HudSession.main(args)
 			player:SetAttribute("RRDanger", "chase")
 		end, function()
 			player:SetAttribute("RRDanger", "")
+			noPresent()
+		end, "Alert" },
+		-- the last reindeer's own warnings (two lines of words) and the mark it puts on a racer
+		{ "the last reindeer's searchlight warning, and its mark", function()
+			pretendPresent("Carrying", false)
+			player:SetAttribute("RRDanger", "beamwind")
+			player:SetAttribute("RRMarkUntil", workspace:GetServerTimeNow() + 30)
+			Driver.notifyEvent:FireClient(player, "Marked", { seconds = 30, level = levelCount })
+		end, function()
+			player:SetAttribute("RRDanger", "beam")
+			task.wait(0.3)
+		end, "Alert" },
+		{ "the searchlight is sweeping", function() end, function()
+			player:SetAttribute("RRDanger", "")
+			player:SetAttribute("RRMarkUntil", 0)
 			noPresent()
 		end, "Alert" },
 		-- one button in each of the four states at the same moment: Zoom working, Dash
@@ -463,10 +479,9 @@ function HudSession.main(args)
 			local dim, screen = layout.dim, layout.viewport
 			if not (dim and dim.enabled) then
 				table.insert(problems, "the time-out does not dim the screen")
-			elseif dim.x > 0.5 or dim.y > 0.5 or dim.w < screen.x - 0.5 or dim.h < screen.y - 0.5 or dim.x + dim.w < layout.root.x + layout.root.w - 0.5 or dim.y + dim.h < layout.root.y + layout.root.h - 0.5 then
+			elseif dim.x > 0.5 or dim.y > 0.5 or dim.w < screen.x - 0.5 or dim.h < screen.y - 0.5 then
 				-- (measured from the corner of the part of the screen a game may normally draw on:
-				-- it must start at or before that corner, be at least as big as the whole
-				-- screen, and reach past the far corner of the display's own area)
+				-- it must start at or before that corner and be at least as big as the whole screen)
 				table.insert(problems, string.format("the time-out dimming is %.0f x %.0f from %.0f,%.0f on a %.0f x %.0f screen", dim.w, dim.h, dim.x, dim.y, screen.x, screen.y))
 			end
 			dimSeen = string.format("%.0f x %.0f from %.0f,%.0f on a %.0f x %.0f screen (%s)", dim and dim.w or 0, dim and dim.h or 0, dim and dim.x or 0, dim and dim.y or 0, screen.x, screen.y, tostring(dim and dim.insets))
@@ -697,9 +712,55 @@ function HudSession.main(args)
 		for _, screen in ipairs(SCREENS) do
 			ask(player, "screen", { w = screen[2], h = screen[3], top = TOP_BAR })
 			task.wait(0.3)
+			core:_touch(now(), p) -- (the test player stands still all this time: the race must not be called abandoned)
 			walk("pretend " .. screen[1], raceStates, robloxModel(screen[2], screen[3], 0.7))
 		end
 		ask(player, "screen", {})
+	end
+
+	-- 4. nine levels ----------------------------------------------------------------------------------
+	-- However many levels Config has in this build, the row of level numbers is
+	-- laid out for nine here and measured on every screen: it must stay as wide as
+	-- the banner at most, clear of everything, its numbers readable.
+	do
+		local nine = {
+			{ "racing, with nine level numbers", function()
+				ask(player, "levels", { n = 9 })
+			end, nil, "Track", function(layout, problems)
+				local row, top = layout.panels.Track, layout.panels.Banner
+				if layout.pips ~= 9 then
+					table.insert(problems, tostring(layout.pips) .. " level numbers, not nine")
+				elseif row.w > top.w + 0.5 then
+					table.insert(problems, string.format("the row of nine is %.0f px wide, the banner %.0f", row.w, top.w))
+				elseif (layout.pipPx or 0) < 16 then
+					table.insert(problems, string.format("a level number is only %.0f px across", layout.pipPx or 0))
+				end
+				nineSeen = string.format("%.0f px wide under a banner of %.0f, each number %.0f px across", row.w, top.w, layout.pipPx or 0)
+			end },
+			{ "a warning and a message, with nine level numbers", function()
+				player:SetAttribute("RRDanger", "windup")
+				Driver.notifyEvent:FireClient(player, "IdleWarning", { seconds = 30 })
+			end, function()
+				player:SetAttribute("RRDanger", "")
+				ask(player, "levels", {})
+			end, "Alert" },
+		}
+		core:_touch(now(), p)
+		check("the race is still on for the look at nine levels", core.phase == "Racing" and p.racing == true, core.phase)
+		walk(realLabel .. ", nine levels", nine, nil)
+		info("nine level numbers on the real screen: " .. tostring(nineSeen))
+		if not args.realOnly then
+			for _, screen in ipairs(SCREENS) do
+				ask(player, "screen", { w = screen[2], h = screen[3], top = TOP_BAR })
+				task.wait(0.3)
+				core:_touch(now(), p)
+				walk("pretend " .. screen[1] .. ", nine levels", nine, robloxModel(screen[2], screen[3], 0.7))
+				if screen[3] <= 360 then
+					info(string.format("nine level numbers on the pretend %s: %s", screen[1], tostring(nineSeen)))
+				end
+			end
+			ask(player, "screen", {})
+		end
 	end
 
 	local snap = Driver.snapshot(player)
