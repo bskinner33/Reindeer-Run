@@ -1,6 +1,45 @@
 # Reindeer Run — release notes
 
+## 1.0.0 release candidate 3 — 22 December 2026
+
+The owner played candidate 2. Racing the AI racers was fun. The rest was not ready: the territories were still too small, presents near the way in could be taken without meeting the reindeer, it was not clear how to use a toy or whether it did anything, walking back to your own toy chest was confusing, and the lobby was hard to understand. This candidate is a redesign of those things, not a change of numbers.
+
+**One rule of the original game changes, at the owner's request:** a present is opened where you stand, as soon as you are safe, instead of at your own toy chest.
+
+### For players
+
+- **Santa's Race Headquarters.** Everybody arrives in front of the big tree, at a start line with six coloured places. The other racers are already standing on it. One big button, **READY TO RACE**, puts you on the line; alone, the race starts five seconds later, with a 3-2-1 on the screen. With other people it waits up to 20 seconds for them, and never for somebody who does not press. Nobody is put into a race they did not ask for.
+- **Bigger territories, and every present guarded.** Each territory is about 1.8 times the size it was. There are 40 places a present can be (28 before), with 20 out at a time (14 before), and **none of them is near the way in**: green presents lie in a ring round the sleeping reindeer, red ones beyond it, gold ones right beside it or deep in the territory behind it. To take any present you have to go in, wake the reindeer, and get away.
+- **Golden presents are worth it.** A golden present never holds a Common toy, and every second one holds an Epic toy or better (a green one: about one in six).
+- **OPEN PRESENT.** Cross the green safe line and a big button appears. Press it and the present opens where you stand. No walk to a toy chest. The workshops are still there, as trophy rooms that fill with the toys you find.
+- **Your first toy has a button.** The first present of every race holds a toy with Zoom or Dash, for everybody alike, and the game asks you to try it straight away.
+- **Powers you can find and see.** Button powers are big buttons with their key on them (Q, R, F, C, V, or a tap). A button glows while its power works and shows the seconds while it rests, and says why when it cannot be used. Powers that work by themselves have their own strip marked AUTO. In the world: a bubble round you while the Lucky Shield is ready, which bursts when it saves you; a bar that counts your head start down while the reindeer wakes; streaks at your heels when a toy makes you faster; snow round a slowed reindeer.
+- **A card for every toy** with its name, how rare it is, whether its power is a button or automatic, what it does and its numbers.
+- **AI racers look better.** Their names fit in the race table, their name tags no longer show through walls or cover each other, they move smoothly, hold their presents up, cast their magic and jump for joy. "1 toy", not "1 toys".
+- **Results.** The first three stand on the podium; then everybody is back at headquarters.
+
+### Under the bonnet
+
+- **Reindeer are no faster than a carrier.** They chase at 10 to 12 (a carrier runs at 12; the fastest was 13.5), and still gallop to catch up when they are far behind. With every present guarded, the runs home are long, and a reindeer that is simply faster catches everybody on them. The later reindeer are dangerous for what they do, not for their speed.
+- **Every present place is measured.** A check has pretend players with no toys take each of the 280 places six times and run home. It fails if any present can be taken without the reindeer coming near, or if a green present cannot be brought home at all. A place nobody gets home from is tried twelve more times, then by pretend players with toys: no present may be out of reach even with toys. The same check measures the pursuit on every run home (how much of it the reindeer is after the runner, the charges and leaps to dodge, the longest stretch of plain running) and what there is to choose from on the way. The tables are in TESTING.md.
+- **Phones and tablets.** With the new lobby and the wider race table, six things on small or very large touch screens overlapped or were cut off (the Help and Toy Book buttons under Roblox's jump button, the lobby's title, the toy card on the smallest phone, one long message). Found by the screen-layout session and fixed in the screen.
+- **Dash really dashes.** On a real client the dash was nearly over before the character had picked up speed. The player's own device now carries the dash out at the speed the server set, no faster; the server judges the result with the same movement checks as any other step.
+- **Nobody walks into the podium.** The AI racers' way from one territory to the next went straight past the winners' podium and could clip the end of its solid back board; test players walking the same line were stopped there. The way now goes round it. Found by the three-, four- and six-client sessions.
+- **The one message a device may send** is now called `Press` and carries one short word: a power's name, `Open` or `Ready`. The server opens a present only for the racer it saw take it and carry it over the line, only inside the safe zone, and only once (SECURITY.md).
+- **A quick look round, in Studio only.** `python tools/build_place.py --review` builds a second file with a small panel: jump to any of the seven territories, get every magic toy, refill magic and hearts. It is for the owner's review of the game; it is a separate file, the panel and its server code are left out of the file that is played and published (the build stops if a trace of them is found), and even inside the review file they start only in Studio, in a file that was never published (README.md, "Looking round quickly").
+- **New tests**: the first minutes of a new player from headquarters to the second reindeer (`slice`); every toy power used on a real client with the character's and the reindeer's real movement measured (`powers`); the present measurements (`map`); rule tests for headquarters, opening, the first toy and present placement. Tests run one at a time by themselves now: a second run waits for the first.
+
+### Not yet
+
+- Played by anybody. Automated players cannot say whether the territories feel exciting, whether the powers are noticeable enough for a child, or whether headquarters is clear. That is what the next playtest is for.
+- Settled for difficulty. In the simulations a handful of toys makes levels five and six nearly certain for a pretend runner, the slowest pretend player never beats the Gentle AI racers, and two gold presents come home only with toys. Left for the playtest to judge (RELEASE-CHECKLIST.md, section 9).
+- Tidied on the screen. A few small things seen in pictures were left as they are: RACE AGAIN sits over the toy strip after a win, and on a phone the AUTO strip is very small and name tags can crowd each other at headquarters (TESTING.md, section 5).
+- Run on a real phone or on Roblox's servers. See RELEASE-CHECKLIST.md.
+- Proper game-controller support. A game controller has basic buttons (X opens a present, Y is READY TO RACE, L1 and R1 are the first two powers), but the screen does not show them and nobody has tried them with a controller.
+
 ## 1.0.0 release candidate 2 — 20 December 2026
+
+(Tag `v1.0.0-rc2`. Played by the owner in Studio.)
 
 The owner played candidate 1 and asked for two things: more room where the presents are, and somebody to race when no friend is online. No rule of the game has changed.
 

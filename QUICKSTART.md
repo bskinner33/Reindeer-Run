@@ -2,7 +2,7 @@
 
 One page for the grown-up who is setting up a game. No programming needed.
 
-**What it is.** A Christmas race for six in one snowy world: up to six people, with AI racers (computer players, marked "AI") in any place a person has not taken, so there is a race even when no friend is online. Follow the arrow to a sleeping reindeer, grab a present, run back to the village before the reindeer catches you, and open the present at your own toy chest to find a magic toy with a power. First to beat all seven reindeer wins. There is nothing to buy, no adverts and no fighting. Being caught is a gentle pop back to the village.
+**What it is.** A Christmas race for six in one snowy world: up to six people, with AI racers (computer players, marked "AI") in any place a person has not taken, so there is a race even when no friend is online. Follow the arrow into a sleeping reindeer's territory, take one of the presents it guards, run back over the safe line before it catches you, and open the present there and then to find a magic toy with a power. First to beat all seven reindeer wins. There is nothing to buy, no adverts and no fighting. Being caught is a gentle pop back to the village.
 
 ![Moments from a staged session with four players and two AI racers](docs/demo-storyboard.jpg)
 
@@ -14,10 +14,10 @@ You need Roblox Studio (free, signed in) and Python 3.
 
 1. In this folder run `python tools/build_place.py`. It writes `build/ReindeerRun.rbxlx`.
 2. In Roblox Studio: **File → Open from File…** and choose that file.
-3. Press the blue **Play** button to play by yourself against five AI racers. Stop with the red **Stop** button.
-4. For two people on one PC: next to the Play button, open the little list and choose **Server & Clients**, set **2** players, and press Play. Two game windows open, and four AI racers make up the six. Click in a window to play that player. Stop with the red **End Session** button.
+3. Press the blue **Play** button, then the big **READY TO RACE** button in the game, to play by yourself against five AI racers. Stop with the red **Stop** button.
+   *In a hurry?* `python tools/build_place.py --review` writes a second file, `build/ReindeerRun-review.rbxlx`, with a small panel at the left of the screen: seven buttons that put you at each reindeer's territory, **ALL MAGIC TOYS**, and **REFILL MAGIC + HEARTS**. It is for looking round in Studio only. Never publish that file.
+4. For two people on one PC: next to the Play button, open the little list and choose **Server & Clients**, set **2** players, and press Play. Two game windows open, and four AI racers make up the six. Click in a window to play that player, and press READY TO RACE in each. Stop with the red **End Session** button.
 
-Listen while you are there: nobody has heard the music or the sounds yet.
 
 ## 2. Put it on Roblox
 
@@ -27,7 +27,7 @@ Publishing, who can then play, and the settings to choose are in [PUBLISHING.md]
 
 Roblox decides which server a player lands in. There are three sure ways to be together:
 
-1. **Play With Friends** on the game's main menu opens Roblox's invitation window. Pick a friend; when they accept they arrive in your game.
+1. **Play With Friends**, a button at Santa's Race Headquarters (where everybody arrives), opens Roblox's invitation window. Pick a friend; when they accept they arrive in your game.
 2. **Join from the Friends list.** In the Roblox app, find your friend and press **Join**.
 3. **A private server.** On the game's page choose **Servers → Create private server** (free, once the owner has allowed it). Everyone you give the link to plays in a server with nobody else.
 
@@ -37,13 +37,14 @@ A parent's settings in Roblox's Parental Controls decide whether a child's accou
 
 ## 4. Play
 
-1. Press **Play Now** on the menu. **How to play** and **Controls** are there too.
-2. **Follow the arrow.** The line at the bottom of the screen says what to do; the arrow next to it points the way, and a trail of sparkles on the ground leads there. The first time, it counts the steps: 1/4, 2/4, 3/4, 4/4.
-3. Walk through the archway. The reindeer is asleep. **Grab a present** (press **E**, or tap the button). Green presents are the easier ones, red are a long run, gold is right beside the reindeer; red and gold hold better toys.
-4. **Run back to the village.** Inside the glowing green ring you are safe. A big warning means the reindeer is about to do its special move: step out of the red lane, or run out of the ring on the ground.
-5. Carry the present to **your** toy chest (your name is on your workshop) and **open** it. You get a toy, a power and the next reindeer.
-6. **Powers.** Big buttons appear at the bottom of the screen: tap one (or press 1–5 on a keyboard) to zoom, dash, drop a decoy or slow the reindeer. While you carry a present you have **two magic sparks** (✨2 beside your hearts): two presses, so choose your moment.
+1. Everybody arrives at **Santa's Race Headquarters**, by the start line. Press **READY TO RACE**. Alone, the race starts five seconds later. With others, it waits up to 20 seconds for them to press too; anybody who does not press stays behind and can join later with the same button.
+2. **Follow the arrow.** The line at the bottom of the screen says what to do; the arrow next to it points the way, and a trail of sparkles on the ground leads there. The first time, it counts the steps: 1/5 to 5/5.
+3. Walk through the archway and on into the territory. The reindeer is asleep, and every present is near it or beyond it. **Grab a present** (press **E**, or tap the button). Green presents lie in a ring round the reindeer, red ones are beyond it, gold ones are right beside it or at the far end; red and gold hold better toys.
+4. **Run back over the glowing green line.** Inside it you are safe. A big warning means the reindeer is about to do its special move: step out of the red lane, or run out of the ring on the ground.
+5. Safe? A big **OPEN PRESENT** button appears. Press it (or **E**). You get a toy, a power and the next reindeer. Nobody has to walk to a toy chest any more; if the button is not pressed, the present opens by itself after 20 seconds.
+6. **Powers.** The first toy of every race gives a big button at the bottom of the screen, and the game asks you to try it: tap it, or press **Q**. Later toys add more buttons (**R, F, C, V**) to zoom, dash, drop a decoy or slow the reindeer, and powers that work by themselves, which sit on a strip marked **AUTO**. A button that is resting shows the seconds until it is ready again. While you carry a present you have **two magic sparks** (✨2 beside your hearts): two presses, so choose your moment.
 7. Caught? You lose that present and one of three hearts, and pop back to the village edge. Lose all three and you rest for 10 seconds, then carry on where you were.
+8. When somebody wins, the first three stand on the podium, and then everybody is back at headquarters. Press **RACE AGAIN** or READY TO RACE for the next one.
 
 On a phone or tablet: move with the thumbstick on the left, jump with the button on the right. The **? Help** button repeats the steps at any time.
 
@@ -56,13 +57,14 @@ On a phone or tablet: move with the thumbstick on the left, jump with the button
 - **AI racers.** Six race at a time. Places that people have not taken go to AI racers: Jingle, Frost, Peppermint, Blizzard and Snowball. They are computer players, not people: "AI" is written over their heads, on their backs and beside their names in the standings. They play by exactly the same rules as you, get caught, make mistakes, and sometimes win. They cannot chat.
 - **People come first.** When a person arrives, an AI racer gives up its place straight away; the race carries on for everybody else.
 - **Too hard or too easy?** One line in `src/shared/Config.luau`, `Config.RIVAL_DIFFICULTY`, is `"Gentle"`, `"Normal"` or `"Tough"`. It is set to Gentle, which is meant for children; a grown-up will probably win easily and should try Normal or Tough. Change it and build again. `Config.RIVALS_ENABLED = false` switches the AI racers off.
-- Someone who joins during a race starts racing straight away; someone who drops out and comes back carries on where they were.
+- Someone who joins during a race presses READY TO RACE and starts racing straight away; someone who drops out and comes back carries on where they were.
+- The six workshops in the village are trophy rooms: each racer's fills with the toys they find during the race. Nobody needs to go there.
 - A race ends by itself after 25 minutes, and starts again if everybody stops playing for 5 minutes.
 - Toy powers last for that race only. Every race starts everybody equal.
 - The Toy Book and its trophies are emptied when you leave the game. Keeping them between visits is built but switched off until it has been checked on Roblox.
-- **Settings** (on the menu) has switches for music, sounds and "Fewer effects". Fewer effects is gentler on the eyes and on slow phones.
+- **Settings** (a button at headquarters) has switches for music, sounds and "Fewer effects". Fewer effects is gentler on the eyes and on slow phones.
 - The chat window is Roblox's own and follows each player's Roblox account settings.
-- This version (release candidate 2) has been tested by automated players on one PC and in Studio's phone and tablet simulator. **Nobody has played it, and it has not run on a real phone or tablet or on Roblox's own servers yet.** The version before it, with smaller reindeer homes and no AI racers, was played by its owner in Studio.
+- This version (release candidate 3) has been tested by automated players on one PC and in Studio's phone and tablet simulator. **Nobody has played it, and it has not run on a real phone or tablet or on Roblox's own servers yet.** The two versions before it were played by the owner in Studio; this one is the answer to what the owner found in the second.
 
 ## 6. If something goes wrong
 

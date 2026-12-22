@@ -51,7 +51,7 @@ I have not looked at or changed any account setting.
 
 Creator Hub → the experience → **Configurations → Places** → the place → **Access** → **Maximum Visitor Count: 6**.
 
-The race has six workshops. With a larger server the seventh player waits for the next race, which is correct but dull. A script cannot set this number, and a newly published place may default to something else, so look at it after the first publish. In the game, the bottom line of the main menu shows the number the server is actually using ("2 of 6 players").
+The race has six places. With a larger server the seventh player waits for the next race, which is correct but dull. A script cannot set this number, and a newly published place may default to something else, so look at it after the first publish. The number the server is actually using is in its first log line (in the game press F9, choose Server: "room for 6 players").
 
 ### 4. The content-ratings questionnaire
 
@@ -103,7 +103,7 @@ Creator Hub → the experience → **Audience → Reach**. This is where the 1,0
 The words and pictures for the game's page are in [release/](release/):
 
 - [release/LISTING.md](release/LISTING.md): title, description, controls guide and information for parents, ready to paste.
-- [release/art/](release/art/): `icon.png` (512 × 512, with `icon-1024.png` for a sharper upload), two logos (`logo-with-tagline.png`, `logo-stacked.png`) and six thumbnails (`thumbnail-1-title.jpg` to `thumbnail-6-ai-racers.jpg`, 1920 × 1080). All are frames of the game itself with plain test figures; LISTING.md lists them in the order to upload. There is no video: see below.
+- [release/art/](release/art/): `icon.png` (512 × 512, with `icon-1024.png` for a sharper upload), two logos (`logo-with-tagline.png`, `logo-stacked.png`) and seven thumbnails (`thumbnail-1-title.jpg` to `thumbnail-7-start-line.jpg`, retaken for candidate 3, 1920 × 1080). All are frames of the game itself with plain test figures; LISTING.md lists them in the order to upload. There is no video: see below.
 - [RELEASE-NOTES.md](RELEASE-NOTES.md): what is new in 1.0.
 
 Roblox's sizes: icon square, at least 512 × 512; thumbnails 1920 × 1080, up to ten, free to upload. A video on the page must be real gameplay; the account can upload three a month. The quickest way to make one is to play a race and record it with the Roblox app's own recorder or Windows' Game Bar (Win + G), about 30 seconds, using an avatar and a display name you are happy to show. No picture or text in `release/` shows a real person, a real account or anything about the children who designed the game; please keep the video the same.

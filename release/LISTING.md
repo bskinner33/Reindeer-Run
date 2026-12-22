@@ -20,10 +20,10 @@ Grab a present. Outrun the reindeer. Find the magic toy.
 Reindeer Run is a friendly Christmas race for six at the North Pole. Play with friends, or race the AI racers when nobody else is online.
 
 🦌 SEVEN REINDEER, SEVEN HOMES
-Comet, Cupid, Donner, Vixen, Nova, Blitzen and Dancer each guard presents hidden all over a big home of their own: a meadow, a gingerbread village, a mountain, a wood, a cave, a frozen lake and a stage. Each one chases you in its own way. Watch for the warning and dodge!
+Comet, Cupid, Donner, Vixen, Nova, Blitzen and Dancer each sleep among their presents in a big territory of their own: a meadow, a gingerbread village, a mountain, a wood, a cave, a frozen lake and a stage. Every present is guarded. Each reindeer chases you in its own way. Watch for the warning and dodge!
 
 🎄 RACE YOUR FRIENDS
-Carry your present back to the village and open it at your own workshop. The first racer to beat all seven reindeer wins. Then everyone starts again, equal.
+Line up at Santa's Race Headquarters and press READY TO RACE. Carry your present back over the green safe line and open it right there. The first racer to beat all seven reindeer wins. Then everyone starts again, equal.
 
 🤖 NEVER RACE ALONE
 Empty places are taken by AI racers: Jingle, Frost, Peppermint, Blizzard and Snowball. They are computer players, clearly marked AI, and they follow the same rules as you. When a friend joins, an AI racer makes room.
@@ -54,11 +54,12 @@ All in [art/](art/). Frames of the game itself, staged with plain test figures (
 | --- | --- |
 | `icon.png` (512 × 512) or `icon-1024.png` | Game icon |
 | `thumbnail-1-title.jpg` | First thumbnail: the title over the village |
-| `thumbnail-2-sleeping-comet.jpg` | Second: Comet asleep in his meadow, a golden present in reach |
-| `thumbnail-3-the-chase.jpg` | Third: Comet awake and close behind a player carrying a present |
+| `thumbnail-2-sleeping-comet.jpg` | Second: a player creeping up on Comet, asleep in the meadow with presents round the bed |
+| `thumbnail-3-the-chase.jpg` | Third: Comet awake and close behind a player carrying a golden present |
 | `thumbnail-4-fireworks.jpg` | Fourth: the village and the winner's fireworks |
-| `thumbnail-5-lightning-lake.jpg` | Fifth: Blitzen's lake, a late level |
-| `thumbnail-6-ai-racers.jpg` | Sixth: an AI racer (its label says so) running off with a golden present, Comet after it |
+| `thumbnail-5-lightning-lake.jpg` | Fifth: Blitzen asleep on the lake, presents right beside the bed (a late level) |
+| `thumbnail-6-ai-racers.jpg` | Sixth: an AI racer (its label says so) running home with a present, Comet after it |
+| `thumbnail-7-start-line.jpg` | Seventh: Santa's Race Headquarters, people and AI racers on the start line with the clock counting down |
 | `logo-with-tagline.png`, `logo-stacked.png` | The title lettering, for anywhere a logo is wanted |
 
 Roblox asks for at least one thumbnail and shows up to ten; three is plenty. A video is optional and must be real play: PUBLISHING.md, "The listing", says how to record one.
@@ -73,33 +74,35 @@ Adventure (or Obby & Platformer). Words that fit: Christmas, race, reindeer, fam
 YOUR GOAL
 Beat all seven reindeer before anyone else.
 
-1. FOLLOW THE ARROW at the bottom of the screen to the next reindeer's home.
-2. GRAB a present. Green is easiest. Red is a long run. Gold is right beside the reindeer. Red and gold hold better toys.
-3. RUN back to the village. Inside the glowing green ring you are safe.
-4. OPEN the present at YOUR toy chest to get a magic toy and unlock the next reindeer.
+0. Press READY TO RACE at Santa's Race Headquarters.
+1. FOLLOW THE ARROW at the bottom of the screen into the next reindeer's territory.
+2. GRAB a present. Every present is near the sleeping reindeer or beyond it. Green is easiest. Red is a long run. Gold is right beside the reindeer or at the far end. Red and gold hold better toys.
+3. RUN back over the glowing green line. Inside it you are safe.
+4. Press OPEN PRESENT to get a magic toy and unlock the next reindeer. No walking to a toy chest!
 
 A big warning means the reindeer is about to pounce or charge. Step out of the red lane or the ring on the ground!
 
 COMPUTER
 Move: W A S D or arrow keys      Jump: Space
-Grab and open: E                 Magic powers: 1 2 3 4 5
+Grab and open: E                 Magic powers: Q R F C V
+Ready to race: Enter
 Look around: hold the right mouse button
 
 PHONE AND TABLET
 Move: thumbstick on the left     Jump: button on the right
-Grab and open: tap the button that appears
-Magic powers: tap the big buttons at the bottom
+Ready, grab and open: tap the big button that appears
+Magic powers: tap the round buttons at the bottom
 
 GAMEPAD
-Move: left stick     Jump: A     Grab and open: X
+Move: left stick     Jump: A     Grab and open: X     Ready to race: Y
 
 MAGIC
-Toys give you powers. While you carry a present you have 2 magic sparks: choose your moment!
+Toys give you powers. Some are buttons to press; your first toy always has one. Others work by themselves and are marked AUTO. While you carry a present you have 2 magic sparks: choose your moment!
 
 HEARTS
 Caught by a reindeer? You lose that present and one heart and pop back to the village. Lose all three and you rest for 10 seconds, then carry on where you were.
 
-The ? button shows these steps again. The menu has Settings for music, sounds and fewer effects.
+The ? button shows these steps again. Settings, at headquarters, has switches for music, sounds and fewer effects.
 ```
 
 ## For parents
