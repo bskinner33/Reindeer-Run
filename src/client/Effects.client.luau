@@ -278,8 +278,9 @@ for i = 1, TRAIL_MAX do
 	trailBeams[i] = beam
 end
 
--- The way to the goal: the corners the server sent (RRPath, "x,z;x,z;..."), the
--- last of them being the goal itself; or, without them, the goal alone.
+-- The way to the goal as the server sent it (RRPath, "x,z;x,z;..."): where I was
+-- when it was worked out, its corners, and the goal itself. Every stretch of it
+-- can be walked. Without one, the goal alone (and the trail runs straight to it).
 local way = { text = nil, sent = {}, points = {}, count = 0, first = 1, lit = 0 }
 local markerTarget = nil
 local testMode = remotes:GetAttribute("TestMode") == true
@@ -307,7 +308,7 @@ local function setWay(goal)
 	if textNow ~= way.text then
 		way.text = textNow
 		table.clear(way.sent)
-		for x, z in string.gmatch(textNow, "(-?%d+),(-?%d+)") do
+		for x, z in string.gmatch(textNow, "(-?[%d%.]+),(-?[%d%.]+)") do
 			table.insert(way.sent, Vector3.new(tonumber(x), TRAIL_Y, tonumber(z)))
 		end
 	end
@@ -321,7 +322,7 @@ local function setWay(goal)
 	end
 	way.points[math.max(#way.points, 1)] = Vector3.new(goal.X, TRAIL_Y, goal.Z)
 	way.count = #way.points
-	way.first = 1
+	way.first = math.min(2, way.count)
 	layTrail()
 end
 
@@ -432,7 +433,7 @@ local function refresh()
 		-- where the walkable way home ends; or, if the server has sent none, the
 		-- nearest bit of the village: straight towards the big tree
 		local home = nil
-		for x, z in string.gmatch(player:GetAttribute("RRPath") or "", "(-?%d+),(-?%d+)") do
+		for x, z in string.gmatch(player:GetAttribute("RRPath") or "", "(-?[%d%.]+),(-?[%d%.]+)") do
 			home = Vector3.new(tonumber(x), 0, tonumber(z))
 		end
 		local flat = Vector3.new(position.X, 0, position.Z)
@@ -540,7 +541,8 @@ end
 -- The arrow and the trail follow the server at once when my goal changes (a level
 -- done, a present taken), not at this script's next look round.
 local guideChanged = false
-for _, name in ipairs({ "RRTarget", "RRPath", "RRObjective", "RRLevel" }) do
+-- (the way itself is sent again every few steps I walk: that is picked up at the next look round)
+for _, name in ipairs({ "RRTarget", "RRObjective", "RRLevel" }) do
 	player:GetAttributeChangedSignal(name):Connect(function()
 		guideChanged = true
 	end)
@@ -561,22 +563,36 @@ RunService.RenderStepped:Connect(function(dt)
 	local position = rootPosition()
 	local lit = 0
 	if markerTarget and position and way.count > 0 then
-		-- a corner I have reached is behind me: the trail starts at the next one
-		while way.first < way.count do
-			local corner = way.points[way.first]
-			if math.abs(corner.X - position.X) + math.abs(corner.Z - position.Z) > 7 then
-				break
-			end
-			way.first = way.first + 1
-			layTrail()
-		end
 		local toGoal = Vector3.new(markerTarget.X - position.X, 0, markerTarget.Z - position.Z)
 		if toGoal.Magnitude > 14 then
-			local nextPoint = way.points[way.first]
-			local away = Vector3.new(nextPoint.X - position.X, 0, nextPoint.Z - position.Z)
-			local from = position
-			if away.Magnitude > 0.5 then
-				from = position + away.Unit * math.min(5, away.Magnitude * 0.5)
+			local from, nextIndex = position, 1
+			if way.count >= 2 then
+				-- Where am I along the way? The trail starts at the nearest point of it, a
+				-- few steps on, and keeps to it from there: it never leaves the lines the
+				-- server found free, however far I have walked since they were worked out.
+				local bestD, bestI, bestT = math.huge, 1, 0
+				for i = 1, way.count - 1 do
+					local a, b = way.points[i], way.points[i + 1]
+					local abx, abz = b.X - a.X, b.Z - a.Z
+					local lengthSq = abx * abx + abz * abz
+					local t = lengthSq > 0.01 and math.clamp(((position.X - a.X) * abx + (position.Z - a.Z) * abz) / lengthSq, 0, 1) or 0
+					local dx, dz = a.X + abx * t - position.X, a.Z + abz * t - position.Z
+					local d = dx * dx + dz * dz
+					if d < bestD then
+						bestD, bestI, bestT = d, i, t
+					end
+				end
+				local a, b = way.points[bestI], way.points[bestI + 1]
+				local length = Vector3.new(b.X - a.X, 0, b.Z - a.Z).Magnitude
+				from = length > 0.01 and a:Lerp(b, math.min(bestT + 4 / length, 1)) or b
+				nextIndex = bestI + 1
+			else
+				-- no way was sent: straight from my feet
+				from = position + toGoal.Unit * 5
+			end
+			if nextIndex ~= way.first then
+				way.first = nextIndex
+				layTrail()
 			end
 			trailPoints[1].WorldPosition = Vector3.new(from.X, TRAIL_Y, from.Z)
 			lit = way.used or 0

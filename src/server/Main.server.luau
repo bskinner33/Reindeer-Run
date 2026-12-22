@@ -858,8 +858,8 @@ end
 
 -- rc4 screen: the walkable way from a racer to where their arrow points, as a few
 -- corners for the sparkle trail and the arrow on that racer's own screen
--- (RRPath: "x,z;x,z;..." in whole studs, the last one being the goal; "" when
--- there is nowhere to point). It is read-only: worked out from the same maps
+-- (RRPath: "x,z;x,z;..." in studs, the first being where the racer was when it
+-- was worked out and the last the goal; "" when there is nowhere to point). It is read-only: worked out from the same maps
 -- the reindeer and the AI racers use (shared/Nav, layout.route), it changes
 -- nothing in the race, and nothing a device sends is read for it.
 --   in the village     layout.route: along the ring road and round the winners' podium
@@ -867,11 +867,12 @@ end
 -- Cheap by design: a way is worked out again only when the goal changes or the
 -- racer has walked GUIDE_STEP studs; a straight line that is free needs no
 -- search; and at most one search is made in any one sync, each racer at most
--- one a second (the AI racers' own limit is one search per update).
+-- three a second (the AI racers' own limit is one search per update). The
+-- longest search measured in a test session took 0.6 ms.
 local GuideNav = require(shared:WaitForChild("Nav"))
 local GUIDE_CORNERS = Config.SCREEN_TRAIL_CORNERS or 12 -- corners sent (the trail on a device has this many pieces)
-local GUIDE_STEP = 5 -- studs a racer walks before their way is looked at again
-local GUIDE_SEARCH_SECONDS = 1.0
+local GUIDE_STEP = 3 -- studs a racer walks before their way is looked at again
+local GUIDE_SEARCH_SECONDS = 0.35
 local GUIDE_SEARCH_LIMIT = 30000 -- squares looked at, at most, in one search (as for the AI racers)
 local guideSearches = 0 -- searches in this sync
 local guideCounts = { searches = 0, straight = 0, worst = 0 } -- since the server started (for the tests' report; worst = the longest search, in seconds)
@@ -886,12 +887,14 @@ local function guideInRegion(session, region, lx, lz, tx, tz, t, out)
 	if not sx or GuideNav.clear(nav, "player", sx, sz, tx, tz) then
 		-- nothing in the way (or the racer is off this map): straight there
 		guideCounts.straight = guideCounts.straight + 1
+		table.insert(out, region.toWorld(sx or lx, 0, sz or lz))
 		table.insert(out, region.toWorld(tx, 0, tz))
 		return true
 	end
 	if guideSearches >= 1 or t < (session.guideSearchAt or 0) then
 		return false
 	end
+	table.insert(out, region.toWorld(sx, 0, sz)) -- where the way starts
 	guideSearches = guideSearches + 1
 	guideCounts.searches = guideCounts.searches + 1
 	session.guideSearchAt = t + GUIDE_SEARCH_SECONDS
@@ -902,10 +905,11 @@ local function guideInRegion(session, region, lx, lz, tx, tz, t, out)
 		table.insert(out, region.toWorld(tx, 0, tz))
 		return true
 	end
+	local limit = #out + GUIDE_CORNERS
 	-- the path is a string of squares: pull it tight. From where the racer is, the
 	-- furthest square that can be walked to in a straight line is the first corner; and so on.
 	local x, z, index = sx, sz, 0
-	while index < #path and #out < GUIDE_CORNERS do
+	while index < #path and #out < limit do
 		local reach = GuideNav.furthestVisible(nav, "player", x, z, path, index, 60)
 		if reach <= index then
 			reach = index + 1 -- (the next square can always be stepped to)
@@ -936,6 +940,7 @@ local function guidePath(session, p, objective, target, t)
 	local lx, lz = region.toLocal(position.x, position.z)
 	if objective == "GoToRegion" then
 		if inVillage then
+			table.insert(out, position)
 			for _, point in ipairs(layout.route(position.x, position.z, target.X, target.Z)) do
 				table.insert(out, point)
 			end
@@ -965,8 +970,8 @@ local function guidePath(session, p, objective, target, t)
 		return guide and guide.key == key and guide.text or ""
 	end
 	local pieces = {}
-	for i = 1, math.min(#out, GUIDE_CORNERS) do
-		pieces[i] = string.format("%d,%d", math.floor(out[i].x + 0.5), math.floor(out[i].z + 0.5))
+	for i = 1, math.min(#out, GUIDE_CORNERS + 1) do
+		pieces[i] = string.format("%.1f,%.1f", out[i].x, out[i].z)
 	end
 	local text = table.concat(pieces, ";")
 	session.guide = { key = key, x = position.x, z = position.z, text = text }

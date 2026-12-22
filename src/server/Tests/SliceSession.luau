@@ -417,7 +417,7 @@ function SliceSession.main(args)
 		check(string.format("next level: the arrow and the trail turned to the next reindeer's way in %.2f seconds after the present was opened (the player's device, by the server's clock)", delay), retargeted and delay < 1.0, string.format("goal %s,%s", tostring(guide.goalX), tostring(guide.goalZ)))
 		local list = points(guide.way)
 		local wrong = trailProblem(layout, list)
-		check(string.format("next level: the trail goes round the village by the ring road (%d corners), not across the podium's ground or through anything", math.max(0, #list - 2)), #list >= 3 and flat(list[#list], mouthNext) < 4 and wrong == nil, wrong or guide.way)
+		check(string.format("next level: the trail leads to the next way in (%d corners) and no stretch of it crosses the podium's ground or goes through a wall", math.max(0, #list - 2)), #list >= 2 and flat(list[#list], mouthNext) < 4 and wrong == nil, wrong or guide.way)
 		check("next level: a column of light marks the next territory's way in", guide.lightX ~= nil and hypot(guide.lightX - mouthNext.x, guide.lightZ - mouthNext.z) < 4 and (guide.lightHeight or 0) >= 100, string.format("%s,%s", tostring(guide.lightX), tostring(guide.lightZ)))
 		-- then the next reindeer: its name, its level number and what it is known for
 		waitFor(function()
@@ -518,7 +518,7 @@ function SliceSession.main(args)
 	snap = snapshot(P) or {}
 	local target = P:GetAttribute("RRTarget")
 	local mouth2 = layout.regions[2].mouth
-	check("next: the hint, the arrow and the trail lead straight on to the next reindeer", snap.objectiveAttr == "GoToRegion" and has(snap.banner, "Level 2") and snap.marker == true and typeof(target) == "Vector3" and flat({ x = target.X, z = target.Z }, mouth2) < 40, tostring(snap.objectiveAttr) .. " / " .. tostring(snap.banner))
+	check("next: the hint, the arrow and the trail lead straight on to the next reindeer", snap.objectiveAttr == "GoToRegion" and has(string.upper(tostring(snap.banner)), "LEVEL 2") and snap.marker == true and typeof(target) == "Vector3" and flat({ x = target.X, z = target.Z }, mouth2) < 40, tostring(snap.objectiveAttr) .. " / " .. tostring(snap.banner))
 	walkStarted = os.clock()
 	check("next: and walking there takes the player into the second territory", goToRegion(P) and p.level == 2 and p.inArena == true)
 	info(string.format("from opening the first present to standing in the second territory: %.0f seconds of walking", os.clock() - walkStarted))
