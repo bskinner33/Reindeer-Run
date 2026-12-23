@@ -1,0 +1,24 @@
+-- Run by `python tools/studio_test.py crowd4` inside Roblox Studio. Starts a REAL test
+-- session with four clients; src/server/Tests/CrowdSession.luau plays all of them.
+local HttpService = game:GetService("HttpService")
+local StudioTestService = game:GetService("StudioTestService")
+local args = {
+	reindeerRunTest = true,
+	players = 4,
+	scenario = "crowd",
+	maxSeconds = 1300,
+	raceSeconds = 900,
+	config = { RIVALS_ENABLED = false, CHALLENGER_COUNTDOWN_SECONDS = 4, RESULTS_SECONDS = 14, AUTO_OPEN_SECONDS = 0, STUDIO_SELF_TEST = false },
+}
+local ok, result = pcall(function()
+	return StudioTestService:ExecuteMultiplayerTestAsync(args.players, args)
+end)
+if not ok or type(result) ~= "table" then
+	print("RR_LINE FAIL  the test session did not produce a result: " .. tostring(result))
+	print("RR_RESULT " .. HttpService:JSONEncode({ passed = 0, failed = 1 }))
+	return
+end
+for _, line in ipairs(result.lines or {}) do
+	print("RR_LINE " .. tostring(line))
+end
+print("RR_RESULT " .. HttpService:JSONEncode({ passed = result.passed or 0, failed = result.failed or 0 }))
