@@ -7,41 +7,53 @@ For the owner. Work down the page. Each line says what kind of evidence it is, b
 - **Live** — the published game on Roblox's own servers and real devices. Only you can do these.
 - **People** — somebody playing. Only people can say whether it is fun or clear.
 
-**Where things stand (22 December 2026, release candidate 3):** everything marked Automated and Simulator below has been done; what passed and the one check that needed a second run are in the table. **Nothing marked Live has been done.** You played candidate 2 in Studio; racing the AI racers stayed, and the rest was redesigned: candidate 3 has bigger territories in which every present is guarded, presents that open where you stand once you are safe, Santa's Race Headquarters with a READY TO RACE button, and toy powers that can be found and seen. **Nobody has played candidate 3.** The game has never run on Roblox's servers, never on a real phone. It is a release candidate, not a finished release, until section 3 is ticked.
+**Where things stand (23 December 2026, release candidate 4):** you played candidate 3 in Studio and approved the core game: territory sizes, the presents and where they are, meeting the reindeer, the escapes, opening in the safe zone, automatic toy effects, toy rewards, racing the AI racers, how a race starts, and playing again. You asked for more, and candidate 4 is that: all nine reindeer as levels, Beacon as the final boss with a finale of his own, magic buttons rebuilt, a banner and a trail from one level to the next, a better-looking headquarters and AI racers, a longer wait from Gentle AI racers, and the listed screen defects fixed. The results of the automated runs are in the table below. **Nothing marked Live has been done. Nobody has played candidate 4.** The game has never run on Roblox's servers, never on a real phone. You have not approved the difficulty. It is a release candidate, not a finished release, until section 3 is ticked. Section 10 is the shortest responsible path from here to a public game.
+
+Three things in candidate 4 differ from what you saw or proposed, and are yours to accept or send back (section 9 has each):
+
+- **The order of the levels** is Comet, Cupid, Prancer, Donner, Vixen, Dasher, Blitzen, Dancer, Beacon. It is not the order you proposed.
+- **The territories are about a quarter narrower** from side to side than the ones you approved, because nine now share the circle that seven shared.
+- **Red presents on Dasher's and Blitzen's levels are harder** than they were in candidate 3: a pretend player with no toys brings one home about half as often. Gold presents there are about the same, and green ones a little easier.
 
 ## 1. Done by the developer
 
-All on one Windows 11 PC in Roblox Studio, in one run on the night of 21 to 22 December 2026, on the game code of this candidate. The run before it found a fault in the game (racers could walk into the back of the winners' podium), which was fixed; TESTING.md, "What failed on the way", has that and the test faults.
+All on one Windows 11 PC in Roblox Studio, on the game code of this candidate.
+
+The whole regression was run twice, in the night of 22 to 23 December 2026. The first run (run A, 22 December, 20:03 to 22:56) found one fault in the game's screen and three places for presents that failed the map check; a fourth failed check was a fault in a test. All were dealt with in one commit, and the regression was run again on that final code (run B, from 23:19). The results below are run B's unless a row says run A. What failed, and what was done, is in TESTING.md, "What failed on the way".
 
 | Done | Kind | Result |
 | --- | --- | --- |
-| [x] Rule tests: race rules, AI racers, saving and trophies, the test switch | Automated | 129 passed, 0 failed |
-| [x] **Every territory's plan and every present**: no gap, crawl-through or sledge run blocked; pretend players take each of the 280 presents and run home; none can be taken without a chase; every green one comes home without toys | Automated (simulation) | 5 passed, 0 failed. Two gold places came home only with toys (section 9) |
-| [x] The publish file: no test code, no review tools, one reader of players' messages, none of the unwanted services, saving off, then attacked by two clients | Automated | 38 passed, 0 failed |
-| [x] **A new player's first minutes**: headquarters, READY TO RACE, the start, a guarded present, the escape, OPEN PRESENT, the first toy and its button, on to the second reindeer, with five AI racers | Automated | 67 passed, 0 failed |
-| [x] **Every toy power** used on a real client and measured, with what the screen shows | Automated | 57 passed, 0 failed |
-| [x] **One person and five AI racers**: a whole race that an AI racer wins by itself, then a rematch | Automated | 44 passed, 0 failed |
-| [x] **Three people and three AI racers**: arriving in a running race, dropping out, coming back, a person winning | Automated | 59 passed, 0 failed |
-| [x] **Six people, no AI racers**; one leaves and an AI racer fills in | Automated | 30 passed, 1 failed in the run: the first player's device gave no picture of its screen when the test asked, 1.5 seconds into the lobby (a fault of the test's timing; every later check passed). The test now waits for the screen; run again twice: 31 passed, 0 failed both times. The three other sessions that share that test code were run again too: 59, 44 and 43 passed, 0 failed |
-| [x] Two people and four AI racers, five races in a row, nothing leaked | Automated | 43 passed, 0 failed |
-| [x] Two clients, a whole people-only game with headquarters, streaming, cheating attempts, rematch | Automated | 131 passed, 0 failed |
-| [x] Screen layout with six racers in the table, on the PC window and eleven modelled screens | Automated | 38 passed, 0 failed |
-| [x] Three clients; four clients; six clients, a full server (people only) | Automated | 45, 48 and 50 passed, 0 failed |
-| [x] Four clients, five races in a row; six clients, twelve races in a row (people only; nothing leaked) | Automated | 46 and 76 passed, 0 failed |
-| [x] The two- and four-client games and the one- and three-person games with AI racers, with only 110 studs of the world on each device | Automated | 130, 48, 44 and 59 passed, 0 failed |
-| [x] One client alone, all seven levels | Automated | 9 passed, 0 failed (182 seconds, not caught) |
-| [x] The Studio-only review tools: the panel, all seven level buttons, every toy, refill, and the switch that keeps them off anywhere else | Automated | 34 passed, 0 failed |
-| [x] Screen layout on five simulated phones and tablets, six racers in the table | Simulator | all five passed (16 or 17 checks each, 0 failed) |
-| [x] How long races against AI racers last on each difficulty, and how three kinds of pretend player fare | Automated (simulation) | TESTING.md, "How fast the AI racers are" |
-| [x] Difficulty with no toys and with three bags of toys, every present on every level | Automated (simulation) | TESTING.md, "Difficulty tables"; two open questions in section 9 |
-| [x] Adversarial clients: teleporting, speed, forged and flooded messages, far-away prompts, OPEN and READY sent at the wrong time, positions that are not numbers | Automated | in the rule tests, `play`, `slice` and `release` above |
-| [x] Test code and review tools kept out of the publish file | Automated | checked by the build and by `release` |
-| [x] Built from a clean checkout | Automated | a fresh clone of the committed code builds the same publish file, byte for byte |
-| [x] Security review of what candidate 3 adds | Review | SECURITY.md |
+| [x] Rule tests: race rules (Beacon's light, mark and charge among them), AI racers, saving and trophies, the test switch | Automated | 134 passed, 0 failed |
+| [x] **Every territory's plan and every present**, nine territories: no gap, crawl-through or sledge run blocked; pretend players take each of the 360 presents and run home; none can be taken without a chase; every green one comes home without toys, Beacon's included; none is out of reach with toys; on the eight levels before the boss no more than one in twenty red and gold places is out of reach without toys; Beacon's red and gold places counted by themselves | Automated (simulation) | 6 passed, 0 failed. No place without a chase; every green present home without toys; 6 of the 192 red and gold places before the boss out of reach without toys (9 allowed), all six home with toys; 11 of Beacon's 24, each home with toys |
+| [x] The publish file: no test code, no review tools, one reader of players' messages, none of the unwanted services, saving off, nine levels with Comet first and Beacon last, then attacked by two clients | Automated | 38 passed, 0 failed |
+| [x] **A new player's first minutes**: headquarters, READY TO RACE, the start, a guarded present, the escape, OPEN PRESENT, the first toy and its button, on to the second reindeer, with five AI racers | Automated | 86 passed, 0 failed |
+| [x] **Every toy power** used on a real client and measured, with what the screen shows | Automated | 62 passed, 0 failed |
+| [x] **Beacon, the final boss** (`boss`): one client goes to level nine with the review tools, stands in his light, is marked and charged, then tries to bring one of his presents home; finishing his level ends the race, and the finale is checked (every screen told that Beacon is beaten, the northern lights out, the champion's star over the winner) | Automated | 18 passed, 0 failed (one client, so the finale is checked on one screen) |
+| [x] **One person and five AI racers**: a whole race of nine levels, then a rematch | Automated | 51 passed, 0 failed; an AI racer won the Gentle race in 15 minutes 25 seconds, with the test's shorter waits |
+| [x] **Three people and three AI racers**: arriving in a running race, dropping out, coming back, a person winning | Automated | 61 passed, 0 failed |
+| [x] **Six people, no AI racers**; one leaves and an AI racer fills in | Automated | 33 passed, 0 failed |
+| [x] Two people and four AI racers, five races in a row, nothing leaked | Automated | 44 passed, 0 failed |
+| [x] Two clients, a whole people-only game of nine levels with headquarters, streaming, cheating attempts, rematch | Automated | 139 passed, 0 failed; the race took 4 minutes 8 seconds |
+| [x] Screen layout with six racers in the table, on the PC window and the modelled screen sizes, with the rebuilt screen | Automated | 51 passed, 0 failed: the PC window and eleven modelled screen sizes |
+| [x] Three clients; four clients; six clients, a full server (people only) | Automated | `crowd3`: 45 passed, 0 failed. `crowd4`: 48 passed, 0 failed. `crowd6`: 50 passed, 0 failed |
+| [x] Four clients, five races in a row; six clients, twelve races in a row (people only; nothing leaked) | Automated | `soak`: 46 passed, 0 failed. `soak6`: 76 passed, 0 failed. Over the twelve races a device's total memory rose from 1,829 to 1,904 MB; the game's own share moved between 775 and 805 MB and its check passed (TESTING.md, section 4) |
+| [x] The sessions repeated with only a small part of the world on each device (`--tight-streaming`) | Automated | On the final code, in a run of their own after the second regression: all four passed (139, 48, 51 and 61 checks, 0 failed). Before the fixes they had passed too |
+| [x] One client alone, all nine levels | Automated | 11 passed, 0 failed; 235 seconds, not caught |
+| [ ] The Studio-only review tools: the panel, all nine level buttons, every toy, refill, and the switch that keeps them off anywhere else | Automated | 38 passed, 0 failed |
+| [x] Screen layout on simulated phones and tablets, six racers in the table | Simulator | Five devices, 18 or 19 passed each, 0 failed. Not real devices |
+| [x] How long races of nine levels last against AI racers on each difficulty, and how four kinds of pretend player fare (the young player is new) | Automated (simulation) | Among the AI racers: Gentle 24:33 and 26:10, Normal 9:36 and 9:06, Tough 3:53 and 4:38. Against Gentle the young pretend player won 2 of 3 races, the steady and the quick one 3 of 3, the slow one none; alone, the slow one did not finish in 50 minutes (TESTING.md, section 2) |
+| [x] Difficulty with no toys and with bags of toys, every present on every level | Automated (simulation) | Tables in TESTING.md, section 2. Toys on Dasher's and Blitzen's levels stay an open point (section 9) |
+| [x] Adversarial clients: teleporting, speed, forged and flooded messages, far-away prompts, OPEN and READY sent at the wrong time, positions that are not numbers | Automated | Passed in `unit`, `play`, `slice` and `release` |
+| [x] Test code and review tools kept out of the publish file | Automated | `release`: 38 passed, 0 failed; the build reports 29 scripts, "no test code and no review tools" |
+| [x] Built from a clean checkout | Automated | A fresh clone builds the same publish file and the same review file, byte for byte |
+| [x] Headquarters and AI racers' looks built in before the final regression | Automated | Yes: both full runs were on code that has them. Their checks passed in run B in `slice` (the start line, six start places, the race clock and the podium; five outfits, "AI" on chest and back, eleven acts), in `rivals1` and `rivals3`, and in the rule test of the outfits |
+| [x] Security review of what candidate 4 adds | Review | SECURITY.md, "Release candidate 4" |
 | [x] Roblox's current publishing rules researched (candidate 1; not repeated) | Research | PUBLISHING.md |
 | [ ] Two independent servers of the published game | Live | **not possible before publishing** (section 5) |
 | [ ] Anything on Roblox's servers or a real device | Live | **not done** (section 3) |
-| [ ] Anybody playing candidate 3 | People | **not done** (section 4) |
+| [ ] Anybody playing candidate 4 | People | **not done** (section 4) |
+
+The boxes in the "Done" column of the Automated and Simulator rows are left empty until the final results are written in: a row is done when its result is there.
 
 What these runs do and do not show is set out in [TESTING.md](TESTING.md). The security review is [SECURITY.md](SECURITY.md).
 
@@ -49,8 +61,8 @@ What these runs do and do not show is set out in [TESTING.md](TESTING.md). The s
 
 - [ ] Read the pull request and this page.
 - [ ] **Account** (PUBLISHING.md, step 1): age check and creator verification done; 2-step verification on.
-- [ ] **Play it in Studio.** Open `build/ReindeerRun.rbxlx`, press Play, then READY TO RACE in the game. You race five AI racers (section 4 has what to look for). Then **Server & Clients** with 2 players: two people and four AI racers.
-- [ ] **Listen to the game.** While you are there, listen for two minutes: the music box, the grab jingle, the warning sound, a toy opening, a power, the shield bursting. Every player can switch music and sounds off in Settings. If the music is not pleasant enough to ship, set `VOLUME = 0` near the top of `src/client/Music.luau` and rebuild, or put the id of a Creator Store track in `Config.MUSIC_SOUND_ID`.
+- [ ] **Play it in Studio.** Open `build/ReindeerRun.rbxlx`, press Play, then READY TO RACE in the game. You race five AI racers. Section 4 has the acceptance walkthrough for candidate 4 and how to jump to any level with the review file. Then **Server & Clients** with 2 players: two people and four AI racers.
+- [ ] **Listen to the game.** While you are there, listen for two minutes: the music box, the grab jingle, the warning sound, a toy opening, a power, the shield bursting. Listen on Beacon's level and at the finale too. Every player can switch music and sounds off in Settings. If the music is not pleasant enough to ship, set `VOLUME = 0` near the top of `src/client/Music.luau` and rebuild, or put the id of a Creator Store track in `Config.MUSIC_SOUND_ID`.
 - [ ] **Title.** Search Roblox for the exact title (PUBLISHING.md, "Names and characters").
 - [ ] **Decide** about the Kids and Select fee only after step 3.13 below.
 
@@ -60,20 +72,20 @@ Build and publish exactly as in PUBLISHING.md, step 2. Leave the audience on **P
 
 | # | Check (Live) | How | What you should see |
 | --- | --- | --- | --- |
-| 3.1 | The server starts | On a PC, in the game, press **F9**, choose **Server** | A line `[ReindeerRun] v1.0.0-rc3 ready: 7 reindeer levels, room for 6 players, … AI racers on (Gentle, up to 6 racers), lifetime stats this visit only - saving switched off in Config` and no red lines |
+| 3.1 | The server starts | On a PC, in the game, press **F9**, choose **Server** | A line `[ReindeerRun] v1.0.0-rc4 ready: 9 reindeer levels, room for 6 players, … AI racers on (Gentle, up to 6 racers), lifetime stats this visit only - saving switched off in Config` and no red lines |
 | 3.2 | Server size is six | The same line | `room for 6 players`. If it says another number, set it (PUBLISHING.md, step 3) |
-| 3.3 | Headquarters and loading | Join on each device | A loading card, then Santa's Race Headquarters: the start line with the AI racers standing on it, a big READY TO RACE button, and Play With Friends, Toy Book, Controls and Settings. Nothing cut off on the phone. **No race starts until you press the button** |
-| 3.3a | A race alone | Press READY TO RACE | You are on the start line with five figures, each with "AI racer" under its name and "AI" on its back; a 3-2-1 counts down; the standings list six racers, five of them "AI …" in pale blue; they walk into Comet's meadow, take presents and come back |
-| 3.3b | A present, start to finish | Play level one on each device | Every present is near Comet or beyond her (none by the gate). Grabbing wakes her and she chases you. Over the green line an OPEN PRESENT button appears; it opens there. The first toy has a button, and the game asks you to press it |
+| 3.3 | Headquarters and loading | Join on each device | A loading card, then Santa's Race Headquarters: the gateway, the start grid with the AI racers standing on its numbered places, the sign and the two race clocks over the line, a big READY TO RACE button, and Play With Friends, Toy Book, Controls and Settings. Nothing cut off on the phone. **No race starts until you press the button** |
+| 3.3a | A race alone | Press READY TO RACE | You are on the start line with five figures in five different outfits, each with "AI racer" under its name and an "AI" bib on its chest and back; a 3-2-1 counts down; the standings list six racers, five of them "AI …" in pale blue; they walk into Comet's meadow, take presents and come back |
+| 3.3b | A present, start to finish | Play level one on each device | Every present is near Comet or beyond her (none by the gate). Grabbing wakes her and she chases you. Over the green line an OPEN PRESENT button appears; it opens there. The first toy has a button with a TRY IT bubble. After opening, a banner says LEVEL 1 COMPLETE! and then NEXT: LEVEL 2 - CUPID, and the sparkle trail leads to her way in |
 | 3.4 | Two players, one race | The second player joins while the first is racing, and presses READY TO RACE | The same sleigh name under the standings on both screens. **The race is not restarted**: one AI racer disappears, the newcomer starts on the start line at level 1, and the standings show two people and four AI racers. If the sleigh names differ, the second player uses the Roblox menu → Friends → Join |
-| 3.4a | Starting together | Two players at headquarters; one presses READY TO RACE | The clock over the start line counts down from 20; when the second presses too it drops to 5. If the second never presses, the race starts without them, and they can join it later with the same button |
+| 3.4a | Starting together | Two players at headquarters; one presses READY TO RACE | The race clocks beside the start line count down from 20; when the second presses too it drops to 5. If the second never presses, the race starts without them, and they can join it later with the same button |
 | 3.5 | Play With Friends | Press it on one device | Roblox's invite window opens; the friend gets the invitation, accepts, and arrives in the same sleigh. On an account that Roblox does not let send invitations, a note says so and suggests joining from the Friends list: that is Roblox's setting doing its job |
 | 3.6 | Joining late | A third person joins mid-race and presses READY TO RACE | They race at once, from level 1; another AI racer has made way |
 | 3.7 | Leaving and returning | One player closes the game mid-race and rejoins within a minute | They carry on at the level, toys and hearts they had (an AI racer that moved in after 20 seconds gives the place back) |
-| 3.8 | The world arrives in time | On the phone, walk from the village to the far end of each of the seven territories (they are nearly twice the size they were in candidate 2) | No "gameplay paused" overlay for more than a moment; the reindeer and presents are there when you arrive; the arrow always points somewhere sensible; AI racers do not pop in and out in front of you |
-| 3.9 | Speed on a real phone | Roblox menu → Settings → turn on **Performance Stats** | Frame rate while running through a territory with AI racers about. Below about 25: tell me the device and the number. Note whether "Fewer effects" switched itself on (Settings at headquarters) |
-| 3.10 | Touch controls | Play a level on the phone | READY TO RACE, the grab button and OPEN PRESENT easy to hit; power buttons under the right thumb; nothing under the thumbstick, the jump button or the chat |
-| 3.10a | Name tags | Stand at headquarters with the AI racers on the line, then follow one into a territory | Every name can be read; none covers another; none shows through a wall or a building |
+| 3.8 | The world arrives in time | On the phone, walk from the village to the far end of each of the nine territories (Starlight Summit is the deepest) | No "gameplay paused" overlay for more than a moment; the reindeer and presents are there when you arrive; the arrow always points somewhere sensible; AI racers do not pop in and out in front of you |
+| 3.9 | Speed on a real phone | Roblox menu → Settings → turn on **Performance Stats** | Frame rate while running through a territory with AI racers about, and on Starlight Summit while Beacon's light sweeps. Below about 25: tell me the device and the number. Note whether "Fewer effects" switched itself on (Settings at headquarters) |
+| 3.10 | Touch controls | Play a level on the phone | READY TO RACE, the grab button and OPEN PRESENT easy to hit; power buttons beside the right thumb, each with its state in words and no key caps; nothing under the thumbstick, the jump button or the chat |
+| 3.10a | Name tags | Stand at headquarters with the AI racers on the line, then follow one into a territory | Every name can be read; none covers another; none shows through a wall or a building; none runs through the row of level numbers at the top; far-away tags fade out |
 | 3.11 | Movement checks are quiet | After two races, F9 → Server → the newest `[ReindeerRun] sleigh …` line | It ends `Too fast: 0/0`. Any other numbers mean the game thought an honest player ran too fast: tell me the numbers and what the connection was like |
 | 3.12 | Chat | Type in Roblox's chat on an account allowed to chat | Messages appear as in any Roblox game; a restricted account cannot chat |
 | 3.13 | A child's own account | PUBLISHING.md, step 6 (needs the game public, so do it after section 5) | Whether the child can open the game, with or without the parent's Allow |
@@ -82,70 +94,58 @@ Build and publish exactly as in PUBLISHING.md, step 2. Leave the audience on **P
 
 ## 4. People
 
-Play at least two whole races with two or more people, one of them a child who has not seen the game. Watch without helping.
+Two things, in this order: your own acceptance walkthrough of candidate 4 in Studio (below), then at least two whole races with two or more people, one of them a child who has not seen the game. Watch without helping.
+
+### Owner acceptance walkthrough for candidate 4
+
+What you approved in candidate 3 is not asked again here. This is what changed since. The left column is what to do; the right is what to look for. Nobody has played any of it: everything the developer can say rests on automated runs in Studio (section 1), and none of those can say whether it is clear, fair or exciting.
+
+Start in the game file (`build/ReindeerRun.rbxlx`, Play, READY TO RACE) for rows 1 to 5. Use the review file for rows 6 to 13, so that you need not win eight levels to meet Beacon (see "Jumping to any level" below). Rows 14 and 15 are a whole race in the game file.
+
+| # | Do | Look for |
+| --- | --- | --- |
+| 1 | **Headquarters.** Arrive and look round before pressing anything | A gateway, a start grid with a chequered line and places numbered 1 to 6, a sign over the line, two race clocks you can read from the line and from behind it, a podium with three heights marked 1, 2, 3, bunting, a plate at every territory's way in. Does it read as one place, and as a race? Is the sign clear of the countdown panel? |
+| 2 | **AI racers.** Look at the five on the grid, then follow one into a territory | Five different outfits (a skater, an elf, a sledge racer, a candy cane, a snowball puffer), each in its own colour, "AI" on chest and back. Name tags on plates with "AI racer" on a second line; none through a wall, none over another, none through the level row at the top, fading with distance. Standing, walking, running, carrying, casting, a jump for joy, a stumble when caught |
+| 3 | **The new buttons.** Open your first present and press the button it gives | A TRY IT bubble on the first button. The four states in words: READY; ON! while it works; a bar and the seconds while it rests (not over the key letter); and a reason when it cannot be used: NO SPARKS, IT IS ASLEEP, CHASE ONLY. Sparks as tokens beside the hearts while you carry a present. Something happens on the button the moment you press it. The AUTO strip is big enough to read |
+| 4 | **From one level to the next.** Open a present and keep walking | "LEVEL 1 COMPLETE!", then "NEXT: LEVEL 2 - CUPID" with the place and what she is known for. Play does not stop. The sparkle trail leads round walls and round the podium by a way you can walk, and a column of light stands at the next way in. Was it ever unclear where to go? |
+| 5 | **The chase warning.** Take a present and run | The warning is on the screen with an arrow towards the reindeer, not hidden behind the present you carry |
+| 6 | **Nine levels and their order.** In the review file, visit each in turn | Comet, Cupid, Prancer, Donner, Vixen, Dasher, Blitzen, Dancer, Beacon. This is not the order you proposed (section 9). Does the difficulty rise sensibly? Do the seven territories you approved still feel large enough now that they are a quarter narrower? |
+| 7 | **Prancer's fairground** (level 3) | A fence with turnstiles, a midway between hedges, the carousel square where he naps, market stalls, a big top, a carousel. Quick little pounces one after another: is each one announced in time to leave the ring? Is it right for a third level? |
+| 8 | **Dasher in the cave** (level 6), **Blitzen** (7), **Dancer** (8). Try each with no toys, then with toys | The same territories and moves as candidate 3's levels 5, 6 and 7, with new numbers. Dasher and Blitzen charge much more often than you saw, each charge with a longer warning. With no toys: are there too many dodges, or is each one fair? With toys: do two button presses still get you home by themselves? Are the red and gold presents on these two levels still worth trying, or hopeless? |
+| 9 | **Beacon: the light** (level 9; in the review file do not press ALL MAGIC TOYS for this row) | Starlight Summit: the ridge, the ice bridges, standing stones, crystal spires, ice caves, his plateau, the North Star, northern lights overhead. Take a present. His antlers brighten for about a second, then a beam sweeps slowly, with a patch of light on the ground. Is the warning long enough? Can you tell where the light is? Stand behind rock or a spire: it should not find you. Stand in the open on the far side of a crevasse: it should |
+| 10 | **Beacon: the mark and the charge** | Let the light find you. A steady gold star over you for a few seconds; no heart and no present lost. Hide in an ice cave while marked: it should not hide you. A lane of light for about a second, then the charge, aimed at where you stood; it should cross a crevasse. Step out of the lane: it should miss. Is it fair? Is anything frightening, or does anything flash? Try it again with "Fewer effects" on: the patch should be flat with no glow |
+| 11 | **Beacon: bringing a present home.** Try a green present with no toys, then with toys; then a red or a gold one with toys | A green present, beside his bed, should be possible with no toys, and not automatic with them. His red and gold presents are meant for racers with toys: they should be the hardest prizes in the game, not hopeless. This is the hardest level and the one nobody has played: say whether it is too hard, too easy or right |
+| 12 | **The finale.** Open one of Beacon's presents in the safe zone | "BEACON IS BEATEN!" and your win on the screen; the northern lights over the village; a gold CHAMPION star over you; the podium; more and bigger fireworks on the winner's own screen than the other racers see; confetti. Does it feel different from finishing an ordinary level, and like winning? |
+| 13 | **Results and RACE AGAIN** | The results card: winner, standings, race time, your own race (reindeer beaten, toys found, hearts lost, one or two lines on what you did well). RACE AGAIN is the one big button and nothing of ours is over or under it. Press it: back at headquarters, equal again |
+| 14 | **Gentle.** Play a whole race in the game file as slowly as a young child might | An AI racer that gets ahead of you should stop for a long look at each new toy (half a minute or more). Do you catch up? Could a younger child finish nine levels, and win sometimes? You have not approved the difficulty: this row is where you do, or say what to change |
+| 15 | **How long a race is** | Note the race time on the results card. Is a nine-level race the right length for the children? It ends by itself at 50 minutes |
+
+What the automated runs measured for rows 11, 14 and 15, with pretend players and not people (TESTING.md, sections 1 and 2). **Row 11:** with no toys, Beacon's green presents come home in 70 of 96 goes, his red in 24 of 84 and his gold in 13 of 60; with a typical handful of toys a pretend runner brings home 32 of his 40 presents. **Row 14:** against Gentle the young pretend player won two of three races and was second in the third; the slow one won none (sixth, fourth and sixth), and alone it did not finish nine levels in 50 minutes, caught 80 times. **Row 15:** a race that a pretend person wins takes 4 to 10 minutes; a Gentle race that an AI racer wins against a slow person takes 19 to 26 minutes.
+
+Then tell me, for each row: good, needs work, or a release blocker. Only release blockers are fixed before publishing (section 10).
+
+### Jumping to any level (Studio only)
+
+Build the review file: `python tools/build_place.py --review`, and open `build/ReindeerRun-review.rbxlx` in Studio. Press Play. A small panel on the left has nine buttons, one for each level, named after the reindeer; the last is Beacon's and is marked "(final boss)". A press puts you at the way in to that territory (the first press at headquarters starts the race). **ALL MAGIC TOYS** gives every power at full strength and **REFILL MAGIC + HEARTS** makes the buttons, sparks and hearts ready again. **F2** hides the panel.
+
+The race rules go on working: the reindeer still chases, and a present still has to be brought over the safe line. With every toy at full strength the reindeer are far easier than they are in a race, so judge difficulty without ALL MAGIC TOYS, or in the game file.
+
+**Never publish the review file.** The file you publish, `build/ReindeerRun.rbxlx`, does not contain the panel or its code: the build leaves the `Review` folders out and refuses to finish if a trace is found, and the `release` suite checks the built file again.
+
+### With other people
 
 - [ ] **Headquarters.** Did every player understand where they were and press READY TO RACE without being told? Did anybody feel rushed into a race, or kept waiting?
-- [ ] **The territories.** Did getting a present feel like an adventure: going in, choosing one, waking the reindeer, getting away? Or like a long walk? Was any territory empty, samey or confusing to find the way out of? Did anybody find a crawl-through, a hiding place or a sledge run without being told?
-- [ ] **The presents.** Was there always one to go for? Could any be taken without the reindeer mattering? Were the green ones fair for a first try, and the gold ones exciting rather than hopeless?
-- [ ] **Opening.** Did everybody find OPEN PRESENT? Did anybody still walk to a workshop?
-- [ ] **Toys.** After the first toy, did the children press its button? Later, could they say what each of their toys does? Did they notice the powers that work by themselves (the bubble, the head-start bar, the streaks)? Which power did nobody notice?
-- [ ] Did the first-present steps (1/5 to 5/5 in the bar at the bottom) help or get in the way?
-- [ ] Which reindeer was too easy or too hard? Was a warning ever too late to dodge?
+- [ ] **Toys.** After the first toy, did the children press its button? Could they say what READY, ON! and the resting bar mean? Did anybody press a button that said NO SPARKS and understand why nothing happened?
+- [ ] **From level to level.** Did anybody not know where to go next?
+- [ ] Which reindeer was too easy or too hard? Was a warning ever too late to dodge? Was Prancer too busy for a third level?
+- [ ] **Beacon.** Did the children understand the light without being told? Did they find the shadows and the ice caves? Was being marked exciting or upsetting? Did anybody beat him, and how many tries did it take?
 - [ ] Did anyone lose a heart in a way that felt unfair?
-- [ ] Did the winner feel they had earned it, or had a lucky toy decided it?
-- [ ] Was anything frightening, confusing or boring?
-- [ ] **The AI racers.** Still fun to race? Could every name be read? Did any AI racer do something silly (stand still for ages, walk into a wall, ignore a reindeer)?
+- [ ] Did the winner feel they had earned it, or had a lucky toy decided it? Did the finale feel like a reward?
+- [ ] Was anything frightening, confusing or boring? Was a nine-level race too long for anybody?
+- [ ] **The AI racers.** Still fun to race? Could every name be read? Did any AI racer do something silly (stand still for ages when it was not ahead, walk into a wall, ignore a reindeer)?
 - [ ] **Difficulty.** The game ships on Gentle. Too easy for the children: set `Config.RIVAL_DIFFICULTY = "Normal"`. For yourself try Normal or Tough. Each of the five also has its own line of habits in `Config.RIVAL_ROSTER`.
 
 Levels, powers and chances are all numbers in `src/shared/Config.luau`; tell me what was wrong and by how much.
-
-### What the automated runs already show, and what only you can say
-
-For each thing on the list above. "Shown" means an automated run in Studio on the developer's PC (the run is named; TESTING.md has the detail). It does not mean a person has seen it.
-
-| What you will look at | Shown by an automated run | Only a person can say |
-| --- | --- | --- |
-| Headquarters and the start | `slice`, `rivals1`, `rivals3`: a new arrival stands behind the start line with the AI racers already on it; one READY TO RACE button; nobody who has not pressed it is raced; alone, the race starts about five seconds after the press; a 3-2-1 and a held start | whether a child finds the button without help, and whether the wait feels right |
-| Racing the AI racers | `rivals1`, `rivals3`, `rivals6`, `soakai`: they take guarded presents, are chased and caught, open where they stand once safe, use their toys, win by themselves, and make way for people | whether it feels like a race; whether Gentle suits the children |
-| The territories | `map`: every one of the 280 present places can be reached and none can be taken without a chase; no gap, crawl-through or sledge run is blocked | whether they feel like places to explore, or like a long walk |
-| Stealing and escaping | `slice`, `play`, `levels`: the nearest present is 75 studs from the safe line; the reindeer wakes and comes; the run home is a real one | whether it is exciting, and whether a catch feels fair |
-| Opening without the workshop | `slice`, `play`: OPEN PRESENT appears where the player stands once over the line, opens there, once; it cannot be opened out in the territory; it opens by itself after 20 seconds | whether anybody still walks to a workshop |
-| Toys with buttons | `powers`: all five used on a real client and measured (speed, time, the reindeer's reaction), each with words on the screen as it is pressed, each with a key and a resting count | whether a child presses them, and at the right moment |
-| Toys that work by themselves | `powers`: each has a chip on the AUTO strip; the shield has a bubble that bursts; Head Start has a bar; Swift and Trail Boots have a streak | whether anybody notices them. Swift is too small to see in the running itself, and the AUTO strip is very small on a phone |
-| On to the next reindeer | `slice`, `levels`: the hint, arrow and trail lead on; walking there took 8 seconds from the first opening | whether the way is clear without the arrow |
-| Winning and the rematch | `play`, `crowd3`, `crowd4`, `crowd6`, `rivals1`: one winner, announced once, the first three on the podium, then everybody back at headquarters with nothing carried over | whether the celebration feels like a reward. Seen in pictures: RACE AGAIN sits over the toy strip (section 9) |
-
-### Owner acceptance test for candidate 3: the developer's log
-
-The nineteen questions of your acceptance form, each with what the developer can say from the automated runs and the pictures. The left mark is the developer's reading of that evidence, not an answer to your question: **Good** means the tests and pictures show it working and nothing was seen against it; **Needs work** means something was seen or measured against it; **Untested** means only a person playing can say. The last column is yours. On the developer's reading: 7 good, 7 need work, 5 untested. Your form stands at 0, 0 and 19 until you have played.
-
-| # | Question | Developer's reading | What it rests on (Automated, in Studio, unless it says pictures) | Yours |
-| --- | --- | --- | --- | --- |
-| 1 | Headquarters looks professional | Needs work (small) | Pictures: the start line, the arch, the race clock and the podium are there and read as one place. Against it: from the start places the "SANTA'S RACE HQ" sign is half behind the countdown panel, and with six racers the lobby is crowded | |
-| 2 | Starting a race is intuitive | Good | `slice`: one big READY TO RACE button, a hint that says what to press, a tick and a 3-2-1 after it, and the race 5.1 seconds after the press; nobody who has not pressed is raced. The button took 3 to 4 seconds to appear on this PC | |
-| 3 | NPC appearance and labels look good | Needs work (phone) | `slice`: five AI racers side by side, every tag readable, none through a wall. Pictures: on a phone the tags run into each other and into the level dots in a crowded lobby, and two tags overlapped once on the PC | |
-| 4 | Menus and controls are easy to understand | Needs work (small) | `hud`: 26 screen states on 12 screen sizes, nothing overlapping or cut off, smallest text 11.2 pixels. Pictures: rest-time numbers are drawn over the key letters, and one hint says "press q" where the button says Q. No main menu any more: headquarters is the menu | |
-| 5 | Territories finally feel large enough | Good, by the numbers | 643,000 square studs of racing ground (357,000 in candidate 2), 288 to 398 studs deep; runs home of 118 to 334 studs on average. Against it: six of the seven are candidate 2's plans stretched, so they may feel samey. How they feel is yours | |
-| 6 | There are enough presents | Good | 40 places in each territory and 20 out at a time (28 and 14 before); a new one appears somewhere else when one is opened (rule test, and seen in `play`). Whether six racers in one territory ever find it bare was not measured | |
-| 7 | Presents require meaningful reindeer encounters | Good | `map`: pretend players took each of the 280 places six times; at none does the reindeer stay away. The nearest present is 75 studs' walk from the safe line | |
-| 8 | Escaping is exciting | Untested | Measured only: on the long runs home the reindeer is after the runner three quarters of the time and begins 1.7 charges or leaps. Against it: Comet has no charge or leap at all, and on the middle levels the longest stretch of plain running averages 9 to 14 seconds. Excitement is yours to judge | |
-| 9 | Opening presents is intuitive | Good | `slice`, `play`: OPEN PRESENT appears where the player stands once over the line, with a hint (4/5), and opens there; left alone it opens after 20 seconds. Pictures: the words over the present in the world ("SAFE! Press E to open it!") are faint | |
-| 10 | Progressing between levels is clear | Good | `slice`, `levels`: after opening, the hint, the arrow and the sparkling trail lead on; 8 seconds of walking to the next territory. Pictures: on a phone a THIS WAY! sign sits under the level panel | |
-| 11 | Active toy powers are easy to use | Good | `powers`: all five pressed on a real client and measured; each has a button with its key, words on the screen as it is pressed, a glow while it works, seconds while it rests and a reason when it cannot be used. The first toy of a race always has one, and the game asks you to try it | |
-| 12 | Automatic toy effects are noticeable | Needs work | `powers`: each has a chip on the AUTO strip; the shield has a bubble, Head Start a bar, Swift and Trail Boots a streak. Against it: the AUTO strip is very small on a phone, and one Swift toy adds 2% of speed, which nobody will see in the running | |
-| 13 | Toys feel rewarding | Untested | A gold present never holds a Common toy and every second one holds an Epic or better. Against it, from the simulations: toys may reward too much on Nova and Blitzen (38 or 39 presents in 40 come home with a typical handful) | |
-| 14 | NPC competition is enjoyable | Untested | You found it fun in candidate 2. They now use the same start line, guarded presents, opening and toys as people (`rivals1`, `rivals3`, `rivals6`, `soakai`), and no longer walk into the podium. Nobody has raced them in candidate 3 | |
-| 15 | Difficulty is appropriate | Needs work (open question) | Simulations: every level can be finished with no toys; but the slowest pretend player came third in all three races against Gentle, levels five and six are nearly certain with toys, and two gold presents come home only with toys. No number was changed; section 9 has the levers | |
-| 16 | Winning and rematching feel rewarding | Needs work (small) | `play`, `rivals1`, the crowd sessions: one winner, announced once, confetti, fireworks, the first three on the podium, RACE AGAIN, then everybody back at headquarters with nothing carried over. Pictures: RACE AGAIN and its hint sit over the toy strip | |
-| 17 | I would enjoy playing this again | Untested | Only you can say | |
-| 18 | I think the children will enjoy it | Untested | Only you and the children can say. No child has seen candidate 3 | |
-| 19 | The game feels ready for public release | Needs work | Not yet, on the developer's own rule: nobody has played candidate 3, and nothing has run on Roblox's servers or a real phone (sections 3 and 4) | |
-
-The small things marked "Needs work" in rows 1, 3, 4, 12 and 16 are small screen fixes, which would be followed by the screen-layout runs and a full regression. They were left alone so that this candidate could be finished and looked at; say the word and they are the next piece of work, together with whatever your playtest finds.
-
-### A quick look round (Studio only)
-
-To see all seven territories and every toy power without racing through six levels first, build the review file: `python tools/build_place.py --review`, and open `build/ReindeerRun-review.rbxlx` in Studio. A small panel on the left has a button for each level, ALL MAGIC TOYS and REFILL MAGIC + HEARTS (F2 hides it). It is for looking, not for judging the game: with every toy at full strength the reindeer are far easier than they are in a race. **Never publish the review file.** The file you publish, `build/ReindeerRun.rbxlx`, does not contain the panel or its code: the build leaves the `Review` folders out and refuses to finish if a trace is found, and the `release` suite checks the built file again.
 
 ## 5. Go public
 
@@ -174,7 +174,7 @@ From quickest to slowest:
 
 1. **Take it private.** Creator Hub → Audience → **Playtest**, then **Shut down all servers**. Nobody outside your testers can join. Use this first if something is wrong for children.
 2. **Previous version.** Creator Hub → the experience → Places → the place → **Version history** → choose the version before the bad one → restore it, then restart servers.
-3. **From the repository.** `git checkout <tag>`, build, publish over the top, restart servers. Tags: `v1.0.0-rc3` (this candidate), `v1.0.0-rc2` (the one you played last: presents all over the territory, opening at your own toy chest, a menu instead of headquarters), `v1.0.0-rc1` (smaller territories, no AI racers), `v0.6` and `v0.5-alpha` (the family test versions). **Do not make v0.6 or v0.5 public:** they contain the server-gathering system, which moves players between servers, and the Rudolph name. They are safe as private playtest versions only.
+3. **From the repository.** `git checkout <tag>`, build, publish over the top, restart servers. Tags: `v1.0.0-rc4` (this candidate), `v1.0.0-rc3` (the one you played last: seven levels, Nova in the cave, the old screen), `v1.0.0-rc2` (presents all over the territory, opening at your own toy chest, a menu instead of headquarters), `v1.0.0-rc1` (smaller territories, no AI racers), `v0.6` and `v0.5-alpha` (the family test versions). **Do not make v0.6 or v0.5 public:** they contain the server-gathering system, which moves players between servers, and the Rudolph name. They are safe as private playtest versions only.
 
 While saving is off, no rollback can lose player data: there is none. Once saving is on, a rolled-back game will show but never write records made by a newer version (tested against the pretend store).
 
@@ -196,6 +196,8 @@ What this cannot show: storage failures and slow responses, which only the prete
 
 ## 9. Known limitations at release
 
+Still true from candidate 3:
+
 - Not yet run on Roblox's servers or on a real phone in this version, and not yet played by people (sections 3 and 4).
 - Young children's accounts may not be able to open a public game until Roblox's Kids and Select evaluation is passed, unless a parent's Allow works (PUBLISHING.md).
 - The Toy Book and trophies last for one visit until saving has been verified.
@@ -203,14 +205,60 @@ What this cannot show: storage failures and slow responses, which only the prete
 - A connection that freezes for more than about two and a half seconds while a present is being carried costs the present and a heart, as if caught. Shorter freezes are forgiven.
 - The music and sounds are simple.
 - A game controller has only basic buttons (X opens a present, Y is READY TO RACE, L1 and R1 are the first two powers); the screen does not show them and they have not been tried with a controller. Keyboard and touch are the tested ways to play.
-- **AI racers:** how good they are is one setting for the whole game, built into the file (Gentle); players cannot choose it. They are simple figures, not Roblox avatars; they walk and run but do not jump; people walk through them.
-- **Territories:** Comet's meadow was laid out afresh for candidate 3. The other six are candidate 2's plans stretched over the bigger ground, with the presents laid out again round the reindeer. They have the same walls, hiding places and landmarks as before, further apart.
-- **Hard presents:** with no toy powers, most tries for a red or gold present on the last two levels end in a catch. Two gold places (one in Blitzen's territory, one in Dancer's) were not brought home once in 18 tries by pretend players with no toys; with toys they came home in about half to two thirds of the tries, so they are kept as the hardest prizes. Green presents can be brought home on every level with no powers at all.
-- **Gentle may still be too quick for a slow player.** In the simulations the slowest pretend player (who stops often and never uses a power) came third in all three races against Gentle AI racers, with three or four levels done; in candidate 2 that player won two of three. The territories are deeper now, so a slow walker loses more time than the AI racers do. Whether a real child is like that pretend player is not known. If the children never win, the levers are in `Config.luau` (`RIVAL_...`).
-- **Toys may make levels five and six too easy.** In the simulations a pretend runner with a typical handful of toys, used well, brought home 38 or 39 of the 40 presents on Nova and on Blitzen. Vixen and Dancer stayed a gamble whatever the bag (about half to two thirds came home with the luckiest one). A pretend runner never panics and always remembers its buttons, so a child will do worse; whether those two levels are too easy once a player has toys is for the playtest. The levers are the reindeer's `magic` numbers and the toy chances in `Config.luau`.
-- **The first screen.** On the developer's PC the READY TO RACE button was on the screen three to four seconds after the test began to look for it; in one run on a busy PC it was not there after one and a half seconds. How long it takes on a real phone is not known (section 3.3).
-- **Seen in pictures and not changed** (small things, left alone so that this candidate could be finished; TESTING.md, section 5): after a win, RACE AGAIN and its hint sit over the toy strip; on a phone the TIME OUT dimming stops short of the screen's edges, name tags can run into the level dots and into each other in a crowded lobby, and the AUTO strip is very small; rest-time numbers are drawn over the key letters on the buttons; the "is chasing!" label is often hidden behind the carried present; one hint says "press q" where the button says Q.
-- **The review panel** (section 4, "A quick look round") exists only in the separate review file and only in Studio. It has been pressed by an automated test, not by a person.
+- **AI racers:** how good they are is one setting for the whole game, built into the file (Gentle); players cannot choose it, and a choice for private servers was considered and not added. They are simple figures, not Roblox avatars; they walk and run but do not jump; people walk through them.
+- **The first screen.** How long READY TO RACE takes to appear on a real phone is not known (section 3.3).
+- **The review panel** (section 4, "Jumping to any level") exists only in the separate review file and only in Studio. It has been pressed by automated tests, not by a person.
 - **Swift** adds very little speed by design (2% for one toy, 8% for all four). It is shown by a streak and a chip; nobody will see it in the running itself.
 - A seventh player in a server (only possible if server size is not six) waits for the next race.
-- A race that reaches its 25-minute limit has no winner.
+
+New in candidate 4, or changed by it:
+
+- **Nobody has played against Beacon.** His light, his mark and his charge have been through rule tests and one automated session. Whether he is exciting, fair, too hard or too easy for the family's ages, and whether a child understands the light without being told, only people can say. His numbers are in his entry in `Config.LEVELS` (`beam`, `charge`, `speed`, `magic`).
+- **The level order is not the one you proposed.** You proposed Dasher, Dancer, Prancer, Vixen, Comet, Cupid, Donner, Blitzen and then the boss, as a provisional order. The game has Comet, Cupid, Prancer, Donner, Vixen, Dasher, Blitzen, Dancer, Beacon, so that every territory you approved keeps the reindeer and the difficulty you approved; only the cave needed a new owner, the one new ordinary territory comes early, and Beacon is last. **A decision for you.** To change it, reorder the entries in `Config.LEVELS`: that one change is all the game needs. But each reindeer's numbers were tuned for its place in the order, so every level would have to be measured again (the `map` check and the difficulty tables), and the full regression run again.
+- **Territories are about a quarter narrower than the ones you approved.** Nine wedges share the circle that seven shared (GAME-DESIGN.md, "The world"). The seven old territories are as deep as they were and have the same walls, hiding places and landmarks; there is less room from side to side. Loose scenery was cut by about a fifth in each. Whether they still feel large enough is yours to say. Making them wider would need a bigger village circle, which lengthens every walk and means laying out and measuring every territory again.
+- **Red presents on Dasher's and Blitzen's levels are harder than in candidate 3.** With no toys a pretend player brings a red present home in 33 of 84 goes on Dasher's level (the cave had 65) and in 24 of 84 on Blitzen's (it was 59): about half as often. Gold is about the same (29 of 60 from 35, and 25 from 21) and green a little easier (63 of 96 from 54, and 74 from 65). Green presents on every level still come home for a pretend player with no toys; the `map` check fails otherwise. On the eight levels before the boss the check allows one in twenty red and gold places to be out of reach without toys. Six of the 192 are: one on Vixen's level, two on Dasher's and three on Blitzen's. All six come home with toys.
+- **Beacon's red and gold presents are meant for racers with toys.** The `map` check counts them by themselves: each must come home for a pretend player who has toys and uses them, and they are not held to the one in twenty. His green presents, beside his bed, must come home with no toys, like every level's. The developer measured his level the other way round at first (red easier than green) and moved the first search of a chase, and later three of his green presents, until the green presents were the fairest. The final measure with no toys: green 70 of 96 goes, red 24 of 84, gold 13 of 60. Eleven of his 24 red and gold places come home only with toys.
+- **Two new territories nobody has walked.** Prancer's fairground and Beacon's summit were drawn for candidate 4. Six of the seven older ones are still candidate 2's plans (stretched for candidate 3, narrowed now); Comet's meadow was drawn afresh for candidate 3.
+- **Dasher and Blitzen charge much more often than the levels you approved**, each charge with a longer warning; Dancer rests a little longer; toy magic wears off sooner on the last four levels (GAME-DESIGN.md, "The reindeer", has the table against candidate 3). This is the answer to candidate 3's open point that a handful of toys made two late levels nearly automatic: two button presses should no longer cover a whole run home, while a racer with no toys gets more dodges, and easier ones. Some numbers are easier than you played and some are harder. Nobody has played the result. (Giving those two levels one spark instead of two was tried first, measured, made no difference, and was dropped: every present holds two sparks.) What the tables measured afterwards is in the figures under this list: the point is only partly answered.
+- **Gentle is not approved.** Gentle AI racers now wait much longer when they are ahead of every person (half a minute to a minute for every level ahead, two and a half minutes at most). A much longer wait still was tried first (twice the patience, up to four minutes): it stretched a race to over half an hour without helping the slowest pretend player, who is held back by being caught, not by the AI racers, so the moderate setting was kept. Whether Gentle gives a younger child a reasonable chance over nine levels has not been tried with a child. If the children never win, or always win, the levers are in `Config.luau` (`RIVAL_...`); if a child is caught too often to finish, the lever is the reindeer, not the AI racers.
+- **A nine-level race is longer.** The time limit is 50 minutes (it was 25). A race that reaches it has no winner and no finale. Whether a whole race is too long for a young child is for the playtest.
+- **The new screen has been seen only by automated checks** in Studio and in Studio's Device Simulator. The defects listed in candidate 3 are fixed there; whether a child reads READY, ON! and NO SPARKS as meant, and how the buttons sit under a thumb on a real phone, is not known.
+
+**The difficulty figures for this candidate.** All are simulations with pretend players (TESTING.md, sections 1 and 2), not people.
+
+- **Out of reach without toys:** six of the 192 red and gold places on the eight levels before the boss (one on Vixen's, two on Dasher's, three on Blitzen's), and eleven of Beacon's 24. All of them come home with toys; one of Beacon's red places only with the Mythic toy.
+- **Gentle:** the young pretend player won two of three races against Gentle and was second in the third, with eight levels done. The steady and the quick one won all three. The slow one won none, with one, four and two levels done when an AI racer finished after 19 to 25 minutes. Alone, the slow one did not finish nine levels in 50 minutes and was caught 80 times. Three races each is few.
+- **A typical handful of toys** (Zoom 1, Dash 1, Decoy 1, Swift 2), presents home of 40, for a beginner and a practised pretend runner: Dasher's level 31 and 34 (the cave level had 39 and 38 in candidate 3), Blitzen's 39 and 31 (38 and 34), Dancer's 20 and 15, Beacon's 32 and 32. So Dancer and Beacon are not automatic with toys, the cave level came down, and Blitzen's came down for one pretend runner and not for the other. That point of candidate 3 stays open.
+- **How long a race lasts:** a race that a pretend person wins takes 4 to 10 minutes. A Gentle race that an AI racer wins against a person who is far behind takes 19 to 26 minutes; a Normal one 7 to 11 and a half; a Tough one 4 to 5. The longest race that anybody won was 26 minutes 10 seconds, about half of the 50-minute limit.
+- **Beacon's green presents against his red ones:** with no toys, green 70 of 96 goes, red 24 of 84, gold 13 of 60 in the final run. In the first full run, before three of his green presents were moved, green was 52 of 96 with red and gold as now. The measurements made before his first search was moved are not among the final logs.
+- **Size:** 14,194 parts in the world (12,297 in candidate 3), 529 lights, and 17,658 objects on the server in the first full run (15,094 in candidate 3). Frame rates could not be read in the final run: every client window was behind another program. Nothing has been measured on a real phone.
+
+- **The longer Gentle wait that was tried and dropped** measured 36 to 38 minutes for a race of the five AI racers among themselves, and the slow pretend player still won none (tuning runs of 22 December; that log is not among the final ones).
+
+- **Seen in candidate 4's pictures and not changed** (small; none hides a control):
+  - On Beacon's bright snow the lane his charge will take looks gold, while the warning on the screen says "STOMP! Leave the red lane!" as it does for the other chargers, whose lanes do look red. The lane is the same colour on every level.
+  - The line at the bottom of the screen, "RUN back over the green line!", is red on a dark see-through bar and is harder to read over Beacon's bright snow than anywhere else.
+  - The gold "CHAMPION" words over the winner on the podium are small, and name tags of racers standing behind can sit across them.
+  - On the level-complete card the words "LEVEL 1 COMPLETE!" appear twice, once on the banner above and once on the card.
+  - The picture session could not show Vixen's woods and Dasher's cave from its staged cameras: those views were empty ground, because a camera placed far from its player looks at a part of the world that device has not been sent. Players' own views are not affected (the `--tight-streaming` sessions check that); the pictures simply have no frame of those two territories.
+
+- **The pictures are candidate 4's, and are staged.** `docs/demo-storyboard.jpg`, `docs/demo-phone.jpg` and the eight thumbnails in `release/art/` were retaken on 22 December 2026 from an automated session with plain test figures. The icon and the two logos are unchanged (the icon is a close view of Comet). There is still no video.
+
+## 10. The shortest responsible path to public release
+
+In order. Steps marked **owner** can only be done by you: they are play, judgement, account actions or publishing. Nothing on this path needs Robux unless you choose the Kids and Select evaluation (PUBLISHING.md, step 7), and that is decided after step 9, not before.
+
+1. **Owner: play candidate 4 in Studio.** The acceptance walkthrough in section 4. Say for each row: good, needs work, or a release blocker.
+2. **Developer: fix only release blockers.** Nothing else is added or changed. Every fix is followed by the regression (`python tools/studio_test.py all`; `rc` for the candidate that is published).
+3. **Owner: merge pull request 1** when content. Nobody else merges.
+4. **Owner: account checks** (PUBLISHING.md, step 1): age check and creator verification done, 2-step verification on.
+5. **Owner: publish privately**, audience **Playtest** (PUBLISHING.md, step 2), and set the server size to six (step 3).
+6. **Owner: the live checks 3.1 to 3.12** in section 3, on two devices, one of them a phone. This is the first time the game runs on Roblox's servers and on a real phone. Anything that fails goes back to step 2.
+7. **Owner: the content-ratings questionnaire, the listing, the icon and the thumbnails** (PUBLISHING.md, step 4 and "The listing"; section 5).
+8. **Owner: set the audience to Public** (PUBLISHING.md, step 5). From here strangers can join.
+9. **Owner: the two checks that only a public game allows:** a child's own account (3.13; PUBLISHING.md, step 6) and two independent servers (section 5).
+10. **Owner: watch the server log the first day** (F9, Server; section 3.11 says what to read) and pass on anything unexpected. Rolling back is section 7; the quickest way is to set the audience back to Playtest.
+
+Saving stays off through all of this. It is verified afterwards, in a private copy, by section 8, and switched on in an update of its own.
+
+This path does not wait for races with other people and a child (section 4, "With other people"). They can be played at any step from 1 on, and the private game of step 6 is the first place to play them on real devices. Until a child has played, nobody can say the game is right for children.
