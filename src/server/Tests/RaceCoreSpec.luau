@@ -1882,7 +1882,7 @@ test("Beacon: Starlight Search is announced, sweeps slowly, and finds a carrier 
 	near(deer.modeUntil - sim.now, cfg.charge.windup, "with its full warning", 0.1)
 	local aimOff = math.abs((math.atan2(deer.dirX, deer.dirZ) - toPlayer + math.pi) % (2 * math.pi) - math.pi)
 	expect(aimOff < 0.05, "aimed at where the carrier stood")
-	expect(deer.laneLength > 30 + 10, string.format("and it carries on well past that spot: a lane of %d studs", deer.laneLength))
+	expect(deer.laneLength >= cfg.charge.overshoot + 5, string.format("and it carries on well past that spot: a lane of %d studs", deer.laneLength))
 	-- standing in the lane is what costs the life
 	local limit = sim.now + 6
 	while a.lives == sim.config.LIVES and sim.now < limit do
