@@ -128,7 +128,7 @@ function BossSession.main(args)
 		end
 		task.wait(0.05)
 	end
-	check("Starlight Search: he stops and his antlers brighten before the light moves, and the player's screen is warned", sawWind and dangerWind, string.format("seen %s, warned %s", tostring(sawWind), tostring(dangerWind)))
+	check("Starlight Search: his antlers brighten before the light moves, and the player's screen is warned", sawWind and dangerWind, string.format("seen %s, warned %s", tostring(sawWind), tostring(dangerWind)))
 	check("Starlight Search: then the light sweeps - the patch on the ground and the lamp on his brow are lit, and the screen says so", sawBeam and patchLit and lampLit and dangerBeam, string.format("sweep %s, patch %s, lamp %s, warned %s", tostring(sawBeam), tostring(patchLit), tostring(lampLit), tostring(dangerBeam)))
 	if windBegan and beamBegan then
 		info(string.format("Starlight Search: the warning lasted %.1f seconds (the rules: %.1f); the light found the player %.1f seconds into its sweep (a whole sweep takes %.1f)", beamBegan - windBegan, cfg.beam.windup, (markedAt or beamEnded or os.clock()) - beamBegan, cfg.beam.seconds))

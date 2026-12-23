@@ -84,6 +84,7 @@ function PowerSession.main(args)
 	-- second (along its path), and the speed the rules allowed it, as it is on
 	-- the ground it crossed and as it would be on plain ground.
 	local paceNote = ""
+	local paceLegs = 0 -- the walk speed the server had set on the character during the last measurement
 	local said = {} -- the words on the screen just after each button power was pressed
 	local function pace(seconds)
 		local root = rootOf(P)
@@ -114,6 +115,7 @@ function PowerSession.main(args)
 			looks = looks + 1
 		end
 		looks = math.max(looks, 1)
+		paceLegs = legs / looks
 		paceNote = string.format("walk speed %.1f, %d of %d looks standing, %.1f studs as the crow flies of %.1f walked", legs / looks, stalls, looks, hypot(last.X - first.X, last.Z - first.Z), covered)
 		return covered / math.max(os.clock() - started, 0.01), allowed / looks, plain / looks
 	end
@@ -336,10 +338,13 @@ function PowerSession.main(args)
 		fetch.done = true
 	end)
 	task.wait(3)
-	local bootTravel, _, bootRule = pace(1.5)
+	local bootTravel, bootAllowed, bootRule = pace(1.5)
+	local bootLegs = paceLegs
 	snap = snapshot(P) or {}
 	local bootStep = config.POWERS.Trail.levels[1].speed
-	check(string.format("Trail Boots: with empty hands %.1f studs a second, from %.1f without them (the rules: +%d)", bootTravel, plainTravel, bootStep), near(bootRule, config.TRAVEL_SPEED + bootStep, 0.1) and bootTravel > plainTravel + bootStep * 0.4, bootTravel)
+	-- (two short measurements of a character that steers round things differ by more than the boots add,
+	-- so the proof is the walk speed the server set, and that the character covers about that much)
+	check(string.format("Trail Boots: with empty hands the server sets a walk speed of %.1f, from %.1f without them (the rules: +%d), and the character covers %.1f studs a second", bootLegs, config.TRAVEL_SPEED, bootStep, bootTravel), near(bootRule, config.TRAVEL_SPEED + bootStep, 0.1) and near(bootLegs, bootAllowed, 0.3) and bootLegs > config.TRAVEL_SPEED + bootStep * 0.5 and near(bootTravel, bootAllowed, bootAllowed * 0.15), string.format("%.2f at walk speed %.2f, allowed %.2f", bootTravel, bootLegs, bootAllowed))
 	check("Trail Boots: a streak at the player's heels shows it on their own screen", snap.fx == "trail", tostring(snap.fx))
 	waitFor(function()
 		return fetch.done

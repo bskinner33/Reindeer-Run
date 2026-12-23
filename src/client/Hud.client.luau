@@ -501,7 +501,8 @@ local toastFade = nil -- the last message fading out
 local toastWaiting = nil -- { message, color, seconds, at }: held back while a toy card is up
 local toastNow = nil -- the message on the screen: { message, color, untilAt }
 function showToast(message, color, seconds, evenOverCard)
-	if revealHolder and revealHolder.Visible and not evenOverCard then
+	if ((revealHolder and revealHolder.Visible) or modalKind == "results") and not evenOverCard then
+		-- (the results card has the middle of the screen to itself, as a toy card does)
 		toastWaiting = { message = message, color = color, seconds = seconds, at = os.clock() }
 		return
 	end
@@ -760,9 +761,18 @@ end)
 local modal = new("Frame", { Name = "Modal", BackgroundTransparency = 1, AnchorPoint = Vector2.new(0.5, 0.5), Position = UDim2.fromScale(0.5, 0.5), Size = UDim2.fromOffset(660, 470), Visible = false, ZIndex = 60 })
 modal.Parent = root
 local function closeModal()
+	local wasResults = modalKind == "results"
 	modal.Visible = false
 	modal:ClearAllChildren()
 	modalKind = nil
+	if wasResults then
+		-- a message held back while the results had the screen is shown now, if it is still news
+		local waiting = toastWaiting
+		toastWaiting = nil
+		if waiting and os.clock() - waiting.at < 8 then
+			showToast(waiting.message, waiting.color, waiting.seconds)
+		end
+	end
 end
 local function openModal(kind, title, accent)
 	closeModal()
@@ -1010,6 +1020,14 @@ openPanel.Parent = gui
 -- Results (ResultsCard) ------------------------------------------------------------------------
 local results = ResultsCard.new({ Kit = Kit, Config = Config, root = root, gui = gui, player = player, remotes = remotes, Settings = Settings, Sfx = Sfx, touch = TOUCH })
 function openResults()
+	-- the results have the screen to themselves: a message that is still up goes at once
+	toastToken = toastToken + 1
+	if toastFade then
+		toastFade:Cancel()
+		toastFade = nil
+	end
+	toast.TextTransparency, toast.TextStrokeTransparency, toastBack.BackgroundTransparency = 1, 1, 1
+	toastNow = nil
 	results:open(openModal, pressReady)
 end
 
