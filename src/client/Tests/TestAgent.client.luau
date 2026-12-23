@@ -559,7 +559,18 @@ local function snapshot()
 			end
 			local hud = player:FindFirstChild("PlayerGui") and player.PlayerGui:FindFirstChild("ReindeerRunHud")
 			local toast = hud and hud:FindFirstChild("Toast", true)
-			return { star = star ~= nil and star:IsA("BillboardGui") and star.Enabled == true, lit = lit, words = toast and toast:IsA("TextLabel") and toast.Text or nil }
+			-- the finale: the northern lights over the village and the champion's star
+			local finale = workspace:FindFirstChild("ReindeerRunFinale")
+			local crown = rootPart and rootPart:FindFirstChild("ReindeerRunChampion")
+			local crownWords = crown and crown:FindFirstChild("Words")
+			return {
+				star = star ~= nil and star:IsA("BillboardGui") and star.Enabled == true,
+				lit = lit,
+				words = toast and toast:IsA("TextLabel") and toast.Text or nil,
+				lights = finale and #finale:GetChildren() or 0,
+				crown = crown ~= nil,
+				crownWords = crownWords and crownWords:IsA("TextLabel") and crownWords.Text or nil,
+			}
 		end)(),
 		-- the owner's review panel (Studio only; see src/client/Review), if it is on the screen
 		review = (function()
@@ -1300,11 +1311,27 @@ remote.OnClientEvent:Connect(function(command, data)
 		pcall(function()
 			totalMb = game:GetService("Stats"):GetTotalMemoryUsageMb()
 		end)
+		-- rc4: the same memory by kind, as Roblox counts it, so that what the game's own objects
+		-- use (instances, scripts, signals, screens) can be told from what the engine keeps for
+		-- drawing and sound (which it fills as a player sees more of the world, and keeps)
+		local tags, own = {}, 0
+		pcall(function()
+			local stats = game:GetService("Stats")
+			for _, tag in ipairs(Enum.DeveloperMemoryTag:GetEnumItems()) do
+				local mb = stats:GetMemoryUsageMbForTag(tag)
+				tags[tag.Name] = math.floor(mb * 10 + 0.5) / 10
+				if tag.Name == "Instances" or tag.Name == "LuaHeap" or tag.Name == "Script" or tag.Name == "Signals" or tag.Name == "Gui" then
+					own = own + mb
+				end
+			end
+		end)
 		local result = {
 			world = world,
 			gui = #player.PlayerGui:GetDescendants(),
 			luaKb = gcinfo(),
 			totalMb = totalMb,
+			tags = tags,
+			ownMb = math.floor(own * 10 + 0.5) / 10,
 			fps = elapsed > 0 and math.floor(frames / elapsed + 0.5) or 0,
 		}
 		frames, elapsed = 0, 0

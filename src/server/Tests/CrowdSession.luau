@@ -852,6 +852,31 @@ function CrowdSession.soak(args)
 		info("client screen objects at the start of each later race: " .. series(clientSamples, "gui", "%d"))
 		info("client script memory at the start of each later race (KB): " .. series(clientSamples, "luaKb", "%d"))
 		info("client total memory at the start of each later race (MB): " .. series(clientSamples, "totalMb", "%.0f"))
+		-- rc4: where that memory is. "The game's own" is what scripts and the things they make
+		-- use (instances, the script heap, signals, screens): a leak of ours would show there.
+		-- The rest is the engine's (pictures, shapes, sound, physics), which it fills as a
+		-- player sees more of the world and then keeps.
+		local first, last = clientSamples[1], clientSamples[#clientSamples]
+		if first.tags and last.tags and next(first.tags) ~= nil then
+			info("client memory that is the game's own (instances, scripts, signals, screens), at the start of each later race (MB): " .. series(clientSamples, "ownMb", "%.1f"))
+			local grew = {}
+			for name, mb in pairs(last.tags) do
+				local was = first.tags[name] or 0
+				if math.abs(mb - was) >= 2 then
+					table.insert(grew, { name = name, from = was, to = mb })
+				end
+			end
+			table.sort(grew, function(a, b)
+				return (a.to - a.from) > (b.to - b.from)
+			end)
+			local parts = {}
+			for _, one in ipairs(grew) do
+				table.insert(parts, string.format("%s %.0f to %.0f", one.name, one.from, one.to))
+			end
+			info("client memory by kind that changed by 2 MB or more from the first of those races to the last: " .. (#parts > 0 and table.concat(parts, "; ") or "none"))
+			local growingOwn, ownGrowth = keepsGrowing(clientSamples, "ownMb", 0)
+			check("leaks: the memory that is the game's own on a client does not keep growing from race to race", not (growingOwn and ownGrowth > 8), string.format("%.1f MB", ownGrowth))
+		end
 		info("client frames per second over each race, every window: " .. series(clientSamples, "fpsAll", "%s"))
 		local growing, growth = keepsGrowing(clientSamples, "gui", 0)
 		check("leaks: the number of screen objects on a client does not grow from race to race", not growing and math.abs(growth) <= 10, growth)

@@ -328,8 +328,6 @@ Config.MUSIC_SOUND_ID = ""
 --           `air` seconds later; anybody carrying a present inside `radius` of
 --           the landing spot is caught. Leave the ring to dodge.
 -- sway    : optional zig-zag "dance" while chasing (angle in radians, freq in Hz)
--- sparks  : optional: how many magic sparks a present of this level holds, in place of
---           MAGIC_PER_PRESENT (the Sleigh Bell still adds its one)
 -- magic   : 0..1, how long toy magic works on this reindeer (decoys, snow flurries
 --           and lullabies last seconds * magic). The later reindeer shake magic
 --           off sooner, so toys help there but never do the running for you.
@@ -424,9 +422,10 @@ Config.LEVELS = {
 		notice = 70,
 		hide = 2.5,
 		magic = 0.55,
-		sparks = 1, -- one dodge-by-magic per present here: with two, a handful of toys made this level automatic (candidate 4)
-		-- (candidate 4: the territory is narrower, so he dashes from a little nearer and rests a little longer)
-		charge = { range = 20, windup = 0.9, speed = 36, duration = 1.25, recover = 1.7, cooldown = 8.0 },
+		-- (candidate 4: he dashes from a little nearer and a little slower than before, with a
+		-- longer warning - but much more often, so that two presses of a toy's button do not see
+		-- a racer home)
+		charge = { range = 20, windup = 1.1, speed = 36, duration = 1.25, recover = 1.4, cooldown = 4.5 },
 	},
 	{
 		name = "Blitzen",
@@ -436,13 +435,13 @@ Config.LEVELS = {
 		theme = "lake",
 		depth = 386,
 		speed = 11.8,
-		gallop = 17,
+		gallop = 19,
 		lead = 0.6,
 		notice = 40,
 		hide = 5,
 		magic = 0.45,
-		sparks = 1, -- one dodge-by-magic per present here: with two, a handful of toys made this level automatic (candidate 4)
-		charge = { range = 18, windup = 1.0, speed = 35, duration = 1.1, recover = 1.7, cooldown = 7.8, again = { pause = 1.3, windup = 0.95 } },
+		-- (candidate 4: longer warnings, but the pair of charges comes round much more often)
+		charge = { range = 20, windup = 1.15, speed = 35, duration = 1.1, recover = 1.4, cooldown = 4.5, again = { pause = 1.0, windup = 1.1 } },
 	},
 	{
 		name = "Dancer",
@@ -494,7 +493,7 @@ Config.LEVELS = {
 		yawn = 0.9,
 		magic = 0.4,
 		boss = true,
-		beam = { first = 3, cooldown = 6, near = 9, windup = 0.9, seconds = 1.8, arc = 1.3, half = 0.22, range = 90, searchArc = 2.8, mark = 8 },
+		beam = { first = 4.5, cooldown = 6, near = 9, windup = 0.9, seconds = 1.8, arc = 1.3, half = 0.22, range = 90, searchArc = 2.8, mark = 8 },
 		charge = { range = 64, windup = 1.15, speed = 44, duration = 1.7, recover = 1.6, cooldown = 4.5, marked = true, still = true, overshoot = 32, fly = true },
 	},
 }

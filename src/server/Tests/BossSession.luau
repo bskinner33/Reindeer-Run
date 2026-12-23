@@ -187,6 +187,21 @@ function BossSession.main(args)
 			return core.phase == "Results"
 		end, 10)
 		check("finishing his level ends the race: the player has beaten all nine", core.phase == "Results" and core.winnerId == P.UserId, tostring(core.phase))
+		-- the finale, which an ordinary level does not have
+		local said = nil
+		waitFor(function()
+			local s = snapshot(P)
+			if s and s.boss then
+				snap = s
+				said = said or ((s.boss.words and string.find(s.boss.words, "IS BEATEN", 1, true)) and s.boss.words or nil)
+			end
+			return said ~= nil and snap.boss.lights > 0 and snap.boss.crown == true
+		end, 8)
+		local finale = snap and snap.boss or {}
+		check(string.format("finale: every screen is told that %s is beaten, the northern lights come out over the village, and a champion's star stands over the winner", cfg.name), said ~= nil and (finale.lights or 0) >= 3 and finale.crown == true, string.format("words %s, lights %s, star %s", tostring(said), tostring(finale.lights), tostring(finale.crown)))
+		if said then
+			info("finale: the screen said '" .. string.gsub(said, "\n", " / ") .. "' and the star '" .. tostring(finale.crownWords) .. "'")
+		end
 	end
 	check("movement: the server's two movement checks never judged the honest player too fast", core.tooFast.budget == 0 and core.tooFast.pace == 0, string.format("%d/%d", core.tooFast.budget, core.tooFast.pace))
 
