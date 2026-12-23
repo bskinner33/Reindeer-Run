@@ -27,7 +27,7 @@ The owner played release candidate 3 in Studio and approved the core game: terri
 | A more professional headquarters | Santa's Race Headquarters of the North Pole Racing Club: a gateway, a start grid with a chequered line and numbered places, a gantry sign, two race clocks, a podium with three heights, bunting, and a plate at every territory's way in. Looks only. See "Playing together". |
 | Better-looking AI racers | Five different outfits, each with its own colour and an "AI" race bib on chest and back; more animation; name tags on plates. Looks only: how they play is unchanged, with one fix. See "AI racers". |
 | A bigger winning moment | The finale: "BEACON IS BEATEN!", the northern lights over the village, a gold CHAMPION star over the winner, then the podium, fireworks, confetti and a results card. See "Results". |
-| Gentle suitable for younger children | Gentle AI racers that are ahead of every person wait much longer. Not approved yet: it is for the owner to judge. See "AI racers" and the open points under "Keeping rare toys from deciding the race". |
+| Gentle suitable for younger children | Gentle AI racers that are ahead of every person wait much longer. The owner played candidate 4 on 23 December 2026 and is comfortable with this difficulty for the first release (one AI racer reached level 7 while most were on levels 2 and 3); no young child has tried it yet. See "AI racers" and the open points under "Keeping rare toys from deciding the race". |
 | The listed screen defects fixed; care for phones | Fixed: RACE AGAIN over the toy strip, the small AUTO strip, the time-out dimming not reaching the screen edges, name tags running through the level row, rest-time numbers over key letters, the chase label hidden behind the carried present, "press q", the stray "+1", and the headquarters sign hidden behind the countdown panel. |
 
 Owner decisions in candidate 4:
@@ -56,7 +56,7 @@ Rules that did not change: three hearts and a ten-second time-out, a catch costs
 
 What the earlier candidates changed (public matchmaking, magic sparks, the movement checks, streaming, trophies, the first bigger territories, the AI racers, guarded presents, opening where you stand, headquarters and READY TO RACE, the `Press` remote) is in the history of this file at tags `v1.0.0-rc1`, `v1.0.0-rc2` and `v1.0.0-rc3`, and its present form is described below.
 
-**Nobody has played candidate 4.** What is said below about it rests on automated runs in Studio and on reading the code, not on people.
+**The owner played candidate 4 in Studio on 23 December 2026 and approved it for the 1.0 release, as it is, with a feature freeze** (RELEASE-CHECKLIST.md, section 4). What is said below was written before that test and rests on automated runs in Studio and on reading the code, not on people; where it says that something is not approved or is for the owner to judge, the owner has since accepted it for the first release.
 
 ## Playing together
 
@@ -130,7 +130,7 @@ When fewer than six people are in a race, AI racers take the places that are lef
 - **What they cost the server.** At most one of them works out a new route in any one update, and each at most every 1.2 seconds. TESTING.md has the measured time.
 - **The switch.** `Config.RIVALS_ENABLED = false` gives the people-only game: a lone player gets a practice run.
 
-Whether Gentle is right for the family's ages is not settled: the owner has not approved the difficulty, and nobody has played candidate 4. The three difficulty lines and the five lists of habits are there to be changed.
+The owner approved this difficulty for the first release after playing candidate 4 (23 December 2026). Whether Gentle is right for the youngest of the family's ages is still not known: no young child has played candidate 4. The three difficulty lines and the five lists of habits are there to be changed.
 
 ## The world
 
@@ -368,6 +368,6 @@ Saving these between visits is written and switched off (`SAVE_LIFETIME_STATS = 
 
 ## Milestones
 
-RR01–RR03 (playable race, seven levels, art and animation), family-playtest readiness, v0.6, and v1.0 release candidates 1, 2 and 3 are done. The owner played candidates 1, 2 and 3 in Studio, and approved the core game in candidate 3. **v1.0 release candidate 4** (23 December 2026) is this document: all nine reindeer as levels, Beacon as the final boss with a finale, a rebuilt screen, a better-looking headquarters and AI racers. It has not run on Roblox's servers or on a real phone, and nobody has played this version. Publishing, payments, account settings and merging are the owner's (RELEASE-CHECKLIST.md, PUBLISHING.md).
+RR01–RR03 (playable race, seven levels, art and animation), family-playtest readiness, v0.6, and v1.0 release candidates 1, 2 and 3 are done. The owner played candidates 1, 2 and 3 in Studio, and approved the core game in candidate 3. **v1.0 release candidate 4** (23 December 2026) is this document: all nine reindeer as levels, Beacon as the final boss with a finale, a rebuilt screen, a better-looking headquarters and AI racers. The owner played it in Studio on 23 December 2026 and approved it for the 1.0 release; a feature freeze is in effect. It has not run on Roblox's servers or on a real phone. Publishing, payments, account settings and merging are the owner's (RELEASE-CHECKLIST.md, PUBLISHING.md).
 
 Rollback points: tag `v1.0.0-rc3` (the candidate the owner played last: seven levels, Nova in the cave, the old screen), tag `v1.0.0-rc2` (presents all over the territory, opening at your own toy chest, a menu instead of headquarters), tag `v1.0.0-rc1` (smaller territories, no AI racers), and tags `v0.5-alpha` and `v0.6` (private testing only: do not make those public).

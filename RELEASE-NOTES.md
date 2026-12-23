@@ -1,6 +1,18 @@
 # Reindeer Run — release notes
 
+## 1.0 — approved for release, 23 December 2026
+
+Version 1.0 is the build of release candidate 4, unchanged. The owner played candidate 4 in Roblox Studio on 23 December 2026 and reported: **"RC4 owner acceptance passed - approved for v1.0 release."** All 12 categories on the owner's acceptance form passed. The owner finished a whole nine-level race in about nine minutes. Approved by name: Beacon, headquarters, the AI racers' appearance, the magic toys, finding the way, the territory sizes, the victory celebration and the rematch. On difficulty: one AI racer reached level 7 while most of the others were still on levels 2 and 3, and the owner is comfortable with that for the first release. **A feature freeze is in effect:** no change to difficulty, no new features, the approved build kept as it is, and only genuine release blockers found in live testing are fixed.
+
+This is one adult playing in Studio (kind: People). It is not a child playing, and not the game on Roblox's servers or on a real phone: those are still to come (the live checks, and RELEASE-CHECKLIST.md, section 4: races with other people).
+
+The build keeps the number it was tested and approved under: its first log line says `v1.0.0-rc4`. Renumbering it would mean building a different file. What remains is the owner's: publishing privately, the live checks, the listing, and going public (RELEASE-CHECKLIST.md, section 10). Saving stays off.
+
+The description for the game's page was shortened to fit Roblox's box of about 1,000 characters (release/LISTING.md). Nothing in the game changed.
+
 ## 1.0.0 release candidate 4 — 23 December 2026
+
+(Written before the owner's acceptance test above.)
 
 The owner played candidate 3 in Studio and approved the core game: the territory sizes, the presents and where they are, meeting the reindeer, the escapes, opening in the safe zone, the automatic toy effects, the toy rewards, racing the AI racers, how a race starts, and playing again. The owner still asked for: all nine reindeer as levels, a final boss, active toy powers that are easier to use, clearer transitions between levels, a more professional headquarters, better-looking AI racers, a bigger winning moment, the listed screen defects fixed, and care for phones. This candidate is those things. The owner wants no further major additions after it unless a release blocker is found.
 

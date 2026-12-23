@@ -65,7 +65,7 @@ On a phone or tablet: move with the thumbstick on the left, jump with the button
 - The Toy Book and its trophies are emptied when you leave the game. Keeping them between visits is built but switched off until it has been checked on Roblox.
 - **Settings** (a button at headquarters) has switches for music, sounds and "Fewer effects". Fewer effects is gentler on the eyes and on slow phones: less snow and sparkle, no confetti, a few slow fireworks, and Beacon's light drawn as a flat patch with no glow.
 - The chat window is Roblox's own and follows each player's Roblox account settings.
-- This version (release candidate 4) has been tested by automated players on one PC and in Studio's phone and tablet simulator. **Nobody has played it, and it has not run on a real phone or tablet or on Roblox's own servers yet.** The three versions before it were played by the owner in Studio. The owner approved the core game in the third; this one adds what the owner still asked for: all nine reindeer, the final boss, clearer buttons and a bigger finish.
+- This version (release candidate 4) has been tested by automated players on one PC and in Studio's phone and tablet simulator. **The owner has played it in Studio and approved it for the 1.0 release (23 December 2026); it has not run on a real phone or tablet or on Roblox's own servers yet.** The three versions before it were played by the owner in Studio too. The owner approved the core game in the third; this one adds what the owner still asked for: all nine reindeer, the final boss, clearer buttons and a bigger finish.
 
 ## 6. If something goes wrong
 

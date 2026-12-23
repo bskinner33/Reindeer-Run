@@ -1,6 +1,6 @@
 # Reindeer Run — words for the game's page
 
-Ready to paste into the Creator Hub. Nothing here names or describes a real person. Do not add links or contact details: Roblox removes them.
+Ready to paste into the Creator Hub. The owner approved release candidate 4 for the 1.0 release on 23 December 2026; these are the words and pictures for that release. Nothing here names or describes a real person. Do not add links or contact details: Roblox removes them.
 
 ## Title
 
@@ -13,6 +13,35 @@ If the exact title is taken by an established game (see PUBLISHING.md, "Names an
 Grab a present. Outrun the reindeer. Find the magic toy.
 
 ## Description
+
+Roblox's box takes about 1,000 characters, and the first 160 or so are what a search result and the phone app show before the rest is opened. This version fits: 950 characters (955 counting each picture character as two), the first paragraph 152. Paste it as it is.
+
+```
+🎁 Sneak up on a sleeping reindeer, grab a present and RUN! A friendly Christmas race for six at the North Pole. Play with friends or race the AI racers.
+
+🦌 NINE REINDEER
+Comet, Cupid, Prancer, Donner, Vixen, Dasher, Blitzen and Dancer each guard presents in a big territory of their own. Each chases you in its own way. Watch for the warning and dodge!
+
+🌟 THE FINAL BOSS
+Beacon, the legendary ninth reindeer, waits on Starlight Summit. His light sweeps the mountain. Keep to the shadows, dodge his Northern Lights Charge and bring a present home to win.
+
+🧸 30 MAGIC TOYS
+Every present holds a toy with a power: zoom, dash, drop a decoy, even sing a reindeer back to sleep.
+
+🤖 NEVER RACE ALONE
+Empty places are taken by AI racers, clearly marked AI, who follow the same rules as you.
+
+⭐ FAIR AND KIND
+Nothing to buy. No adverts. Every race starts everyone equal. Caught? You pop back to the village and try again.
+
+Works on phone, tablet and computer.
+```
+
+Roblox asks that a description does not list the controls; the game shows them itself (the ? button), and the controls guide below is for anywhere else you want it.
+
+### The longer description (too long for Roblox's box)
+
+Kept for anywhere without the limit. About 1,840 characters.
 
 ```
 🎁 Sneak up on a sleeping reindeer, grab a present... and RUN!
@@ -45,8 +74,6 @@ Press Play With Friends to invite people you know, or make a free private server
 Works on phone, tablet and computer.
 ```
 
-(About 1,840 characters. If Roblox's box is shorter, drop the last two paragraphs.)
-
 Beacon is this game's own character. Keep the words about him as they are here: no red or glowing nose, and nothing borrowed from any other reindeer story, song or film (PUBLISHING.md, "Names and characters").
 
 Consoles are left out on purpose: moving, jumping, grabbing and opening work with a gamepad, but the power buttons have no gamepad buttons yet.
@@ -77,7 +104,7 @@ In the first picture the title and the line under it are the game's own title ca
 
 Every picture must be a frame of the game itself. Do not add drawn artwork of Beacon, and nothing with a red or glowing nose.
 
-Roblox asks for at least one thumbnail and shows up to ten; three is plenty. A video is optional and must be real play: PUBLISHING.md, "The listing", says how to record one.
+All eight are 1920 × 1080 JPEG files of 0.32 to 0.47 MB (Roblox: 16:9, ideally 1920 × 1080, best under 3 MB), and every upload is moderated, so a picture can take a while to show. Roblox asks for at least one thumbnail and shows up to ten pictures and videos; uploading all eight in this order is fine, and three is plenty. A video is optional and must be real play: PUBLISHING.md, "The listing", says how to record one.
 
 ## Genre and tags
 

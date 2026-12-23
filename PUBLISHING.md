@@ -43,7 +43,7 @@ I have not looked at or changed any account setting.
 
 ### 2. Publish privately first
 
-1. `python tools/build_place.py`, then open `build/ReindeerRun.rbxlx` in Roblox Studio (**File → Open from File…**).
+1. Open the build the owner approved, `build/ReindeerRun-rc4-approved.rbxlx`, in Roblox Studio (**File → Open from File…**). It is a byte-for-byte copy of the tested build of the tag `v1.0.0-rc4`; `python tools/build_place.py` at that tag makes the same file again as `build/ReindeerRun.rbxlx`. **Publish from the freshly opened file. Do not press Play first, do not change anything, and do not save it to disk:** Studio writes a file out again in its own form when it saves, and a file saved that way is no longer the tested one. Never publish the review file (any file with `review` in its name).
 2. **File → Publish.** Choose the existing experience or create a new one. A newly published game is in **Playtest** mode: only you and the people you invite can open it.
 3. Do the live checks in RELEASE-CHECKLIST.md ("Live checks on Roblox") while it is still private. They are the first time this game runs on Roblox's own servers.
 
@@ -80,7 +80,7 @@ Creator Hub → the experience → **Publish settings → Manage Audience** (in 
 
 While you are there:
 
-- **Private servers:** Audience → **Advanced Settings** → **Allow private servers** on, **Requires Robux** off. A free private server gives a family a server of its own, which is the surest way of racing only with people you know. Private servers exist only once the game is public. A parent can restrict them for an account under 13.
+- **Private servers, free:** Audience → **Access Settings** (this file earlier called the page Advanced Settings; use whichever the Creator Hub shows) → **Allow private servers** on, **Requires Robux** off. The owner asked for free private servers: with Requires Robux off they cost nothing, and nothing is spent to set this. A free private server gives a family a server of its own, which is the surest way of racing only with people you know. Private servers exist only once the game is public. A parent can restrict them for an account under 13.
 - **Exclude from recommendations:** leave off if you want the game to be found. Switch it on for a quiet first week if you would rather only people with the link come.
 - **Genre:** Adventure or Obby & Platformer are the closest; choose what the list offers.
 
@@ -109,7 +109,7 @@ The thumbnails were retaken for candidate 4: eight of them, `thumbnail-1-title.j
 
 - [RELEASE-NOTES.md](RELEASE-NOTES.md): what is new in 1.0.
 
-Roblox's sizes: icon square, at least 512 × 512; thumbnails 1920 × 1080, up to ten, free to upload. A video on the page must be real gameplay; the account can upload three a month. The quickest way to make one is to play a race and record it with the Roblox app's own recorder or Windows' Game Bar (Win + G), about 30 seconds, using an avatar and a display name you are happy to show. No picture or text in `release/` shows a real person, a real account or anything about the children who designed the game; please keep the video the same.
+Roblox's sizes: icon square, at least 512 × 512; thumbnails 16:9, ideally 1920 × 1080, `.jpg` or `.png`, up to ten pictures and videos on the page, each best kept under 3 MB, free to upload; every upload is moderated. **The description box takes about 1,000 characters**, and the first 160 or so are what a search result and the phone app show before the rest is opened (Roblox's description and thumbnail pages, read on 23 December 2026). LISTING.md's description is cut to fit. A video on the page must be real gameplay; the account can upload three a month. The quickest way to make one is to play a race and record it with the Roblox app's own recorder or Windows' Game Bar (Win + G), about 30 seconds, using an avatar and a display name you are happy to show. No picture or text in `release/` shows a real person, a real account or anything about the children who designed the game; please keep the video the same.
 
 The listing must not contain links to other sites or any contact details. Roblox removes those.
 
@@ -149,4 +149,5 @@ Read on 19 December 2026. Roblox's help-centre pages refused automated reading, 
 - Personal data and deletion requests: `create.roblox.com/docs/production/publishing/about-GDPR-and-CCPA` and `…/RTBF-and-creators`
 - Instance streaming: `create.roblox.com/docs/workspace/streaming`
 - Safety questions and answers: `about.roblox.com/safety-faqs`
+- Descriptions and thumbnails (read 23 December 2026): `create.roblox.com/docs/production/publishing/descriptions` and `…/thumbnails`
 - Developer Forum announcements (devforum.roblox.com/t/…): 4573166, 4630944, 4685717, 4930524, 4865780, 4554217, 3899317
