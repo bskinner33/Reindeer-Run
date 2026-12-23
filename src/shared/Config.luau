@@ -21,7 +21,7 @@
 
 local Config = {}
 
-Config.VERSION = "1.0.0-rc3"
+Config.VERSION = "1.0.0-rc4"
 
 -- Race rules ---------------------------------------------------------------
 Config.MAX_RACERS = 6 -- one workshop each; more players than this wait for a turn
@@ -185,7 +185,7 @@ Config.RIVAL_DIFFICULTIES = {
 -- A race ends by itself after this long. Nobody wins a race that runs out of
 -- time: the results show how far everyone got, then a new race starts.
 -- 0 switches the limit off.
-Config.RACE_TIME_LIMIT_SECONDS = 45 * 60
+Config.RACE_TIME_LIMIT_SECONDS = 50 * 60
 Config.RACE_TIME_WARNING_SECONDS = 60 -- "one minute left" message
 -- If no racer walks or uses a prompt for this long, the race is treated as
 -- abandoned and restarts (so anyone waiting for a turn gets one). Everybody is
@@ -328,6 +328,8 @@ Config.MUSIC_SOUND_ID = ""
 --           `air` seconds later; anybody carrying a present inside `radius` of
 --           the landing spot is caught. Leave the ring to dodge.
 -- sway    : optional zig-zag "dance" while chasing (angle in radians, freq in Hz)
+-- sparks  : optional: how many magic sparks a present of this level holds, in place of
+--           MAGIC_PER_PRESENT (the Sleigh Bell still adds its one)
 -- magic   : 0..1, how long toy magic works on this reindeer (decoys, snow flurries
 --           and lullabies last seconds * magic). The later reindeer shake magic
 --           off sooner, so toys help there but never do the running for you.
@@ -412,7 +414,7 @@ Config.LEVELS = {
 	{
 		name = "Dasher",
 		place = "Glimmer Hollow",
-		blurb = "The fastest dash at the Pole - and he sniffs out hiders.",
+		blurb = "A long, fast dash - and he sniffs out hiders.",
 		signature = "A long, fast dash - and hiding does not fool him for long",
 		theme = "hollow",
 		depth = 374,
@@ -422,6 +424,7 @@ Config.LEVELS = {
 		notice = 70,
 		hide = 2.5,
 		magic = 0.55,
+		sparks = 1, -- one dodge-by-magic per present here: with two, a handful of toys made this level automatic (candidate 4)
 		-- (candidate 4: the territory is narrower, so he dashes from a little nearer and rests a little longer)
 		charge = { range = 20, windup = 0.9, speed = 36, duration = 1.25, recover = 1.7, cooldown = 8.0 },
 	},
@@ -438,6 +441,7 @@ Config.LEVELS = {
 		notice = 40,
 		hide = 5,
 		magic = 0.45,
+		sparks = 1, -- one dodge-by-magic per present here: with two, a handful of toys made this level automatic (candidate 4)
 		charge = { range = 18, windup = 1.0, speed = 35, duration = 1.1, recover = 1.7, cooldown = 7.8, again = { pause = 1.3, windup = 0.95 } },
 	},
 	{

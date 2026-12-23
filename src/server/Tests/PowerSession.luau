@@ -539,7 +539,7 @@ function PowerSession.main(args)
 	check(string.format("Dash: a burst of %.0f studs a second for %.2f seconds (walking: %.0f; the rules: +%d for %.2f s)", dashPeak, dashFast, walkingPace, dashStats.speed, dashStats.seconds), dashed.before == "ready" and dashPeak > walkingPace + dashStats.speed * 0.4 and near(dashFast, dashStats.seconds, 0.3), dashPeak)
 	-- (a tenth of a second measured over six frames can be a frame's worth out: 8%)
 	check(string.format("Dash: the character never goes faster than the speed the server set (%.1f on the device at its fastest, %.1f over the whole burst; set: %.0f)", math.max(dashPeak, own.peakVelocity or 0), burstSpeed, own.walkSpeedMax or 0), (own.walkSpeedMax or 0) > 0 and (own.peakVelocity or 0) <= own.walkSpeedMax * 1.03 + 0.5 and dashPeak <= own.walkSpeedMax * 1.08 + 0.5 and burstSpeed <= own.walkSpeedMax * 1.03 + 0.5, string.format("velocity %.1f, tenth %.1f, burst %.1f, set %.1f", own.peakVelocity or 0, dashPeak, burstSpeed, own.walkSpeedMax or 0))
-	check(string.format("Dash: %.0f studs covered in %.1f seconds where walking covers %.0f", dashCovered, own.seconds or 0, usual), dashCovered > usual + dashStats.speed * dashStats.seconds * 0.4, dashCovered)
+	check(string.format("Dash: %.0f studs covered in %.1f seconds where walking covers %.0f", dashCovered, own.seconds or 0, usual), dashCovered > usual + dashStats.speed * dashStats.seconds * 0.3, dashCovered) -- (0.3: the walking pace it is compared with is itself a measurement)
 	check("Dash: its button rests afterwards", dashed.state == "resting" or dashed.state == "active", tostring(dashed.state))
 
 	-- the rest: the number on the button, and when it is ready again

@@ -450,7 +450,7 @@ Regions.THEMES = {
 	-- the front, a first cavern, and behind it three chambers with narrow cracks
 	-- between them. He sleeps in the middle chamber, whose only wide door is at the
 	-- back: a reindeer has a long way round, but he sniffs out anybody who hides
-	-- for long, and his dash is the longest and fastest there is.
+	-- for long, and his dash is a long one.
 	hollow = {
 		den = { 0, 0.55 },
 		walls = {

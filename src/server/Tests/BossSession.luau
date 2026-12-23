@@ -79,6 +79,11 @@ function BossSession.main(args)
 	local snap
 
 	-- 2. Stand in the open with one of his presents: the light, the mark, the charge ------------------
+	-- (for this part only he walks slowly, so that his light finds the player before he
+	-- does: a player who stands still beside his bed is simply caught. His light, his mark
+	-- and his charge are as in the game. Part 3 is at his real speed.)
+	local realSpeed, realGallop = cfg.speed, cfg.gallop
+	cfg.speed, cfg.gallop = 4, 4
 	local index = Driver.pickGift(P, "green")
 	local got = index and Driver.fetchGift(P, index)
 	if not check("took one of his green presents", got == true, tostring(got)) then
@@ -138,6 +143,7 @@ function BossSession.main(args)
 		info(string.format("Northern Lights Charge: announced %.1f seconds after the mark (the warning itself is %.2f seconds)", windupAt - markedAt, cfg.charge.windup))
 	end
 	check("Northern Lights Charge: standing in the lane is what costs the heart", p.lives == lives - 1 and p.gift == nil, string.format("hearts %d of %d", p.lives, lives))
+	cfg.speed, cfg.gallop = realSpeed, realGallop
 	waitFor(function()
 		return not p.pending
 	end, 8)

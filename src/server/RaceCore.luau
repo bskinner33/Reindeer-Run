@@ -427,7 +427,9 @@ end
 -- How many power buttons may be pressed while carrying one present.
 function RaceCore:sparkMax(p)
 	local level = self:powerLevel(p, "Spark")
-	return (self.config.MAGIC_PER_PRESENT or 2) + (level > 0 and self.config.POWERS.Spark.levels[level].sparks or 0)
+	-- (a level may set its own number: the presents of Dasher and Blitzen hold one spark, not two)
+	local own = self.config.LEVELS[p.level] and self.config.LEVELS[p.level].sparks
+	return (own or self.config.MAGIC_PER_PRESENT or 2) + (level > 0 and self.config.POWERS.Spark.levels[level].sparks or 0)
 end
 
 -- The game itself is about to move this character (a test puppet being placed,

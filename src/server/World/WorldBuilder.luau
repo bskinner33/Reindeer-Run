@@ -793,8 +793,10 @@ local function buildRegion(folder, config, layout, index)
 	end
 
 	-- the safe line, written on the ground for somebody running home
+	-- (a drawing on a part's top face is as wide as the part's Z side, with its top towards
+	-- the part's -X: so the part is long in Z and turned a quarter round)
 	for _, x in ipairs({ -0.5, 0, 0.5 }) do
-		local word = Build.block(model, "SafeWord", frame * CFrame.new(x * region.halfWidth(0), 0.14, 7) * CFrame.Angles(0, math.pi, 0), Vector3.new(16, 0.1, 4), WHITE, nil, { CanCollide = false, CanQuery = false, CastShadow = false, Transparency = 1 })
+		local word = Build.block(model, "SafeWord", frame * CFrame.new(x * region.halfWidth(0), 0.14, 7) * CFrame.Angles(0, math.pi, 0) * CFrame.Angles(0, -math.pi / 2, 0), Vector3.new(4, 0.1, 16), WHITE, nil, { CanCollide = false, CanQuery = false, CastShadow = false, Transparency = 1 })
 		Build.signFace(word, Enum.NormalId.Top, '<font color="#3CFF82">✔ SAFE ZONE</font>', { pixelsPerStud = 16 })
 	end
 

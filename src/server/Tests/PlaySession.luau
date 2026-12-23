@@ -235,6 +235,12 @@ local function main(args)
 		check("headquarters: the screen is up and says where the player is", snap ~= nil and snap.hudReady and has(snap.banner, "Headquarters"), snap and snap.banner)
 		check("headquarters: a new arrival sees one big READY TO RACE button with Play with friends, Controls and Settings beside it, and nothing over the view", snap ~= nil and snap.lobbyOpen == true and snap.readyLabel == "READY TO RACE" and snap.dockButtons == "Controls,PlayWithFriends,ReadyButton,Settings" and snap.modalTitle == nil, snap and (tostring(snap.lobbyOpen) .. " " .. tostring(snap.readyLabel) .. " " .. tostring(snap.dockButtons) .. " " .. tostring(snap.modalTitle)))
 		local other = snapshot(P2)
+		-- (the count on a screen follows the server's a moment later: look until both have it)
+		waitFor(function()
+			snap = snapshot(P1) or snap
+			other = snapshot(P2) or other
+			return snap ~= nil and other ~= nil and snap.session ~= nil and string.find(snap.session, "2 here", 1, true) ~= nil and snap.session == other.session
+		end, 10)
 		check("headquarters: both screens show the same sleigh name and that two players are here", snap ~= nil and other ~= nil and snap.session ~= nil and snap.session == other.session and string.find(snap.session, tostring(snap.serverName), 1, true) ~= nil and string.find(snap.session, "2 here", 1, true) ~= nil, snap and snap.session)
 		local function seesOther(s)
 			return s ~= nil and s.othersSeen == 1 and s.othersTagged == 1

@@ -1173,6 +1173,14 @@ local function refreshBoard(phase)
 		end
 		local slot = entry.slot
 		local colorTriple = Config.BASE_COLORS[((math.max(slot, 1) - 1) % #Config.BASE_COLORS) + 1]
+		if entry.ai then
+			-- an AI racer's dot is the colour of its outfit (and of its name tag's edge)
+			for _, rival in ipairs(Config.RIVAL_ROSTER or {}) do
+				if rival.look and rival.look.sign and string.find(entry.key, rival.name, 1, true) then
+					colorTriple = rival.look.sign
+				end
+			end
+		end
 		local color = slot > 0 and Color3.fromRGB(colorTriple[1], colorTriple[2], colorTriple[3]) or DIM
 		local row = new("Frame", { Name = "Row_" .. entry.key, LayoutOrder = i, BackgroundColor3 = entry.me and Color3.fromRGB(50, 80, 120) or NIGHT, BackgroundTransparency = 0.3, Size = UDim2.new(1, 0, 0, rowHeight) }, { corner(8) })
 		row:SetAttribute("AI", entry.ai == true)

@@ -10,7 +10,12 @@ local args = {
 	maxSeconds = 2300,
 	raceSeconds = 1500,
 	holdAt = 3,
-	config = { CHALLENGER_COUNTDOWN_SECONDS = 4, RESULTS_SECONDS = 14, STUDIO_SELF_TEST = false },
+	-- (RIVAL_REST_MAX_SECONDS: in this session the person stops after three levels and lets the
+	-- AI racers decide the race. On Gentle an AI racer that leads everybody lingers over each new
+	-- toy for up to two and a half minutes, which is what the game should do but would make this
+	-- test half an hour long: here the longest look is 40 seconds. How long Gentle races really
+	-- take is measured by the rule tests' tables.)
+	config = { CHALLENGER_COUNTDOWN_SECONDS = 4, RESULTS_SECONDS = 14, RIVAL_REST_MAX_SECONDS = 40, STUDIO_SELF_TEST = false },
 }
 local ok, result = pcall(function()
 	return StudioTestService:ExecuteMultiplayerTestAsync(args.players, args)
