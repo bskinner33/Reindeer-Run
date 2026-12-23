@@ -47,15 +47,15 @@ else
 		print("RR_LINE " .. line)
 	end
 	-- (how many places there are follows the number of levels: 40 in each, 24 of them red or gold)
-	local levelCount = #require(game:GetService("ReplicatedStorage"):WaitForChild("ReindeerRun"):WaitForChild("Config")).LEVELS
-	local places, redGold = levelCount * 40, (levelCount - (boss and 1 or 0)) * 24
-	local allowed = math.floor(redGold / 20) -- one in twenty
-	check(string.format("placement: there is a chase from every present - at none of the %d places does the reindeer stay away", places), #trivial == 0, #trivial .. " place(s) with no chase")
+	local config = require(game:GetService("ReplicatedStorage"):WaitForChild("ReindeerRun"):WaitForChild("Config"))
+	local levelCount = #config.LEVELS
 	-- (the last level is the boss: his red and gold presents are meant for racers with toys,
 	-- so they are counted by themselves and not against the one in twenty; his green ones
 	-- count like everybody's)
-	local config = require(game:GetService("ReplicatedStorage"):WaitForChild("ReindeerRun"):WaitForChild("Config"))
-	local boss = config.LEVELS[#config.LEVELS].boss and config.LEVELS[#config.LEVELS].name or nil
+	local boss = config.LEVELS[levelCount].boss and config.LEVELS[levelCount].name or nil
+	local places, redGold = levelCount * 40, (levelCount - (boss and 1 or 0)) * 24
+	local allowed = math.floor(redGold / 20) -- one in twenty
+	check(string.format("placement: there is a chase from every present - at none of the %d places does the reindeer stay away", places), #trivial == 0, #trivial .. " place(s) with no chase")
 	local greens, others, bossOthers = 0, 0, 0
 	for _, text in ipairs(impossible) do
 		if string.find(text, " green ", 1, true) then

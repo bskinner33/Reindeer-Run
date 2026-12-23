@@ -202,21 +202,21 @@ function PhotoSession.main(args)
 	do
 		-- the same again from further back and higher, for the wide pictures
 		local setups = {}
-		for i, level in ipairs({ 2, 5, 6, 7 }) do
+		for i, level in ipairs({ 3, 6, 7, #config.LEVELS }) do
 			setups[i] = with(PLAIN, denCamera(level, 46, 20, 16))
 		end
-		scene("wide views of homes 2, 5, 6 and 7", setups)
+		scene("wide views of homes 3, 6, 7 and the last", setups)
 	end
 
 	do
 		-- close up, for the square icon: once with the title and once without
 		local setups, plain = {}, {}
-		for i, level in ipairs({ 1, 5, 7, 2 }) do
+		for i, level in ipairs({ 1, #config.LEVELS, 3, 8 }) do
 			plain[i] = with(PLAIN, with(denCamera(level, 14, 5, 6), { fov = 45 }))
 			setups[i] = with(plain[i], { logo = { place = "top", width = 0.36, stacked = true } })
 		end
-		scene("close-ups of reindeer 1, 5, 7 and 2", plain, 5)
-		scene("close-ups of reindeer 1, 5, 7 and 2 with the title", setups, 5)
+		scene("close-ups of reindeer 1, the last, 3 and 8", plain, 5)
+		scene("close-ups of reindeer 1, the last, 3 and 8 with the title", setups, 5)
 	end
 
 	-- 3. Sneaking up on Comet ------------------------------------------------------------------------
@@ -393,6 +393,32 @@ function PhotoSession.main(args)
 	p.level = last
 	p.completed = last - 1
 	task.wait(1)
+	-- 7a. (rc4) His light: the star takes one of his presents and stands in the open while he
+	-- comes - slowly, as staged above - so that the cameras catch the sweep, the Star Mark and
+	-- the lane of the Northern Lights Charge. It costs the star a heart; the win comes after.
+	do
+		local pick = Driver.pickGift(P, "green")
+		if pick and fetchGift(P, pick) then
+			local dx, dz = deerWorld(last)
+			local root = Driver.rootOf(P)
+			local px, pz = root and root.Position.X or dx, root and root.Position.Z or dz + 30
+			local setups = {
+				with(PLAY, {}),
+				-- from behind and above the racer, looking at him and his light
+				with(PLAIN, { cam = "fixed", eye = v(px + (px - dx) * 0.5, 24, pz + (pz - dz) * 0.5), target = v((px + dx) / 2, 2, (pz + dz) / 2), fov = 62 }),
+				-- from the side, wide: the patch of light on the ground between them
+				with(PLAIN, { cam = "fixed", eye = v((px + dx) / 2 - (pz - dz) * 0.9, 30, (pz + dz) / 2 + (px - dx) * 0.9), target = v((px + dx) / 2, 2, (pz + dz) / 2), fov = 60 }),
+				with(PLAY, {}),
+			}
+			scene("Beacon's light: the sweep, the Star Mark and the Northern Lights Charge", setups, 10)
+			waitFor(function()
+				return not p.gift and not p.pending
+			end, 14)
+			task.wait(1.5)
+		else
+			info("SCENE Beacon's light could not be staged: no present was reached")
+		end
+	end
 	local won = playLevel(P, "green", function()
 		for i, player in ipairs(players) do
 			local setup = ({
